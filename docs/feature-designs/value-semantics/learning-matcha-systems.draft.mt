@@ -239,6 +239,10 @@ registry.register(copy("Grace", heap)); // A temporary has no name, so it needs 
 
 // In one call, a place passed with `&` must not overlap any other argument.
 // The callee trusts that its read parameters do not change during the call.
+// The check sees through aliases and views. An alias counts as its place, and a view from
+// section 11 counts as its whole argument:
+//     alias first_task = board.task(0);
+//     merge(&first_task, board); // error: `first_task` is inside `board`
 item addInto(&target: int[], source: int[]): unit = {
     for number in source {
         target.append(number);
@@ -319,6 +323,18 @@ alias first_dependency = first.dependencies[0];
 // So each change that an alias shows is visible in the same function.
 // An alias of a var can write. An alias of a val is read-only.
 // Each alias ends after its last use.
+
+// An alias owns nothing, so it can never become an owner.
+// `free(^task.name)` and `registry.register(^task.name)` are errors: they would free bytes that
+// `project` still owns. To keep the value, copy it.
+
+// What an alias is when the program runs:
+// - A pointer to its slot. It is never a cached copy of the header in the slot.
+// - Its indexes are evaluated once, when the alias is created. A later change of `i` does not move it.
+// - It cannot be bound to another place.
+// - It is created from exactly one place. `alias t = if c { a } else { b }` is an error.
+// - An index into a range counts as an index into the original array:
+//   with `alias pair = names[0..2]`, the place `pair[0]` counts as `names[_]`.
 
 
 // # 9. `for` and `match` bindings
@@ -423,6 +439,16 @@ printString(word); // Prints "hello".
 //    used in the same statement: `printString(findFirstWord(readLine(heap)))` is OK, but
 //    `alias w = findFirstWord(readLine(heap))` is an error.
 // 5. With `alias &`, the argument must be a var, as for `&`.
+// 6. A view counts as an alias at its argument, with an unknown path below it.
+//    The unknown part counts as crossing a heap buffer. Rule 3 follows from this.
+// 7. A view can only be bound with `alias`, passed as an argument, or copied.
+//    `val word = findFirstWord(sentence)` is an error: `word` would own bytes that `sentence` owns.
+// 8. In the function, the returned view counts as a live alias while each `defer` runs.
+//    Otherwise a `defer` could move memory after the view was made:
+//        item firstTask(alias &self: Project): Task = {
+//            defer self.tasks.append(...); // error: the returned view sits in this buffer
+//            return self.tasks[0];
+//        };
 //
 // The function returns a pointer, or a pointer and a length for a range.
 // This is Hylo's subscripts in the form of a function. Hylo needs coroutines (`yield`), because a
@@ -575,6 +601,7 @@ item File = structure {
 // A closure that uses a var of its surroundings keeps a reference to that var.
 // Option A: a closure captures by move or by copy only.
 // Option B: a closure that captures a var is local, like an alias. It cannot be stored or returned.
+// A closure that can write a var has the same hole as 14.14: a call does not show the write.
 
 // ## 14.11 `copy` for each type
 
@@ -593,6 +620,28 @@ item File = structure {
 
 // `item sum(numbers: int[3])` takes only length 3. Section 12 lets a fixed array be passed as a range.
 // Generics over the length, `int[N]`, can come later.
+
+// ## 14.14 Writes to top-level vars
+
+// A function can write a top-level var without an `&` at the call.
+// Then neither the alias rule nor the overlap rule sees the write. This breaks memory safety.
+//     var all_points: Point[] = [] in heap; // top level
+//     item grow(): unit = { all_points.append(.{ x = 0, y = 0 }); };
+//     for point in all_points {
+//         grow();      // can move the buffer
+//         point.x = 1; // writes to freed memory
+//     }
+// Option A: functions cannot write top-level vars. State goes through parameters.
+// Option B: a function declares which top-level vars it writes. A call counts as a write to each of them.
+// Option C: a runtime check, as Swift does for global variables.
+
+// ## 14.15 Indexes that differ for sure
+
+// The compiler treats each index as possibly equal to each other index. That is safe but sometimes too strict:
+//     alias cell = grid[0][0];
+//     grid[1].append(5); // error, but `grid[1]` can never be `grid[0]`
+// Option A: accept it.
+// Option B: two different constant indexes count as different places.
 
 
 // Unchanged from `learning-matcha.draft.mt`: shared state without shared references (section 14 there).
