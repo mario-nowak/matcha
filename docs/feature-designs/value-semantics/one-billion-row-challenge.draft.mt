@@ -5,7 +5,7 @@
 // What the port shows:
 //
 // Good:
-// 1. Views remove almost all allocations. The original allocates about three strings per line
+// 1. Aliases remove almost all allocations. The original allocates about three strings per line
 //    (`split` and two `slice` calls), so about three billion allocations for the full input.
 //    Here a line, a station name, and a temperature are ranges into the read buffer.
 //    The port allocates two strings per chunk of 1 MB and one string per new station.
@@ -13,23 +13,23 @@
 //    union that it matches on. No binding points into the payload, so the write is legal. The lock rule of
 //    `learning-matcha.draft.mt` would reject it.
 // 3. Explicit frees are not tiring here: four `defer free` in `main`, one `defer` and one `replace` in the reader.
-//    Most values are views or plain values, and those need no free.
-// 4. Insertion sort needs no move out of an element (open point 14.12). It swaps neighbors instead.
+//    Most values are aliases or plain values, and those need no free.
+// 4. Insertion sort needs no move out of an element (open point 16.12). It swaps neighbors instead.
 //
 // Friction:
-// 1. A structure cannot hold a view. `Measurement` holds `station_end`, an index, and `main` makes the range
-//    `line[0..station_end]`. Parsers often want a record of views into their input.
-// 2. Text output needs a growable text buffer. `+` cannot allocate (open point 14.2), and strings are
+// 1. A normal structure cannot hold an alias. `Measurement` is an alias structure (section 12 of the draft),
+//    so it can hold the station name as a range into the line. A first version used an end index instead.
+// 2. Text output needs a growable text buffer. `+` cannot allocate (open point 16.2), and strings are
 //    immutable. The port assumes a library type `TextBuffer`. The systems draft has no open point for this yet.
 // 3. `LineReader` and `StationTable` store their allocator. So `table.record(...)` allocates for a new station,
-//    and the call does not show it. That is the same question as open point 14.1, for a whole structure.
-// 4. `nextLine` changes the reader and returns a view. Only `alias &self` allows that, so the view can write,
-//    though `main` only reads it. A form for "changes self, returns a read-only view" is missing.
+//    and the call does not show it. That is the same question as open point 16.1, for a whole structure.
+// 4. `nextLine` changes the reader and returns an alias. An alias from an `&` parameter can write,
+//    though `main` only reads it. A form for "changes self, returns a read-only alias" is missing.
 // 5. The repeat literal is needed for a growable array with a count known at run time:
-//    `[.Empty; SLOT_COUNT] in allocator`. Section 12 of the draft has it only for fixed arrays.
-// 6. The reader copies its path. It cannot keep a view of `arguments[0]`, and it cannot move the element out.
+//    `[.Empty; SLOT_COUNT] in allocator`. Section 14 of the draft has it only for fixed arrays.
+// 6. The reader copies its path. It cannot keep an alias of `arguments[0]`, and it cannot move the element out.
 // 7. `readFileChunk` allocates a new chunk for each read. Reading into an existing buffer needs a mutable buffer.
-// 8. `copy`, `replace`, and `swap` need generics or compiler intrinsics (open point 14.11).
+// 8. `copy`, `replace`, and `swap` need generics or compiler intrinsics (open point 16.11).
 
 
 // # polynomial_hash.mt (unchanged)
@@ -94,13 +94,13 @@ export item writeTemperatureTenths(&out: TextBuffer, temperature_tenths: int): u
 
 // # measurement.mt
 
-// A structure cannot hold a view, so the station is an end index into the line. See friction 1.
-export item Measurement = structure {
-    station_end: int; // The station name is `line[0..station_end]`.
+// An alias structure: `station` is a range into the line. See friction 1.
+export item Measurement = alias structure {
+    alias station: string;
     temperature_tenths: int;
 
     // A line looks like "Hamburg;12.0". The search for ';' starts at the end, where the temperature has at most five bytes.
-    item fromLine(line: string): Measurement = {
+    item fromLine(line: string): alias Measurement = {
         val SEMICOLON_BYTE = 59;
         var separator_index = line.length - 1;
         while line.getByteAt(separator_index) != SEMICOLON_BYTE {
@@ -108,7 +108,7 @@ export item Measurement = structure {
         }
 
         return .{
-            station_end = separator_index,
+            station = line[0..separator_index],
             temperature_tenths = parseTemperatureTenths(line[separator_index + 1..line.length]),
         };
     };
@@ -121,7 +121,7 @@ item { Allocator, copy, free, replace, concat } = import "standard/memory";
 item { readFileChunk, findByte } = import "builtin";
 
 // Reads a file one chunk at a time. `buffer` holds the incomplete line of the previous chunk and then the new chunk.
-// `nextLine` returns a view into `buffer`. The original split each chunk into new strings.
+// `nextLine` returns an alias into `buffer`. The original split each chunk into new strings.
 export item LineReader = structure {
     path: string;
     allocator: Allocator;
@@ -159,8 +159,8 @@ export item LineReader = structure {
         }
     };
 
-    // Call only after `hasNextLine` returned true. The view stays valid until the next call on the reader.
-    item nextLine(alias &self: LineReader): string = {
+    // Call only after `hasNextLine` returned true. The alias stays valid until the next call on the reader.
+    item nextLine(&self: LineReader): alias string = {
         val start = self.line_start;
         self.line_start = self.line_end + 1;
 
@@ -179,7 +179,7 @@ export item LineReader = structure {
 
         // The range is the incomplete line. Its last use is in `concat`, so `replace` may write `self.buffer` after it.
         val next_buffer = concat(self.buffer[self.line_start..self.buffer.length], chunk, self.allocator);
-        free(replace(&self.buffer, ^next_buffer)); // Open point 14.3: an overwrite needs `replace`.
+        free(replace(&self.buffer, ^next_buffer)); // Open point 16.3: an overwrite needs `replace`.
         self.line_start = 0;
     };
 };
@@ -277,7 +277,7 @@ export item StationTable = structure {
 
 // Sorts in place, byte by byte by name. Insertion sort is O(n²), which is fast enough for at most 10,000 stations.
 // The original moved `stations[index]` out and shifted the others. Moving out of an element is forbidden
-// (open point 14.12), so this version swaps neighbors. That writes more, but each swap only exchanges headers.
+// (open point 16.12), so this version swaps neighbors. That writes more, but each swap only exchanges headers.
 export item sortStationsByName(&stations: StationStatistics[]): unit = {
     var index = 1;
     while index < stations.length : index += 1 {
@@ -310,8 +310,8 @@ item main(): unit = {
     while reader.hasNextLine() {
         alias line = reader.nextLine(); // Locks `reader` until the last use of `line`.
         if line.length > 0 {
-            val measurement = Measurement.fromLine(line);
-            table.record(line[0..measurement.station_end], measurement.temperature_tenths);
+            alias measurement = Measurement.fromLine(line);
+            table.record(measurement.station, measurement.temperature_tenths);
         }
     }
 
@@ -320,7 +320,7 @@ item main(): unit = {
     var out = TextBuffer.create(heap);
     defer free(^out);
     writeResult(&out, table.stations);
-    printString(out.text()); // `text` returns a view: `item text(alias self: TextBuffer): string`.
+    printString(out.text()); // `text` returns an alias: `item text(self: TextBuffer): alias string`.
 };
 
 // Was `formatResult`, which collected the parts in a `string[]` and joined them.

@@ -1,15 +1,17 @@
 // DRAFT from 2026-12-13. This file does not compile. It is a tour of a memory model that is not implemented.
 //
 // It follows the style of `matcha-compiler/examples/learning-matcha.mt`.
-// It builds on `learning-matcha.draft.mt` in this folder and changes it in seven places:
+// It builds on `learning-matcha.draft.mt` in this folder and changes it in nine places:
 // 1. `slot` is `var` again.
 // 2. `moved` parameters become `^` parameters. The call shows `^x` too.
 // 3. The alias rule is only as strict as memory safety needs. Several aliases into one value can write.
-// 4. A function can return a view into one parameter. The parameter is marked `alias`.
+// 4. A function can return an alias into its parameters. The return type says `alias`.
 // 5. Arrays with a fixed size, such as `int[3]`.
 // 6. Explicit allocators. Each call that allocates takes an `Allocator`.
 // 7. Explicit frees. Each value that owns heap memory must be moved exactly once:
 //    to a new owner, to a `return`, or to `free`.
+// 8. Alias structures: a group of aliases and plain values.
+// 9. Generators: functions that give a `for` loop one element at a time.
 //
 // The goal is a systems language with explicit allocators and memory safety.
 // It needs no garbage collector, no reference counts, no lifetime annotations, and no borrow checker.
@@ -17,9 +19,9 @@
 // The model in one paragraph:
 // Everything is a value, and each value has exactly one owner. Memory forms a forest: each owner is the
 // root of a tree, and each heap buffer has exactly one pointer to it. A name is a value (`val`), a place
-// that can change (`var`), or a view into a place (`alias`). A view never outlives the function that
-// made it. Each allocation names its allocator, and each free is visible in the code. The compiler
-// checks that each owner is freed exactly once, and that no write frees memory that a view still shows.
+// that can change (`var`), or a second name for a place (`alias`). An alias never outlives the places
+// it names. Each allocation names its allocator, and each free is visible in the code. The compiler
+// checks that each owner is freed exactly once, and that no write frees memory that an alias still shows.
 //
 // Sections:
 // 1. Where values live
@@ -32,10 +34,12 @@
 // 8. `alias`
 // 9. `for` and `match` bindings
 // 10. Ranges
-// 11. Returning values and views
-// 12. Arrays with a fixed size
-// 13. Owning pointers
-// 14. Open points, each with an example
+// 11. Returning values and aliases
+// 12. Alias structures
+// 13. Generators
+// 14. Arrays with a fixed size
+// 15. Owning pointers
+// 16. Open points, each with an example
 
 item { printInt, printString } = import "builtin";
 item { Allocator, heap, createPool, copy, free, concat, split, readFile } = import "standard/memory";
@@ -111,7 +115,7 @@ val pool: Allocator = createPool(1024 * 1024);
 // An allocator still chooses how it reserves and reuses memory: a pool, a bump allocator that never
 // reclaims, a page allocator, or a debug allocator that reports leaks.
 // A pool reuses the memory of freed values, for example from one request for the next.
-// Giving memory back to the operating system is not possible. See open point 14.4.
+// Giving memory back to the operating system is not possible. See open point 16.4.
 
 // The state of an allocator lives in a global table, never inside a value.
 // Zig's `FixedBufferAllocator` over a stack array is not possible: it would be a stored reference
@@ -123,9 +127,9 @@ val greeting = concat("Hello, ", "Ada", pool);
 
 // The value stores the handle in its header.
 // Each later growth and the free use the stored handle, so `free` takes no allocator.
-var names: string[] = [] in pool; // `in` is placeholder syntax, see open point 14.2.
+var names: string[] = [] in pool; // `in` is placeholder syntax, see open point 16.2.
 defer free(^names);               // Section 5 explains `free` and `defer`.
-names.append(^greeting);          // May grow the buffer through `pool`. See open point 14.1.
+names.append(^greeting);          // May grow the buffer through `pool`. See open point 16.1.
 
 // A value never changes its allocator. To put a value into another allocator, copy it there.
 val backup = copy(names, heap);
@@ -142,10 +146,10 @@ defer free(^backup);
 // String literals live in static memory. They have a static handle, and their free does nothing.
 
 // Allocation is library code, so it can fail and return an error union.
-// Then each call that can grow must be able to fail too (open point 14.1),
-// and an operator cannot allocate, because it cannot return an error (open point 14.2).
+// Then each call that can grow must be able to fail too (open point 16.1),
+// and an operator cannot allocate, because it cannot return an error (open point 16.2).
 
-// Allocators themselves need raw memory. They are written in an unsafe layer. See open point 14.8.
+// Allocators themselves need raw memory. They are written in an unsafe layer. See open point 16.8.
 
 
 // # 5. Freeing memory
@@ -187,7 +191,7 @@ val first_line = readFirstLine("app.log", heap);
 defer free(^first_line);
 
 // An `alias` and an `&` parameter own nothing, so they free nothing.
-// A panic stops the process. See open point 14.7.
+// A panic stops the process. See open point 16.7.
 
 
 // # 6. Copies
@@ -255,8 +259,8 @@ registry.register(copy("Grace", heap)); // A temporary has no name, so it needs 
 
 // In one call, a place passed with `&` must not overlap any other argument.
 // The callee trusts that its read parameters do not change during the call.
-// The check sees through aliases and views. An alias counts as its place, and a view from
-// section 11 counts as its whole argument:
+// The check sees through aliases. An alias counts as its place, and a returned alias from
+// section 11 counts as each argument that it could point into:
 //     alias first_task = board.task(0);
 //     merge(&first_task, board); // error: `first_task` is inside `board`
 item addInto(&target: int[], source: int[]): unit = {
@@ -335,8 +339,9 @@ alias first_dependency = first.dependencies[0];
 // free(^project); // error: moves out a place that contains live aliases
 
 // An alias can only change what it shows through a write in the same function.
-// It cannot be a structure field, it cannot be stored, and it cannot be passed on.
-// So each change that an alias shows is visible in the same function.
+// It cannot be a field of a normal structure and it cannot be stored. It can be passed as an argument,
+// and it leaves a function only as a returned alias (section 11), which locks the arguments.
+// So each change that an alias shows is visible in the same function or marked with `&` at a call.
 // An alias of a var can write. An alias of a val is read-only.
 // Each alias ends after its last use.
 
@@ -402,14 +407,15 @@ val row = "Hamburg;12.0";
 alias station = row[0..7];
 printString(station); // Prints "Hamburg".
 
-// A range cannot be a structure field. To keep a position, store the indexes.
+// A range cannot be a field of a normal structure. To keep a position there, store the indexes.
+// An alias structure (section 12) can hold a range.
 item Span = structure {
     start: int;
     end: int;
 };
 
 
-// # 11. Returning values and views
+// # 11. Returning values and aliases
 
 // A function can create a value and return it. The return moves the value to the caller.
 // Only the header moves. The caller owns the value and must free it.
@@ -424,19 +430,19 @@ item createGreetings(allocator: Allocator): string[] = {
 val greetings = createGreetings(heap);
 defer free(^greetings);
 
-// A function can also return a view into one parameter. The parameter is marked `alias`.
-item findFirstWord(alias text: string): string = {
+// A function can also return an alias into its parameters. The return type starts with `alias`.
+item findFirstWord(text: string): alias string = {
     var end = 0;
     while end < text.length and text.getByteAt(end) != 32 : end += 1 {}
 
     return text[0..end];
 };
 
-// `alias &` gives a view that can write.
+// From an `&` parameter, the returned alias can write.
 item Board = structure {
     tasks: Task[];
 
-    item task(alias &self: Board, index: int): Task = self.tasks[index];
+    item task(&self: Board, index: int): alias Task = self.tasks[index];
 };
 
 // The caller binds the result with `alias`, so a reader sees that no copy happens.
@@ -445,37 +451,142 @@ alias word = findFirstWord(sentence);
 printString(word); // Prints "hello".
 
 // The rules:
-// 1. At most one parameter is marked `alias`. With one source, no lifetime annotations are needed.
-// 2. The function returns a place inside that parameter, such as `text[0..end]` or `self.tasks[index]`.
-//    It cannot return a local or another parameter.
-//    It can return the result of another such call on that parameter.
-// 3. The caller does not know where inside the argument the view points.
-//    So while the view is in use, each write to the argument or its parts is an error. Reads are fine.
-// 4. The argument must live longer than the view. With a temporary argument, the view can only be
+// 1. The function returns a place inside its parameters, such as `text[0..end]` or `self.tasks[index]`.
+//    It cannot return a local. It can return an alias that another such call returned for its parameters.
+// 2. The caller does not know where the alias points. It counts as an alias with an unknown path below
+//    each argument whose type can contain the result. The unknown part counts as crossing a heap buffer.
+//    So while the alias is in use, each write to those arguments or their parts is an error. Reads are fine.
+//    In `board.task(3)`, only `board` counts, because an `int` cannot contain a `Task`.
+// 3. When several parameters could hold the result, `from` names the source:
+//        item pickX(first: Point, second: Point): alias int from first = first.x;
+//    `from` can also name an alias field of a parameter. Section 12 shows why.
+// 4. From a read parameter, the alias is read-only. From an `&` parameter, it can write,
+//    and the argument must be a var.
+// 5. The arguments must live longer than the alias. With a temporary argument, the alias can only be
 //    used in the same statement: `printString(findFirstWord(readLine(heap)))` is OK, but
 //    `alias w = findFirstWord(readLine(heap))` is an error.
-// 5. With `alias &`, the argument must be a var, as for `&`.
-// 6. A view counts as an alias at its argument, with an unknown path below it.
-//    The unknown part counts as crossing a heap buffer. Rule 3 follows from this.
-// 7. A view can only be bound with `alias`, passed as an argument, or copied.
+// 6. A returned alias can only be bound with `alias`, passed as an argument, or copied.
 //    `val word = findFirstWord(sentence)` is an error: `word` would own bytes that `sentence` owns.
-// 8. In the function, the returned view counts as a live alias while each `defer` runs.
-//    Otherwise a `defer` could move memory after the view was made:
-//        item firstTask(alias &self: Project): Task = {
-//            defer self.tasks.append(...); // error: the returned view sits in this buffer
+// 7. In the function, the returned alias counts as a live alias while each `defer` runs.
+//    Otherwise a `defer` could move memory after the alias was made:
+//        item firstTask(&self: Project): alias Task = {
+//            defer self.tasks.append(...); // error: the returned alias sits in this buffer
 //            return self.tasks[0];
 //        };
 //
 // The function returns a pointer, or a pointer and a length for a range.
 // This is Hylo's subscripts in the form of a function. Hylo needs coroutines (`yield`), because a
-// subscript can compute a temporary value. Here a view can only show a place that already exists.
+// subscript can compute a temporary value. Here a returned alias can only show a place that already exists.
+// The syntax `: alias T` and `from` is a draft. It reads heavy, and a lighter form is welcome.
 
 // To keep the result, copy it.
 val owned_word = copy(findFirstWord(sentence), heap);
 defer free(^owned_word);
 
 
-// # 12. Arrays with a fixed size
+// # 12. Alias structures
+
+// `alias` comes in three shapes:
+// - an alias for one place: `alias task = project.tasks[0];`
+// - a range, an alias for a run of neighboring places: `alias station = row[0..7];`
+// - an alias structure: a group of aliases and plain values.
+// All three follow the same rules. The alias rule protects each place that they point into,
+// and they live only as aliases, so they never outlive those places.
+
+// An alias structure marks its alias fields with `alias`. Its other fields are plain values.
+item Cursor = alias structure {
+    alias text: string;
+    position: int;
+
+    // Returns the bytes up to the next `separator`, and moves behind it.
+    // `from self.text`: the result points into what `self.text` points into, not into the cursor.
+    item readUntil(&self: Cursor, separator: int): alias string from self.text = {
+        val start = self.position;
+        while self.position < self.text.length and self.text.getByteAt(self.position) != separator : self.position += 1 {}
+        val end = self.position;
+        self.position += 1;
+
+        return self.text[start..end];
+    };
+};
+
+val reading = "Hamburg;12.0";
+alias cursor = Cursor { text = reading, position = 0 };
+alias station_name = cursor.readUntil(59); // 59 is ';'.
+alias temperature = cursor.readUntil(10);  // 10 is a newline. The text ends before one.
+printString(station_name); // Prints "Hamburg".
+printString(temperature);  // Prints "12.0".
+// The second call changes `cursor` while `station_name` is in use. That is legal because of `from self.text`:
+// `station_name` points into `reading`, not into `cursor`.
+
+// The rules:
+// 1. An alias structure is bound only with `alias`. A literal creates it, and each alias field gets a place.
+// 2. Its fields are aliases of any shape, or plain values. A field that owns heap memory is an error,
+//    because an alias owns nothing and frees nothing.
+// 3. An alias field cannot point elsewhere after creation. `cursor.text = other` is an error.
+//    Plain fields can change.
+// 4. An alias field can write only if its place can. Here `text` is read-only, because `reading` is a val.
+// 5. It cannot be a field of a normal structure or an element of an array.
+//    It can be a field of another alias structure.
+// 6. It leaves a function only as a returned alias. Each alias field must then point into the parameters.
+// 7. The alias rule protects each place that its alias fields point into.
+//    The overlap rule sees through it: passing `&cursor` counts as passing `&` for each place
+//    that a writable alias field points into.
+
+
+// # 13. Generators
+
+// A generator is a function that gives a `for` loop one element at a time.
+// Its return type starts with `yield`. Each `yield` pauses the function and gives the loop one element.
+item words(text: string): yield alias string = {
+    var start = 0;
+    var index = 0;
+    while index <= text.length : index += 1 {
+        if index == text.length or text.getByteAt(index) == 32 {
+            yield text[start..index];
+            start = index + 1;
+        }
+    }
+};
+
+for word in words(sentence) {
+    printString(word); // Prints "hello", then "world".
+}
+
+// A generator can also yield plain values.
+item countTo(limit: int): yield int = {
+    var number = 1;
+    while number <= limit : number += 1 {
+        yield number;
+    }
+};
+
+// A generator can loop over another generator. So a filter is a generator with a `for`, an `if`, and a `yield`.
+item longWords(text: string, minimum: int): yield alias string = {
+    for word in words(text) {
+        if word.length >= minimum {
+            yield word;
+        }
+    }
+};
+
+// The rules:
+// 1. A generator can only be the subject of a `for` loop. It is not a value:
+//    it cannot be bound, stored, or returned.
+// 2. Its paused state is like an alias structure that the compiler builds.
+//    So its locals can hold aliases into its parameters.
+// 3. A yielded alias follows the rules for returned aliases in section 11.
+//    While the loop runs, the arguments are locked.
+// 4. The loop binding ends at the end of each step. It cannot be kept for the next step.
+// 5. `break`, `return`, and the end of the loop end the generator. Each `defer` in the generator runs then.
+// 6. The compiler keeps the paused state in the frame of the loop. A generator never allocates.
+//
+// Precedent: generators in Python and C#, and Swift's `_read` and `_modify` accessors, which `yield` a place.
+// A generator covers most iterators. A cursor that is kept between separate calls needs an alias structure.
+// A general `Iterator` interface needs generics.
+
+
+// # 14. Arrays with a fixed size
 
 // `int[3]` has exactly three elements. They sit inline, so the array needs no allocator.
 // An array with a fixed size of plain elements is a plain type: an assignment copies it.
@@ -492,7 +603,7 @@ val buffer: int[256] = [0; 256];
 
 // `int[3][4]` is an array of four `int[3]`. Type modifiers read from right to left.
 
-// A fixed array can be passed where a read or `alias` parameter has type `int[]`.
+// A fixed array can be passed where a read parameter has type `int[]`.
 // The function sees it as a range. An `&` parameter of type `int[]` does not accept it,
 // because the function could change its length.
 printInt(sumNumbers(primes));
@@ -500,7 +611,7 @@ printInt(sumNumbers(primes));
 // A fixed array maps to a C array, so C interop can use it directly.
 
 
-// # 13. Owning pointers
+// # 15. Owning pointers
 
 // An array value has a pointer inside, but it is not a reference.
 // A reference is a second path to data that something else owns.
@@ -522,11 +633,11 @@ item Folder = structure {
 };
 
 
-// # 14. Open points
+// # 16. Open points
 
 // Each point has an example of the problem and the options. Syntax in the options is a placeholder.
 
-// ## 14.1 Growth allocates without showing it
+// ## 16.1 Growth allocates without showing it
 
 // `names.append(^greeting)` can grow the buffer through the stored handle. The call does not show it.
 // Option A: accept it. The allocator was named when the value was created.
@@ -534,7 +645,7 @@ item Folder = structure {
 //     A runtime check makes sure that it matches the stored handle.
 // Option B is more explicit and noisier.
 
-// ## 14.2 Operators and literals that allocate
+// ## 16.2 Operators and literals that allocate
 
 // `a + b` for strings, `[1, 2, 3]`, and `.{ ..user }` all allocate, and none of them has a place for an allocator.
 // Option A: no allocating operators. Write `concat(a, b, allocator)` and `copy(...)`.
@@ -542,7 +653,7 @@ item Folder = structure {
 // String literals: they live in static memory. Must a `val` that holds a literal be freed?
 //     Option A: yes, and the free does nothing. Option B: the compiler knows the static handle and needs no free.
 
-// ## 14.3 Overwriting a value that owns heap memory
+// ## 16.3 Overwriting a value that owns heap memory
 
 // With explicit frees, each of these drops the old value without a move:
 //     task.name = copy("Review", heap); // drops the old name
@@ -554,7 +665,7 @@ item Folder = structure {
 // This point decides whether the model feels good or tiring. A paper port of the
 // 1 billion row challenge implementation would show the cost.
 
-// ## 14.4 Arenas and explicit frees
+// ## 16.4 Arenas and explicit frees
 
 // In Zig, an arena is freed at once: one arena for each request, with no single frees.
 // That conflicts with explicit frees, where each value must be moved exactly once.
@@ -569,13 +680,13 @@ item Folder = structure {
 //     Fully static. It loses freeing at once and giving memory back to the operating system.
 // Option B: arenas with a runtime check. The arena counts its live values, and its end panics if the count is not 0.
 //     Memory stays safe, but an error that should be a compile error appears at run time.
-// Option C: values from an arena act like views. They need no free, because the arena frees them.
+// Option C: values from an arena act like aliases. They need no free, because the arena frees them.
 //     They cannot leave the scope of the arena, and a function that returns one marks its allocator
-//     parameter, as `alias` marks a parameter for a returned view. The same rule would allow an
+//     parameter, as `: alias T` marks a returned alias. The same rule would allow an
 //     allocator over a stack array. This is region typing, which is close to lifetimes.
 // Option A is the current choice. Option C is the only form that keeps both arenas and compile-time safety.
 
-// ## 14.5 Resources with only plain fields
+// ## 16.5 Resources with only plain fields
 
 // This structure has only plain fields, so it is a plain type and copies.
 item File = structure {
@@ -589,7 +700,7 @@ item File = structure {
 //     Then `File` moves, `copy` refuses it, and `close(^file)` must happen exactly once.
 // Option B: a library type for a resource handle, for example `descriptor: Resource<int>`. It needs generics.
 
-// ## 14.6 Plain or owning depends on the fields
+// ## 16.6 Plain or owning depends on the fields
 
 // Add a `string` field to `Point`, and `Point` becomes an owning type.
 // Then each `val b = a; use(a)` is an error, and each `Point` needs a free.
@@ -597,20 +708,20 @@ item File = structure {
 // Option A: accept it.
 // Option B: a type declares that it is plain, and a field that owns heap memory is then an error at the declaration.
 
-// ## 14.7 Panics
+// ## 16.7 Panics
 
 // A panic skips each `defer` and each `free`.
 // Option A: a panic stops the process. The operating system takes back the memory.
 // Option B: a panic unwinds the stack and runs each `defer`. Necessary if a program can recover from a panic.
 // Option A is suggested.
 
-// ## 14.8 The unsafe layer
+// ## 16.8 The unsafe layer
 
 // Allocators need raw memory and raw pointers. C interop needs them too.
 // Something like an `unsafe` block or an `unsafe` module is needed. The safe model is built on top.
 // The safety promise then means "safe outside unsafe code", as in Rust.
 
-// ## 14.9 Threads
+// ## 16.9 Threads
 
 // Memory safety also means no data races.
 // Moving a value into a thread is already safe: the value has one owner, and an alias cannot leave its function.
@@ -619,32 +730,32 @@ item File = structure {
 // Option B: a lock type in the library that owns a value and gives out one `&` access at a time.
 //     Several threads must hold the lock itself. That needs a shared type in the unsafe layer.
 
-// ## 14.10 Closures
+// ## 16.10 Closures
 
 // A closure that uses a var of its surroundings keeps a reference to that var.
 // Option A: a closure captures by move or by copy only.
 // Option B: a closure that captures a var is local, like an alias. It cannot be stored or returned.
-// A closure that can write a var has the same hole as 14.14: a call does not show the write.
+// A closure that can write a var has the same hole as 16.14: a call does not show the write.
 
-// ## 14.11 `copy` for each type
+// ## 16.11 `copy` for each type
 
 // `copy` must work for each type that can be copied. That is a generic function.
 // Option A: a compiler intrinsic in `standard/memory`, until generics exist.
 // Option B: each type writes its own copy function.
 
-// ## 14.12 Moving a part out of a value
+// ## 16.12 Moving a part out of a value
 
 // val first_name = project.tasks[0].name; // Moves the string out. What is in the element after this line?
 // Option A: forbid it. Use `alias`, `copy`, or `replace`.
 // Option B: allow a move out of a field. The value is partly dead until the field gets a new value.
 //     A move out of an array element stays forbidden.
 
-// ## 14.13 Functions over fixed arrays of any length
+// ## 16.13 Functions over fixed arrays of any length
 
-// `item sum(numbers: int[3])` takes only length 3. Section 12 lets a fixed array be passed as a range.
+// `item sum(numbers: int[3])` takes only length 3. Section 14 lets a fixed array be passed as a range.
 // Generics over the length, `int[N]`, can come later.
 
-// ## 14.14 Writes to top-level vars
+// ## 16.14 Writes to top-level vars
 
 // A function can write a top-level var without an `&` at the call.
 // Then neither the alias rule nor the overlap rule sees the write. This breaks memory safety.
@@ -658,7 +769,7 @@ item File = structure {
 // Option B: a function declares which top-level vars it writes. A call counts as a write to each of them.
 // Option C: a runtime check, as Swift does for global variables.
 
-// ## 14.15 Indexes that differ for sure
+// ## 16.15 Indexes that differ for sure
 
 // The compiler treats each index as possibly equal to each other index. That is safe but sometimes too strict:
 //     alias cell = grid[0][0];
