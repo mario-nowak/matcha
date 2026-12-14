@@ -103,9 +103,20 @@ printInt(first_point.x); // Prints 1.
 // # 4. Allocators
 
 // An `Allocator` is a handle: a plain value that names an allocator. It copies freely.
-// Each allocator lives until the program ends, so a stored handle can never point to a freed allocator.
+// Each allocator lives until the program ends. There is no `destroy`.
+// So a stored handle can never point to a freed allocator, and the compiler needs no check for it.
 // `heap` is the general allocator. `createPool` makes another one.
 val pool: Allocator = createPool(1024 * 1024);
+
+// An allocator still chooses how it reserves and reuses memory: a pool, a bump allocator that never
+// reclaims, a page allocator, or a debug allocator that reports leaks.
+// A pool reuses the memory of freed values, for example from one request for the next.
+// Giving memory back to the operating system is not possible. See open point 14.4.
+
+// The state of an allocator lives in a global table, never inside a value.
+// Zig's `FixedBufferAllocator` over a stack array is not possible: it would be a stored reference
+// to memory that something else owns, and it would dangle when that value is freed or moved.
+// So a structure that holds an `Allocator` holds only the handle. Freeing the structure does not free the allocator.
 
 // Each call that allocates takes the allocator as a parameter. A reader sees where memory comes from.
 val greeting = concat("Hello, ", "Ada", pool);
@@ -125,9 +136,14 @@ defer free(^backup);
 
 // A function that makes temporary values and a result can take two allocators.
 // Zig code does the same with a temporary arena.
+// Here `scratch` is a pool that lives forever and reuses the memory of the freed temporary values.
 //     item readFirstLine(path: string, scratch: Allocator, result: Allocator): string = ...;
 
 // String literals live in static memory. They have a static handle, and their free does nothing.
+
+// Allocation is library code, so it can fail and return an error union.
+// Then each call that can grow must be able to fail too (open point 14.1),
+// and an operator cannot allocate, because it cannot return an error (open point 14.2).
 
 // Allocators themselves need raw memory. They are written in an unsafe layer. See open point 14.8.
 
@@ -538,19 +554,26 @@ item Folder = structure {
 // This point decides whether the model feels good or tiring. A paper port of the
 // 1 billion row challenge implementation would show the cost.
 
-// ## 14.4 Arenas
+// ## 14.4 Arenas and explicit frees
 
-// An arena that is freed at the end of a block is a lifetime. A value from the arena must not
-// move to a place outside the block, and a `^` parameter could store it anywhere.
+// In Zig, an arena is freed at once: one arena for each request, with no single frees.
+// That conflicts with explicit frees, where each value must be moved exactly once.
+// A value from an arena also must not move to a place that lives longer than the arena,
+// and a `^` parameter could store it anywhere.
 //     arena scratch {
 //         val lines = split(content, "\n", scratch);
-//         defer free(^lines);
 //         total += lines.length;
-//     }
-// Option A: a runtime check. The arena counts its live values. Each `free` decreases the count.
-//     At the end of the block, the count must be 0, or the program panics before memory is used after a free.
-// Option B: a static check. It needs lifetimes in signatures.
-// Option A is suggested. Option B would only replace a runtime panic with a compile error.
+//     } // Frees all of `scratch` at once.
+//
+// Option A: no arenas, as section 4 says. Allocators live forever, and pools reuse freed memory.
+//     Fully static. It loses freeing at once and giving memory back to the operating system.
+// Option B: arenas with a runtime check. The arena counts its live values, and its end panics if the count is not 0.
+//     Memory stays safe, but an error that should be a compile error appears at run time.
+// Option C: values from an arena act like views. They need no free, because the arena frees them.
+//     They cannot leave the scope of the arena, and a function that returns one marks its allocator
+//     parameter, as `alias` marks a parameter for a returned view. The same rule would allow an
+//     allocator over a stack array. This is region typing, which is close to lifetimes.
+// Option A is the current choice. Option C is the only form that keeps both arenas and compile-time safety.
 
 // ## 14.5 Resources with only plain fields
 
