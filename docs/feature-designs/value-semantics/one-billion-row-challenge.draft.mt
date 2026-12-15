@@ -15,7 +15,7 @@
 // 3. Explicit frees are not tiring here: three `defer` lines in `main`, one `defer` and one `replace` in the reader.
 //    Most values are aliases or plain values, and those need no free.
 // 4. Insertion sort needs no move out of an element (open point 17.12). It swaps neighbors instead.
-// 5. The `Context` (section 16 of the draft) shows where input and output happen: only `main` and the reader
+// 5. The `System` (section 16 of the draft) shows where input and output happen: only `main` and the reader
 //    take it. Parsing, hashing, the table, sorting, and formatting have no `Io`, so they cannot do input or output.
 // 6. With an `Io`, the reader holds an open `File` instead of a copy of its path.
 //
@@ -123,12 +123,12 @@ export item Measurement = alias structure {
 // # line_reader.mt
 
 item { Allocator, copy, free, replace, concat } = import "standard/memory";
-item { Context, File } = import "standard/io";
+item { System, File } = import "standard/io";
 item { findByte } = import "builtin";
 
 // Reads a file one chunk at a time. `buffer` holds the incomplete line of the previous chunk and then the new chunk.
 // `nextLine` returns an alias into `buffer`. The original split each chunk into new strings.
-// The reader stores no `Io` and no allocator. Each call that reads takes the context.
+// The reader stores no `Io` and no allocator. Each call that reads takes the system.
 export item LineReader = structure {
     file: File;
     buffer: string;
@@ -136,22 +136,22 @@ export item LineReader = structure {
     line_end: int; // End of the next line. `hasNextLine` sets it.
     is_at_end_of_file: boolean;
 
-    item open(path: string, context: Context): LineReader = .{
-        file = context.io.openFile(path), // Can fail. See friction 9.
+    item open(path: string, system: System): LineReader = .{
+        file = system.io.openFile(path), // Can fail. See friction 9.
         buffer = "", // A literal in static memory. Its free does nothing.
         line_start = 0,
         line_end = 0,
         is_at_end_of_file = false,
     };
 
-    // Closes the file and frees the buffer. `reader.close(context)` moves the reader without a marker.
+    // Closes the file and frees the buffer. `reader.close(system)` moves the reader without a marker.
     // It moves both fields out of `self`, which is dead afterward. That needs open point 17.12, option B.
-    item close(^self: LineReader, context: Context): unit = {
-        context.io.close(^self.file);
+    item close(^self: LineReader, system: System): unit = {
+        system.io.close(^self.file);
         free(^self.buffer);
     };
 
-    item hasNextLine(&self: LineReader, context: Context): boolean = {
+    item hasNextLine(&self: LineReader, system: System): boolean = {
         val NEWLINE_BYTE = 10;
         loop {
             // `findByte` returns -1 when the byte is not found, also when the start is past the end.
@@ -165,12 +165,12 @@ export item LineReader = structure {
                 self.line_end = self.buffer.length;
                 return self.line_start < self.buffer.length;
             }
-            self.readNextChunk(context);
+            self.readNextChunk(system);
         }
     };
 
     // Call only after `hasNextLine` returned true. The alias stays valid until the next call on the reader.
-    // It needs no context: it only returns a part of the buffer.
+    // It needs no system: it only returns a part of the buffer.
     item nextLine(&self: LineReader): alias string = {
         val start = self.line_start;
         self.line_start = self.line_end + 1;
@@ -178,9 +178,9 @@ export item LineReader = structure {
         return self.buffer[start..self.line_end];
     };
 
-    item readNextChunk(&self: LineReader, context: Context): unit = {
+    item readNextChunk(&self: LineReader, system: System): unit = {
         val CHUNK_LENGTH_BYTES = 1048576;
-        val chunk = self.file.readChunk(context.io, CHUNK_LENGTH_BYTES, context.allocator); // Can fail. See friction 9.
+        val chunk = self.file.readChunk(system.io, CHUNK_LENGTH_BYTES, system.allocator); // Can fail. See friction 9.
         defer free(^chunk);
         if chunk.length == 0 {
             self.is_at_end_of_file = true;
@@ -188,7 +188,7 @@ export item LineReader = structure {
         }
 
         // The range is the incomplete line. Its last use is in `concat`, so `replace` may write `self.buffer` after it.
-        val next_buffer = concat(self.buffer[self.line_start..self.buffer.length], chunk, context.allocator);
+        val next_buffer = concat(self.buffer[self.line_start..self.buffer.length], chunk, system.allocator);
         free(replace(&self.buffer, ^next_buffer)); // Open point 17.3: an overwrite needs `replace`.
         self.line_start = 0;
     };
@@ -303,30 +303,30 @@ export item sortStationsByName(&stations: StationStatistics[]): unit = {
 
 // # main.mt
 
-// `main` gets the context from the runtime. Nothing else in the program can do input or output.
-item main(context: Context): unit = {
-    val output = context.io.output();
-    alias arguments = context.io.arguments(); // The runtime owns the arguments, so there is nothing to free.
+// `main` gets the system from the runtime. Nothing else in the program can do input or output.
+item main(system: System): unit = {
+    val output = system.io.output();
+    alias arguments = system.io.arguments(); // The runtime owns the arguments, so there is nothing to free.
     if arguments.length != 1 {
         output.write("Usage: main <measurements file>");
         return;
     }
 
-    var table = StationTable.create(context.allocator);
+    var table = StationTable.create(system.allocator);
     defer free(^table);
-    var reader = LineReader.open(arguments[0], context);
-    defer reader.close(context);
-    while reader.hasNextLine(context) {
+    var reader = LineReader.open(arguments[0], system);
+    defer reader.close(system);
+    while reader.hasNextLine(system) {
         alias line = reader.nextLine(); // Locks `reader` until the last use of `line`.
         if line.length > 0 {
             alias measurement = Measurement.fromLine(line);
-            table.record(measurement.station, measurement.temperature_tenths, context.allocator);
+            table.record(measurement.station, measurement.temperature_tenths, system.allocator);
         }
     }
 
     sortStationsByName(&table.stations);
 
-    var out = TextBuffer.create(context.allocator);
+    var out = TextBuffer.create(system.allocator);
     defer free(^out);
     writeResult(&out, table.stations);
     output.write(out.text()); // `text` returns an alias: `item text(self: TextBuffer): alias string`.
@@ -346,4 +346,4 @@ item writeResult(&out: TextBuffer, stations: StationStatistics[]): unit = {
     out.write("}");
 };
 
-// The runtime calls `main` with a `Context`.
+// The runtime calls `main` with a `System`.

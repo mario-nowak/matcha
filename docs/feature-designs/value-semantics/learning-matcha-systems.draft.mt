@@ -12,7 +12,7 @@
 //    to a new owner, to a `return`, or to `free`.
 // 8. Alias structures: a group of aliases and plain values.
 // 9. Generators: functions that give a `for` loop one element at a time.
-// 10. Input and output only through an `Io` handle, which `main` gets in a `Context`.
+// 10. Input and output only through an `Io` handle, which `main` gets in a `System`.
 //
 // The goal is a systems language with explicit allocators and memory safety.
 // It needs no garbage collector, no reference counts, no lifetime annotations, and no borrow checker.
@@ -40,7 +40,7 @@
 // 13. Generators
 // 14. Arrays with a fixed size
 // 15. Owning pointers
-// 16. Input, output, and the context
+// 16. Input, output, and the system
 // 17. Open points, each with an example
 
 item { printInt, printString } = import "builtin";
@@ -245,8 +245,8 @@ stretch(&path);
 // A method that changes its receiver takes `&self`. The call `x.method()` passes `&x` for you.
 // A method that keeps its receiver takes `^self`. The call `x.method()` moves `x` without a marker,
 // the same way `&self` needs none. The compiler rejects each later use of `x`.
-//     item close(^self: LineReader, context: Context): unit = ...;
-//     reader.close(context); // `reader` is dead after this line.
+//     item close(^self: LineReader, system: System): unit = ...;
+//     reader.close(system); // `reader` is dead after this line.
 
 // A function that keeps its argument marks the parameter with `^`.
 // The caller passes `^x`, and `x` is dead after the call. The same marker is in both places.
@@ -650,7 +650,7 @@ item Folder = structure {
 };
 
 
-// # 16. Input, output, and the context
+// # 16. Input, output, and the system
 
 // `Io` is a handle, like `Allocator`. A function that does input or output takes an `Io`.
 // There is no global function for input or output: no printing, no files, no network, no clock,
@@ -662,16 +662,16 @@ item Folder = structure {
 // The experimental language Zero passes a `World` to `main`. Austral calls such values capabilities.
 
 // `main` gets its handles from the runtime, bundled in a plain structure.
-item Context = structure {
+item System = structure {
     allocator: Allocator;
     io: Io;
 };
 
-// Handles copy freely, so `Context` is a plain type and a normal read parameter.
-//     item main(context: Context): unit = {
-//         val text = readFile("app.log", context);
+// Handles copy freely, so `System` is a plain type and a normal read parameter.
+//     item main(system: System): unit = {
+//         val text = readFile("app.log", system);
 //         defer free(^text);
-//         context.io.output().write(text);
+//         system.io.output().write(text);
 //     };
 
 // A smaller handle gives only part of the access. A function that only writes takes an `Output`,
@@ -679,7 +679,7 @@ item Context = structure {
 //     item log(out: Output, message: string): unit = {
 //         out.write(message);
 //     };
-//     log(context.io.output(), "started");
+//     log(system.io.output(), "started");
 
 // `Io` also decides how waiting works. The same code runs with each implementation:
 // - blocking calls on one thread, as fast as C,
@@ -692,15 +692,15 @@ item Context = structure {
 
 // `io.async` starts a call that may run out of order, and returns a future.
 // `io.await` takes the future and gives the result. The syntax is a placeholder. It needs function values.
-//     item readBoth(context: Context): string = {
-//         val first = context.io.async(readFile, "a.txt", context);
-//         val second = context.io.async(readFile, "b.txt", context);
-//         val first_text = context.io.await(^first);
+//     item readBoth(system: System): string = {
+//         val first = system.io.async(readFile, "a.txt", system);
+//         val second = system.io.async(readFile, "b.txt", system);
+//         val first_text = system.io.await(^first);
 //         defer free(^first_text);
-//         val second_text = context.io.await(^second);
+//         val second_text = system.io.await(^second);
 //         defer free(^second_text);
 //
-//         return concat(first_text, second_text, context.allocator);
+//         return concat(first_text, second_text, system.allocator);
 //     };
 
 // The rules:
@@ -720,7 +720,7 @@ item Context = structure {
 //    on each other. It fails when the `Io` cannot run two tasks at once.
 //    Using `io.async` where `io.concurrent` is needed can deadlock. The compiler cannot see this in general.
 
-// The cost: `Context` must be passed through each layer, as allocators must.
+// The cost: `System` must be passed through each layer, as allocators must.
 // One structure for all handles keeps that to one parameter.
 
 
@@ -873,9 +873,9 @@ item File = structure {
 
 // ## 17.16 Function values for tasks
 
-// `io.async(readFile, "a.txt", context)` passes a function as a value. Matcha has no function values yet.
+// `io.async(readFile, "a.txt", system)` passes a function as a value. Matcha has no function values yet.
 // Option A: function values without captures, like C function pointers. Closures come later (17.10).
-// Option B: a keyword: `async readFile("a.txt", context) in context.io`.
+// Option B: a keyword: `async readFile("a.txt", system) in system.io`.
 
 // ## 17.17 Errors
 
