@@ -12,24 +12,31 @@
 // 2. The minimal alias rule accepts the hash table as it is. In the `.Empty` arm, `record` writes the
 //    union that it matches on. No binding points into the payload, so the write is legal. The lock rule of
 //    `learning-matcha.draft.mt` would reject it.
-// 3. Explicit frees are not tiring here: four `defer free` in `main`, one `defer` and one `replace` in the reader.
+// 3. Explicit frees are not tiring here: three `defer` lines in `main`, one `defer` and one `replace` in the reader.
 //    Most values are aliases or plain values, and those need no free.
 // 4. Insertion sort needs no move out of an element (open point 17.12). It swaps neighbors instead.
+// 5. The `Context` (section 16 of the draft) shows where input and output happen: only `main` and the reader
+//    take it. Parsing, hashing, the table, sorting, and formatting have no `Io`, so they cannot do input or output.
+// 6. With an `Io`, the reader holds an open `File` instead of a copy of its path.
 //
 // Friction:
 // 1. A normal structure cannot hold an alias. `Measurement` is an alias structure (section 12 of the draft),
 //    so it can hold the station name as a range into the line. A first version used an end index instead.
 // 2. Text output needs a growable text buffer. `+` cannot allocate (open point 17.2), and strings are
 //    immutable. The port assumes a library type `TextBuffer`. The systems draft has no open point for this yet.
-// 3. `LineReader` and `StationTable` store their allocator. So `table.record(...)` allocates for a new station,
-//    and the call does not show it. That is the same question as open point 17.1, for a whole structure.
+// 3. `StationTable` stores its allocator for growth (open point 17.1). `record` takes the allocator for the
+//    copy of a new station name, so the call shows that it can allocate. The reader stores no handles.
 // 4. `nextLine` changes the reader and returns an alias. An alias from an `&` parameter can write,
 //    though `main` only reads it. A form for "changes self, returns a read-only alias" is missing.
 // 5. The repeat literal is needed for a growable array with a count known at run time:
 //    `[.Empty; SLOT_COUNT] in allocator`. Section 14 of the draft has it only for fixed arrays.
-// 6. The reader copies its path. It cannot keep an alias of `arguments[0]`, and it cannot move the element out.
-// 7. `readFileChunk` allocates a new chunk for each read. Reading into an existing buffer needs a mutable buffer.
+// 6. `File` stands for an open file and has only plain fields. It must not copy, and it must be closed exactly once.
+//    That needs open point 17.5, option A: a marker that makes it an owning type.
+// 7. `readChunk` allocates a new chunk for each read. Reading into an existing buffer needs a mutable buffer.
 // 8. `copy`, `replace`, and `swap` need generics or compiler intrinsics (open point 17.11).
+// 9. Closing the reader moves it. There is no form for a method that takes its receiver with `^`,
+//    so the port calls `LineReader.close(^reader, context)` like a plain function.
+// 10. Opening and reading a file can fail. The port ignores errors, because Matcha has no error design yet (open point 17.17).
 
 
 // # polynomial_hash.mt (unchanged)
@@ -118,30 +125,35 @@ export item Measurement = alias structure {
 // # line_reader.mt
 
 item { Allocator, copy, free, replace, concat } = import "standard/memory";
-item { readFileChunk, findByte } = import "builtin";
+item { Context, File } = import "standard/io";
+item { findByte } = import "builtin";
 
 // Reads a file one chunk at a time. `buffer` holds the incomplete line of the previous chunk and then the new chunk.
 // `nextLine` returns an alias into `buffer`. The original split each chunk into new strings.
+// The reader stores no `Io` and no allocator. Each call that reads takes the context.
 export item LineReader = structure {
-    path: string;
-    allocator: Allocator;
-    offset_bytes: int;
+    file: File;
     buffer: string;
     line_start: int; // Start of the next line in `buffer`.
     line_end: int; // End of the next line. `hasNextLine` sets it.
     is_at_end_of_file: boolean;
 
-    item open(path: string, allocator: Allocator): LineReader = .{
-        path = copy(path, allocator), // See friction 6.
-        allocator = allocator,
-        offset_bytes = 0,
+    item open(path: string, context: Context): LineReader = .{
+        file = context.io.openFile(path), // Can fail. See friction 10.
         buffer = "", // A literal in static memory. Its free does nothing.
         line_start = 0,
         line_end = 0,
         is_at_end_of_file = false,
     };
 
-    item hasNextLine(&self: LineReader): boolean = {
+    // Closes the file and frees the buffer. See friction 9.
+    // It moves both fields out of `self`, which is dead afterward. That needs open point 17.12, option B.
+    item close(^self: LineReader, context: Context): unit = {
+        context.io.close(^self.file);
+        free(^self.buffer);
+    };
+
+    item hasNextLine(&self: LineReader, context: Context): boolean = {
         val NEWLINE_BYTE = 10;
         loop {
             // `findByte` returns -1 when the byte is not found, also when the start is past the end.
@@ -155,11 +167,12 @@ export item LineReader = structure {
                 self.line_end = self.buffer.length;
                 return self.line_start < self.buffer.length;
             }
-            self.readNextChunk();
+            self.readNextChunk(context);
         }
     };
 
     // Call only after `hasNextLine` returned true. The alias stays valid until the next call on the reader.
+    // It needs no context: it only returns a part of the buffer.
     item nextLine(&self: LineReader): alias string = {
         val start = self.line_start;
         self.line_start = self.line_end + 1;
@@ -167,18 +180,17 @@ export item LineReader = structure {
         return self.buffer[start..self.line_end];
     };
 
-    item readNextChunk(&self: LineReader): unit = {
+    item readNextChunk(&self: LineReader, context: Context): unit = {
         val CHUNK_LENGTH_BYTES = 1048576;
-        val chunk = readFileChunk(self.path, self.offset_bytes, CHUNK_LENGTH_BYTES, self.allocator);
+        val chunk = self.file.readChunk(context.io, CHUNK_LENGTH_BYTES, context.allocator); // Can fail. See friction 10.
         defer free(^chunk);
         if chunk.length == 0 {
             self.is_at_end_of_file = true;
             return;
         }
-        self.offset_bytes += chunk.length;
 
         // The range is the incomplete line. Its last use is in `concat`, so `replace` may write `self.buffer` after it.
-        val next_buffer = concat(self.buffer[self.line_start..self.buffer.length], chunk, self.allocator);
+        val next_buffer = concat(self.buffer[self.line_start..self.buffer.length], chunk, context.allocator);
         free(replace(&self.buffer, ^next_buffer)); // Open point 17.3: an overwrite needs `replace`.
         self.line_start = 0;
     };
@@ -248,15 +260,16 @@ export item StationTable = structure {
         };
     };
 
-    // `station` is a range into the line. The table copies it only for a new station.
-    item record(&self: StationTable, station: string, temperature_tenths: int): unit = {
+    // `station` is a range into the line. The table copies it only for a new station, with `allocator`.
+    // The growth of `slots` and `stations` uses the stored allocator. See friction 3.
+    item record(&self: StationTable, station: string, temperature_tenths: int, allocator: Allocator): unit = {
         var slot_index = hashPolynomial(station) % self.slots.length;
         loop {
             match self.slots[slot_index] {
                 .Empty => {
                     // Writes the union that this `match` looks at. Legal: no binding points into its payload.
                     self.slots[slot_index] = .Station(self.stations.length);
-                    self.stations.append(StationStatistics.create(copy(station, self.allocator), temperature_tenths));
+                    self.stations.append(StationStatistics.create(copy(station, allocator), temperature_tenths));
                     return;
                 },
                 .Station(station_index) => {
@@ -292,35 +305,33 @@ export item sortStationsByName(&stations: StationStatistics[]): unit = {
 
 // # main.mt
 
-item { getArguments, printString } = import "builtin";
-item { heap } = import "standard/memory";
-
-item main(): unit = {
-    val arguments = getArguments(heap);
-    defer free(^arguments);
+// `main` gets the context from the runtime. Nothing else in the program can do input or output.
+item main(context: Context): unit = {
+    val output = context.io.output();
+    alias arguments = context.io.arguments(); // The runtime owns the arguments, so there is nothing to free.
     if arguments.length != 1 {
-        printString("Usage: main <measurements file>");
+        output.write("Usage: main <measurements file>");
         return;
     }
 
-    var table = StationTable.create(heap);
+    var table = StationTable.create(context.allocator);
     defer free(^table);
-    var reader = LineReader.open(arguments[0], heap);
-    defer free(^reader);
-    while reader.hasNextLine() {
+    var reader = LineReader.open(arguments[0], context);
+    defer LineReader.close(^reader, context);
+    while reader.hasNextLine(context) {
         alias line = reader.nextLine(); // Locks `reader` until the last use of `line`.
         if line.length > 0 {
             alias measurement = Measurement.fromLine(line);
-            table.record(measurement.station, measurement.temperature_tenths);
+            table.record(measurement.station, measurement.temperature_tenths, context.allocator);
         }
     }
 
     sortStationsByName(&table.stations);
 
-    var out = TextBuffer.create(heap);
+    var out = TextBuffer.create(context.allocator);
     defer free(^out);
     writeResult(&out, table.stations);
-    printString(out.text()); // `text` returns an alias: `item text(self: TextBuffer): alias string`.
+    output.write(out.text()); // `text` returns an alias: `item text(self: TextBuffer): alias string`.
 };
 
 // Was `formatResult`, which collected the parts in a `string[]` and joined them.
@@ -337,4 +348,4 @@ item writeResult(&out: TextBuffer, stations: StationStatistics[]): unit = {
     out.write("}");
 };
 
-main();
+// The runtime calls `main` with a `Context`.
