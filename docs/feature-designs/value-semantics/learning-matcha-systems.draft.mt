@@ -1,7 +1,7 @@
 // DRAFT from 2026-12-13. This file does not compile. It is a tour of a memory model that is not implemented.
 //
 // It follows the style of `matcha-compiler/examples/learning-matcha.mt`.
-// It builds on `learning-matcha.draft.mt` in this folder and changes it in nine places:
+// It builds on `learning-matcha.draft.mt` in this folder and changes it in ten places:
 // 1. `slot` is `var` again.
 // 2. `moved` parameters become `^` parameters. The call shows `^x` too.
 // 3. The alias rule is only as strict as memory safety needs. Several aliases into one value can write.
@@ -12,6 +12,7 @@
 //    to a new owner, to a `return`, or to `free`.
 // 8. Alias structures: a group of aliases and plain values.
 // 9. Generators: functions that give a `for` loop one element at a time.
+// 10. Input and output only through an `Io` handle, which `main` gets in a `Context`.
 //
 // The goal is a systems language with explicit allocators and memory safety.
 // It needs no garbage collector, no reference counts, no lifetime annotations, and no borrow checker.
@@ -39,7 +40,8 @@
 // 13. Generators
 // 14. Arrays with a fixed size
 // 15. Owning pointers
-// 16. Open points, each with an example
+// 16. Input, output, and the context
+// 17. Open points, each with an example
 
 item { printInt, printString } = import "builtin";
 item { Allocator, heap, createPool, copy, free, concat, split, readFile } = import "standard/memory";
@@ -115,7 +117,7 @@ val pool: Allocator = createPool(1024 * 1024);
 // An allocator still chooses how it reserves and reuses memory: a pool, a bump allocator that never
 // reclaims, a page allocator, or a debug allocator that reports leaks.
 // A pool reuses the memory of freed values, for example from one request for the next.
-// Giving memory back to the operating system is not possible. See open point 16.4.
+// Giving memory back to the operating system is not possible. See open point 17.4.
 
 // The state of an allocator lives in a global table, never inside a value.
 // Zig's `FixedBufferAllocator` over a stack array is not possible: it would be a stored reference
@@ -127,9 +129,9 @@ val greeting = concat("Hello, ", "Ada", pool);
 
 // The value stores the handle in its header.
 // Each later growth and the free use the stored handle, so `free` takes no allocator.
-var names: string[] = [] in pool; // `in` is placeholder syntax, see open point 16.2.
+var names: string[] = [] in pool; // `in` is placeholder syntax, see open point 17.2.
 defer free(^names);               // Section 5 explains `free` and `defer`.
-names.append(^greeting);          // May grow the buffer through `pool`. See open point 16.1.
+names.append(^greeting);          // May grow the buffer through `pool`. See open point 17.1.
 
 // A value never changes its allocator. To put a value into another allocator, copy it there.
 val backup = copy(names, heap);
@@ -146,10 +148,10 @@ defer free(^backup);
 // String literals live in static memory. They have a static handle, and their free does nothing.
 
 // Allocation is library code, so it can fail and return an error union.
-// Then each call that can grow must be able to fail too (open point 16.1),
-// and an operator cannot allocate, because it cannot return an error (open point 16.2).
+// Then each call that can grow must be able to fail too (open point 17.1),
+// and an operator cannot allocate, because it cannot return an error (open point 17.2).
 
-// Allocators themselves need raw memory. They are written in an unsafe layer. See open point 16.8.
+// Allocators themselves need raw memory. They are written in an unsafe layer. See open point 17.8.
 
 
 // # 5. Freeing memory
@@ -191,7 +193,18 @@ val first_line = readFirstLine("app.log", heap);
 defer free(^first_line);
 
 // An `alias` and an `&` parameter own nothing, so they free nothing.
-// A panic stops the process. See open point 16.7.
+// A panic stops the process. See open point 17.7.
+
+// Where branches join, each owner must be in the same state on every path: alive on all, or moved on all.
+//     if is_admin {
+//         registry.register(^name);
+//     } else {
+//         free(^name);   // Without this line: error, `name` is moved in one branch only.
+//     }
+// Rust allows the mixed case and frees through a hidden flag at the end of the scope.
+// Here each path shows what happens to the value. Austral has the same rule.
+// An owner with a pending `defer free` cannot be moved anywhere else.
+// A move inside a loop body is an error, unless the body gives the name a new value before the next step.
 
 
 // # 6. Copies
@@ -633,11 +646,85 @@ item Folder = structure {
 };
 
 
-// # 16. Open points
+// # 16. Input, output, and the context
+
+// `Io` is a handle, like `Allocator`. A function that does input or output takes an `Io`.
+// There is no global function for input or output: no printing, no files, no network, no clock,
+// no command-line arguments, and no environment variables without a handle.
+// So a function without an `Io` cannot do any input or output, and its signature shows that.
+// Earlier sections call `printString` and `printInt` without a handle, to keep the examples short.
+//
+// Precedent: Zig passes an `Io` interface the same way it passes an `Allocator` (planned for Zig 0.16).
+// The experimental language Zero passes a `World` to `main`. Austral calls such values capabilities.
+
+// `main` gets its handles from the runtime, bundled in a plain structure.
+item Context = structure {
+    allocator: Allocator;
+    io: Io;
+};
+
+// Handles copy freely, so `Context` is a plain type and a normal read parameter.
+//     item main(context: Context): unit = {
+//         val text = readFile("app.log", context);
+//         defer free(^text);
+//         context.io.output().write(text);
+//     };
+
+// A smaller handle gives only part of the access. A function that only writes takes an `Output`,
+// so its signature shows that it cannot read files or open connections.
+//     item log(out: Output, message: string): unit = {
+//         out.write(message);
+//     };
+//     log(context.io.output(), "started");
+
+// `Io` also decides how waiting works. The same code runs with each implementation:
+// - blocking calls on one thread, as fast as C,
+// - a pool of operating system threads,
+// - an event loop, such as `io_uring` on Linux, with tasks compiled into state machines like the
+//   generators in section 13. Stacks never move, so `&` and aliases stay valid.
+// Tests can pass an `Io` that fakes files and the network.
+
+// Tasks and futures:
+
+// `io.async` starts a call that may run out of order, and returns a future.
+// `io.await` takes the future and gives the result. The syntax is a placeholder. It needs function values.
+//     item readBoth(context: Context): string = {
+//         val first = context.io.async(readFile, "a.txt", context);
+//         val second = context.io.async(readFile, "b.txt", context);
+//         val first_text = context.io.await(^first);
+//         defer free(^first_text);
+//         val second_text = context.io.await(^second);
+//         defer free(^second_text);
+//
+//         return concat(first_text, second_text, context.allocator);
+//     };
+
+// The rules:
+// 1. A future is linear, like an owner. It must be moved exactly once, into `await` or `cancel`.
+//    Forgetting a future is a compile error, the same as forgetting a `free`.
+//    The rule for branches from section 5 covers early exits: on each path, each future must be awaited or cancelled.
+//    `cancel` waits like `await` and asks the task to stop. It gives the result back, if there is one.
+// 2. While a future is live, it counts as an alias into each argument that was not moved with `^`.
+//    The caller cannot write a read argument, and it cannot use an `&` argument at all.
+//    So a future cannot leave the scope of these places. This gives structured concurrency.
+// 3. The overlap rule holds across live futures: a place passed with `&` to one live future
+//    cannot be passed to another call or future until the first one is awaited.
+//    With rules 2 and 3, two tasks never write the same place, and no task writes a place that another reads.
+// 4. Values moved with `^` belong to the task. They are safe on another thread.
+// 5. `io.async` means "may run out of order". With a blocking `Io`, it runs the call at once.
+//    `io.concurrent` means "must run at the same time", for example a producer and a consumer that wait
+//    on each other. It fails when the `Io` cannot run two tasks at once.
+//    Using `io.async` where `io.concurrent` is needed can deadlock. The compiler cannot see this in general.
+
+// The cost: `Context` must be passed through each layer, as allocators must.
+// One structure for all handles keeps that to one parameter.
+
+
+// # 17. Open points
 
 // Each point has an example of the problem and the options. Syntax in the options is a placeholder.
 
-// ## 16.1 Growth allocates without showing it
+// ## 17.1 Growth allocates without showing it
 
 // `names.append(^greeting)` can grow the buffer through the stored handle. The call does not show it.
 // Option A: accept it. The allocator was named when the value was created.
@@ -645,7 +732,7 @@ item Folder = structure {
 //     A runtime check makes sure that it matches the stored handle.
 // Option B is more explicit and noisier.
 
-// ## 16.2 Operators and literals that allocate
+// ## 17.2 Operators and literals that allocate
 
 // `a + b` for strings, `[1, 2, 3]`, and `.{ ..user }` all allocate, and none of them has a place for an allocator.
 // Option A: no allocating operators. Write `concat(a, b, allocator)` and `copy(...)`.
@@ -653,7 +740,7 @@ item Folder = structure {
 // String literals: they live in static memory. Must a `val` that holds a literal be freed?
 //     Option A: yes, and the free does nothing. Option B: the compiler knows the static handle and needs no free.
 
-// ## 16.3 Overwriting a value that owns heap memory
+// ## 17.3 Overwriting a value that owns heap memory
 
 // With explicit frees, each of these drops the old value without a move:
 //     task.name = copy("Review", heap); // drops the old name
@@ -665,7 +752,7 @@ item Folder = structure {
 // This point decides whether the model feels good or tiring. A paper port of the
 // 1 billion row challenge implementation would show the cost.
 
-// ## 16.4 Arenas and explicit frees
+// ## 17.4 Arenas and explicit frees
 
 // In Zig, an arena is freed at once: one arena for each request, with no single frees.
 // That conflicts with explicit frees, where each value must be moved exactly once.
@@ -686,7 +773,7 @@ item Folder = structure {
 //     allocator over a stack array. This is region typing, which is close to lifetimes.
 // Option A is the current choice. Option C is the only form that keeps both arenas and compile-time safety.
 
-// ## 16.5 Resources with only plain fields
+// ## 17.5 Resources with only plain fields
 
 // This structure has only plain fields, so it is a plain type and copies.
 item File = structure {
@@ -700,7 +787,7 @@ item File = structure {
 //     Then `File` moves, `copy` refuses it, and `close(^file)` must happen exactly once.
 // Option B: a library type for a resource handle, for example `descriptor: Resource<int>`. It needs generics.
 
-// ## 16.6 Plain or owning depends on the fields
+// ## 17.6 Plain or owning depends on the fields
 
 // Add a `string` field to `Point`, and `Point` becomes an owning type.
 // Then each `val b = a; use(a)` is an error, and each `Point` needs a free.
@@ -708,20 +795,20 @@ item File = structure {
 // Option A: accept it.
 // Option B: a type declares that it is plain, and a field that owns heap memory is then an error at the declaration.
 
-// ## 16.7 Panics
+// ## 17.7 Panics
 
 // A panic skips each `defer` and each `free`.
 // Option A: a panic stops the process. The operating system takes back the memory.
 // Option B: a panic unwinds the stack and runs each `defer`. Necessary if a program can recover from a panic.
 // Option A is suggested.
 
-// ## 16.8 The unsafe layer
+// ## 17.8 The unsafe layer
 
 // Allocators need raw memory and raw pointers. C interop needs them too.
 // Something like an `unsafe` block or an `unsafe` module is needed. The safe model is built on top.
 // The safety promise then means "safe outside unsafe code", as in Rust.
 
-// ## 16.9 Threads
+// ## 17.9 Threads
 
 // Memory safety also means no data races.
 // Moving a value into a thread is already safe: the value has one owner, and an alias cannot leave its function.
@@ -729,33 +816,35 @@ item File = structure {
 // Option A: threads get only moved values and copies, and talk through queues.
 // Option B: a lock type in the library that owns a value and gives out one `&` access at a time.
 //     Several threads must hold the lock itself. That needs a shared type in the unsafe layer.
+// Section 16 gives tasks through `Io`, with the alias rule and the overlap rule across live futures.
+// That covers structured concurrency. Shared state that lives longer than one scope is still open.
 
-// ## 16.10 Closures
+// ## 17.10 Closures
 
 // A closure that uses a var of its surroundings keeps a reference to that var.
 // Option A: a closure captures by move or by copy only.
 // Option B: a closure that captures a var is local, like an alias. It cannot be stored or returned.
-// A closure that can write a var has the same hole as 16.14: a call does not show the write.
+// A closure that can write a var has the same hole as 17.14: a call does not show the write.
 
-// ## 16.11 `copy` for each type
+// ## 17.11 `copy` for each type
 
 // `copy` must work for each type that can be copied. That is a generic function.
 // Option A: a compiler intrinsic in `standard/memory`, until generics exist.
 // Option B: each type writes its own copy function.
 
-// ## 16.12 Moving a part out of a value
+// ## 17.12 Moving a part out of a value
 
 // val first_name = project.tasks[0].name; // Moves the string out. What is in the element after this line?
 // Option A: forbid it. Use `alias`, `copy`, or `replace`.
 // Option B: allow a move out of a field. The value is partly dead until the field gets a new value.
 //     A move out of an array element stays forbidden.
 
-// ## 16.13 Functions over fixed arrays of any length
+// ## 17.13 Functions over fixed arrays of any length
 
 // `item sum(numbers: int[3])` takes only length 3. Section 14 lets a fixed array be passed as a range.
 // Generics over the length, `int[N]`, can come later.
 
-// ## 16.14 Writes to top-level vars
+// ## 17.14 Writes to top-level vars
 
 // A function can write a top-level var without an `&` at the call.
 // Then neither the alias rule nor the overlap rule sees the write. This breaks memory safety.
@@ -769,13 +858,33 @@ item File = structure {
 // Option B: a function declares which top-level vars it writes. A call counts as a write to each of them.
 // Option C: a runtime check, as Swift does for global variables.
 
-// ## 16.15 Indexes that differ for sure
+// ## 17.15 Indexes that differ for sure
 
 // The compiler treats each index as possibly equal to each other index. That is safe but sometimes too strict:
 //     alias cell = grid[0][0];
 //     grid[1].append(5); // error, but `grid[1]` can never be `grid[0]`
 // Option A: accept it.
 // Option B: two different constant indexes count as different places.
+
+
+// ## 17.16 Function values for tasks
+
+// `io.async(readFile, "a.txt", context)` passes a function as a value. Matcha has no function values yet.
+// Option A: function values without captures, like C function pointers. Closures come later (17.10).
+// Option B: a keyword: `async readFile("a.txt", context) in context.io`.
+
+// ## 17.17 Errors
+
+// Allocation, input, and output can fail. Section 4 and section 16 assume error unions.
+// Matcha has no design for errors yet. Linear values need one rule there: on the error path,
+// each owner and each future must still be freed, awaited, or cancelled.
+
+// ## 17.18 The cost of the `Io` interface
+
+// Each operation calls through the `Io` interface, which is an indirect call.
+// When a program uses only one implementation, the compiler can call it directly.
+// Option A: guarantee that, as Zig plans to.
+// Option B: make `Io` and `Allocator` compile-time parameters. That needs generics.
 
 
 // Unchanged from `learning-matcha.draft.mt`: shared state without shared references (section 14 there).

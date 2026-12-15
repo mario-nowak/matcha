@@ -14,22 +14,22 @@
 //    `learning-matcha.draft.mt` would reject it.
 // 3. Explicit frees are not tiring here: four `defer free` in `main`, one `defer` and one `replace` in the reader.
 //    Most values are aliases or plain values, and those need no free.
-// 4. Insertion sort needs no move out of an element (open point 16.12). It swaps neighbors instead.
+// 4. Insertion sort needs no move out of an element (open point 17.12). It swaps neighbors instead.
 //
 // Friction:
 // 1. A normal structure cannot hold an alias. `Measurement` is an alias structure (section 12 of the draft),
 //    so it can hold the station name as a range into the line. A first version used an end index instead.
-// 2. Text output needs a growable text buffer. `+` cannot allocate (open point 16.2), and strings are
+// 2. Text output needs a growable text buffer. `+` cannot allocate (open point 17.2), and strings are
 //    immutable. The port assumes a library type `TextBuffer`. The systems draft has no open point for this yet.
 // 3. `LineReader` and `StationTable` store their allocator. So `table.record(...)` allocates for a new station,
-//    and the call does not show it. That is the same question as open point 16.1, for a whole structure.
+//    and the call does not show it. That is the same question as open point 17.1, for a whole structure.
 // 4. `nextLine` changes the reader and returns an alias. An alias from an `&` parameter can write,
 //    though `main` only reads it. A form for "changes self, returns a read-only alias" is missing.
 // 5. The repeat literal is needed for a growable array with a count known at run time:
 //    `[.Empty; SLOT_COUNT] in allocator`. Section 14 of the draft has it only for fixed arrays.
 // 6. The reader copies its path. It cannot keep an alias of `arguments[0]`, and it cannot move the element out.
 // 7. `readFileChunk` allocates a new chunk for each read. Reading into an existing buffer needs a mutable buffer.
-// 8. `copy`, `replace`, and `swap` need generics or compiler intrinsics (open point 16.11).
+// 8. `copy`, `replace`, and `swap` need generics or compiler intrinsics (open point 17.11).
 
 
 // # polynomial_hash.mt (unchanged)
@@ -179,7 +179,7 @@ export item LineReader = structure {
 
         // The range is the incomplete line. Its last use is in `concat`, so `replace` may write `self.buffer` after it.
         val next_buffer = concat(self.buffer[self.line_start..self.buffer.length], chunk, self.allocator);
-        free(replace(&self.buffer, ^next_buffer)); // Open point 16.3: an overwrite needs `replace`.
+        free(replace(&self.buffer, ^next_buffer)); // Open point 17.3: an overwrite needs `replace`.
         self.line_start = 0;
     };
 };
@@ -277,7 +277,7 @@ export item StationTable = structure {
 
 // Sorts in place, byte by byte by name. Insertion sort is O(n²), which is fast enough for at most 10,000 stations.
 // The original moved `stations[index]` out and shifted the others. Moving out of an element is forbidden
-// (open point 16.12), so this version swaps neighbors. That writes more, but each swap only exchanges headers.
+// (open point 17.12), so this version swaps neighbors. That writes more, but each swap only exchanges headers.
 export item sortStationsByName(&stations: StationStatistics[]): unit = {
     var index = 1;
     while index < stations.length : index += 1 {
