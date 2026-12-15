@@ -12,25 +12,40 @@
 // 3. Allocation stays explicit: each allocation names its allocator, and each `try` stays (open point 20.3).
 //
 // What changes in this program:
-// - 4 lines go away: the `defer free` lines for the JSON tree, the read buffer, the response, and the store.
-// - What stays: `defer connection.close(io)` and `defer listener.close(system.io)`, because connections are resources.
-// - The friction about freeing for each request mostly disappears. An arena (open point 20.2) would still
-//   make each request cheaper, but the code no longer needs it to read well.
+// - 7 lines go away: the `defer free` lines for each query result, the JSON tree, the read buffer, and the response.
+// - What stays: `defer db.release(io)`, `defer connection.close(io)`, `defer listener.close(system.io)`, and
+//   `defer tasks.awaitAll(system.io)`. A database connection, a network connection, and a task group are resources.
+// - The handlers become shorter by one line each. The `try` lines stay.
 
 
 item { Allocator, createPool, OutOfMemory } = import "standard/memory";
-item { System, Io, Listener, Connection, NetworkError } = import "standard/io";
-item { Json, JsonParser, JsonError, writeQuoted } = import "todo-api-round-trip.draft.mt";
+item { System, Io, Output, Connection, NetworkError, TaskGroup } = import "standard/io";
+item { Database, DatabaseConnection, DatabaseError, QueryResult } = import "standard/database";
+item { JsonParser, JsonError, Json, writeQuoted } = import "todo-api-round-trip.draft.mt";
 
 
 // # Data
 
-item Todo = owning structure {
+// A query parameter. Its `Text` case points into the caller's data, so the union is an alias union.
+item SqlParameter = alias union {
+    Text: text,
+    Int: int,
+};
+
+// A todo as one row of a query result. An alias structure: the title is not copied out of the result.
+item TodoRow = alias structure {
     id: int;
-    title: String;
+    alias title: text;
     completed: boolean;
 
-    item writeJson(self: Todo, &out: String, allocator: Allocator): unit ! OutOfMemory = {
+    // The columns are `id`, `title`, and `completed`, in this order.
+    item fromResult(result: QueryResult, row: int): alias TodoRow = .{
+        id = result.int(row, 0),
+        title = result.text(row, 1),
+        completed = result.boolean(row, 2),
+    };
+
+    item writeJson(self: TodoRow, &out: String, allocator: Allocator): unit ! OutOfMemory = {
         try out.append("{\"id\":", allocator);
         try out.appendInt(self.id, allocator);
         try out.append(",\"title\":", allocator);
@@ -39,23 +54,6 @@ item Todo = owning structure {
         try out.append(if self.completed { "true" } else { "false" }, allocator);
         try out.append("}", allocator);
     };
-};
-
-// Owned by `main`. It lives as long as the server.
-item TodoStore = owning structure {
-    todos: List<Todo>;
-    next_id: int;
-
-    item add(&self: TodoStore, ^title: String, allocator: Allocator): int ! OutOfMemory = {
-        val id = self.next_id;
-        try self.todos.append(.{ id = id, title = title, completed = false }, allocator);
-        self.next_id += 1;
-
-        return id;
-    };
-
-    // Returns -1 when there is no todo with this id.
-    item indexOf(self: TodoStore, id: int): int = self.todos.findIndex((todo) => todo.id == id);
 };
 
 
@@ -128,24 +126,28 @@ item RouteError = error {
     MethodNotAllowed,
     InvalidJson: JsonError,
     MissingTitle,
+    Database: DatabaseError,
     OutOfMemory,
 };
 
-// Writes the whole response into `response`. No `Io`: this can be tested without a network.
-item route(request: Request, &store: TodoStore, &response: String, allocator: Allocator): unit ! RouteError = {
+// Takes one connection from the pool for this request, and gives it back at the end.
+item route(request: Request, database: Database, io: Io, &response: String, allocator: Allocator): unit ! RouteError = {
+    var db = try database.acquire(io) as .Database; // Fails with `PoolExhausted` when each connection is in use.
+    defer db.release(io);                           // A resource: it must go back to the pool exactly once.
+
     alias path = request.path;
     return match {
         path == "/todos" => match request.method {
-            "GET" => listTodos(store, &response, allocator),
-            "POST" => addTodo(request.body, &store, &response, allocator),
+            "GET" => listTodos(&db, io, &response, allocator),
+            "POST" => addTodo(request.body, &db, io, &response, allocator),
             else => .MethodNotAllowed,
         },
         path.startsWith("/todos/") and path.endsWith("/complete") => match request.method {
-            "POST" => completeTodo(try parseId(path[7..path.length - 9]), &store, &response, allocator),
+            "POST" => completeTodo(try parseId(path[7..path.length - 9]), &db, io, &response, allocator),
             else => .MethodNotAllowed,
         },
         path.startsWith("/todos/") => match request.method {
-            "GET" => showTodo(try parseId(path[7..path.length]), store, &response, allocator),
+            "GET" => showTodo(try parseId(path[7..path.length]), &db, io, &response, allocator),
             else => .MethodNotAllowed,
         },
         else => .NotFound,
@@ -154,32 +156,35 @@ item route(request: Request, &store: TodoStore, &response: String, allocator: Al
 
 item parseId(digits: text): int ! RouteError = digits.toInt() catch { else => return .NotFound };
 
-// A read parameter: listing cannot change the store.
-item listTodos(store: TodoStore, &response: String, allocator: Allocator): unit ! RouteError = {
+item listTodos(&db: DatabaseConnection, io: Io, &response: String, allocator: Allocator): unit ! RouteError = {
+    val result = try db.query(io, "SELECT id, title, completed FROM todos ORDER BY id", [], allocator) as .Database;
+
     try writeHead(&response, 200, allocator);
     try response.append("[", allocator);
-    var is_first = true;
-    for todo in store.todos {
-        if not is_first {
+    var row = 0;
+    while row < result.rowCount : row += 1 {
+        if row > 0 {
             try response.append(",", allocator);
         }
-        is_first = false;
-        try todo.writeJson(&response, allocator);
+        try TodoRow.fromResult(result, row).writeJson(&response, allocator);
     }
     try response.append("]", allocator);
 };
 
-item addTodo(body: text, &store: TodoStore, &response: String, allocator: Allocator): unit ! RouteError = {
+item addTodo(body: text, &db: DatabaseConnection, io: Io, &response: String, allocator: Allocator): unit ! RouteError = {
     val json = try JsonParser.parse(body, allocator) as .InvalidJson;
-
     alias title = try findTitle(json);
-    val id = try store.add(try String(title, allocator), allocator);
+
+    // `title` is an alias into `json`. It goes to the database as a parameter, without a copy.
+    val result = try db.query(io,
+        "INSERT INTO todos (title, completed) VALUES ($1, false) RETURNING id, title, completed",
+        [.Text(title)], allocator) as .Database;
 
     try writeHead(&response, 201, allocator);
-    try store.todos[store.indexOf(id)].writeJson(&response, allocator);
+    try TodoRow.fromResult(result, 0).writeJson(&response, allocator);
 };
 
-// Returns an alias into `json`: the title is not copied until the store keeps it.
+// Returns an alias into `json`: the title is never copied.
 item findTitle(json: Json): alias text ! RouteError = {
     alias members = match json {
         .Object(members) => members,
@@ -197,24 +202,26 @@ item findTitle(json: Json): alias text ! RouteError = {
     return .MissingTitle;
 };
 
-item showTodo(id: int, store: TodoStore, &response: String, allocator: Allocator): unit ! RouteError = {
-    val index = store.indexOf(id);
-    if index < 0 {
+item showTodo(id: int, &db: DatabaseConnection, io: Io, &response: String, allocator: Allocator): unit ! RouteError = {
+    val result = try db.query(io, "SELECT id, title, completed FROM todos WHERE id = $1", [.Int(id)], allocator) as .Database;
+    if result.rowCount == 0 {
         return .NotFound;
     }
+
     try writeHead(&response, 200, allocator);
-    try store.todos[index].writeJson(&response, allocator);
+    try TodoRow.fromResult(result, 0).writeJson(&response, allocator);
 };
 
-item completeTodo(id: int, &store: TodoStore, &response: String, allocator: Allocator): unit ! RouteError = {
-    val index = store.indexOf(id);
-    if index < 0 {
+item completeTodo(id: int, &db: DatabaseConnection, io: Io, &response: String, allocator: Allocator): unit ! RouteError = {
+    val result = try db.query(io,
+        "UPDATE todos SET completed = true WHERE id = $1 RETURNING id, title, completed",
+        [.Int(id)], allocator) as .Database;
+    if result.rowCount == 0 {
         return .NotFound;
     }
-    alias todo = store.todos[index];
-    todo.completed = true;
+
     try writeHead(&response, 200, allocator);
-    try todo.writeJson(&response, allocator);
+    try TodoRow.fromResult(result, 0).writeJson(&response, allocator);
 };
 
 item writeHead(&response: String, status: int, allocator: Allocator): unit ! OutOfMemory = {
@@ -223,11 +230,7 @@ item writeHead(&response: String, status: int, allocator: Allocator): unit ! Out
     try response.append(match status {
         200 => " OK",
         201 => " Created",
-        400 => " Bad Request",
-        404 => " Not Found",
-        405 => " Method Not Allowed",
-        413 => " Content Too Large",
-        else => " Internal Server Error",
+        else => " Error",
     }, allocator);
     try response.append("\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n", allocator);
 };
@@ -235,41 +238,47 @@ item writeHead(&response: String, status: int, allocator: Allocator): unit ! Out
 // Replaces whatever a failed route wrote with an error response. Writing a fixed text cannot need more
 // memory than `response` already has, because it is reserved when the connection starts.
 item writeError(&response: String, error: RouteError || RequestError): unit = {
-    val status_and_body: text = match error {
-        .NotFound => "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n",
-        .MethodNotAllowed => "HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n",
-        .InvalidJson, .MissingTitle, .BadRequestLine, .BadHeader, .BadContentLength =>
-            "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n",
-        .TooLarge => "HTTP/1.1 413 Content Too Large\r\nConnection: close\r\n\r\n",
-        .OutOfMemory => "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n",
+    val status_line: text = match error {
+        .NotFound => "HTTP/1.1 404 Not Found",
+        .MethodNotAllowed => "HTTP/1.1 405 Method Not Allowed",
+        .InvalidJson, .MissingTitle, .BadRequestLine, .BadHeader, .BadContentLength => "HTTP/1.1 400 Bad Request",
+        .TooLarge => "HTTP/1.1 413 Content Too Large",
+        .Database(.PoolExhausted) => "HTTP/1.1 503 Service Unavailable",
+        .Database, .OutOfMemory => "HTTP/1.1 500 Internal Server Error",
     };
     response.clear();
-    response.appendWithinCapacity(status_and_body); // Cannot grow, so no allocator and no `try`.
+    response.appendWithinCapacity(status_line); // Cannot grow, so no allocator and no `try`.
+    response.appendWithinCapacity("\r\nConnection: close\r\n\r\n");
 };
 
 
 // # Connections
 
-item ServerError = error {
-    Network: NetworkError,
-    OutOfMemory,
-};
-
-// Reads one request, routes it, writes one response. The only function that does input or output.
-item serveConnection(^connection: Connection, &store: TodoStore, io: Io, allocator: Allocator): unit ! ServerError = {
+// Reads one request, routes it, writes one response, and closes the connection.
+// It handles each of its own errors, so it cannot fail. That is what the task group requires.
+item serveConnection(^connection: Connection, database: Database, io: Io, log: Output, allocator: Allocator): unit = {
     val MAX_REQUEST_BYTES = 65536;
     val RESPONSE_RESERVE_BYTES = 256;
     defer connection.close(io);
 
-    var buffer = try String.withCapacity(MAX_REQUEST_BYTES, allocator);
-    var response = try String.withCapacity(RESPONSE_RESERVE_BYTES, allocator);
+    var buffer = String.withCapacity(MAX_REQUEST_BYTES, allocator) catch {
+        log.write("Out of memory for a new connection.\n");
+        return;
+    };
+    var response = String.withCapacity(RESPONSE_RESERVE_BYTES, allocator) catch {
+        log.write("Out of memory for a new connection.\n");
+        return;
+    };
 
     loop {
         if buffer.length == buffer.capacity {
             writeError(&response, .TooLarge);
             break;
         }
-        val count = try connection.readInto(&buffer, io) as .Network;
+        val count = connection.readInto(&buffer, io) catch {
+            log.write("A connection failed while reading.\n");
+            return;
+        };
         if count == 0 {
             return; // The client closed the connection before the request was complete.
         }
@@ -281,7 +290,7 @@ item serveConnection(^connection: Connection, &store: TodoStore, io: Io, allocat
         match parsed {
             none => unit, // Read more.
             .Some(request) => {
-                route(request, &store, &response, allocator) catch (error) {
+                route(request, database, io, &response, allocator) catch (error) {
                     writeError(&response, error);
                 };
                 break;
@@ -289,45 +298,48 @@ item serveConnection(^connection: Connection, &store: TodoStore, io: Io, allocat
         };
     }
 
-    try connection.writeAll(response, io) as .Network;
+    connection.writeAll(response, io) catch {
+        log.write("A connection failed while writing.\n");
+    };
+};
+
+item ServerError = error {
+    Network: NetworkError,
+    Database: DatabaseError,
+    OutOfMemory,
 };
 
 item main(system: System): unit ! ServerError = {
-    val out = system.io.output();
-    val request_pool = createPool(1024 * 1024); // Reuses the memory of each request for the next one.
+    val log = system.io.output();
+    val request_pool = createPool(1024 * 1024); // Reuses the memory of each request for the next ones.
 
-    var store = TodoStore { todos = [], next_id = 1 };
+    // A handle for a pool of ten connections. It lives as long as the program, so it is a plain value.
+    val database = try system.io.openDatabase("postgres://localhost/todos", 10) as .Database;
 
     var listener = try system.io.listen(8080) as .Network;
     defer listener.close(system.io);
-    out.write("Listening on port 8080\n");
+
+    // A task group keeps the tasks it starts and waits for all of them before it is consumed.
+    // It is a resource, like a future: forgetting `awaitAll` is a compile error.
+    var tasks = TaskGroup.empty();
+    defer tasks.awaitAll(system.io);
+    log.write("Listening on port 8080\n");
 
     loop {
         var connection = try listener.accept(system.io) as .Network;
-        serveConnection(^connection, &store, system.io, request_pool) catch (error) {
-            out.write("A connection failed.\n"); // The server keeps running.
-        };
+        // An owning closure: `connection` is moved in, and `database`, `system`, `log`, and `request_pool`
+        // are plain handles, so they are copied. The task shares nothing that can change.
+        try tasks.spawn(system.io, [^connection] () =>
+            serveConnection(^connection, database, system.io, log, request_pool), system.allocator);
     }
 };
 
 
-// # Concurrency: the gap
+// # What sharing remains
 //
-// The natural next step serves each connection in its own task:
-//     loop {
-//         var connection = try listener.accept(system.io) as .Network;
-//         var task = system.io.async([^connection, &store] () =>
-//             serveConnection(^connection, &store, system.io, request_pool));
-//         // error: the future `task` can write `store`, and the next round of the loop starts another
-//         // future that writes `store` too. The overlap rule allows only one of them.
-//     }
-// It also never awaits `task`, which the linear rule rejects as well.
+// The tasks share three handles: `database`, `log`, and `request_pool`. Each of them names something that
+// lives as long as the program, and each library makes its own concurrent use safe, inside the unsafe layer.
+// Nothing in this program writes a place that another task reads.
 //
-// Three ways forward, all part of open point 20.7:
-// 1. One task owns the store, and connection tasks send it messages through a queue. Each message carries
-//    the parsed request as moved values, and the answer comes back through a second queue.
-//    It needs a `Queue` type that several tasks can use at once, which lives in the unsafe layer.
-// 2. A lock type that owns the store and gives out one `&store` at a time. The same unsafe layer applies.
-// 3. Copies: each task works on its own data, and the store is only read. That does not fit a store
-//    that changes.
-// Option 1 matches the model best: no state is shared, and every value that crosses between tasks moves.
+// Real servers share a few more things: a cache, metrics counters, or a rate limiter.
+// These would be library types behind handles too, the same way as `Database`. Open point 20.7 covers them.

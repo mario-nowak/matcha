@@ -1017,10 +1017,14 @@ item System = structure {
 // ## 20.7 Threads and shared state
 
 // Moving a value into a task is safe: the value has one owner, and an alias cannot leave its scope.
-// Section 19 covers tasks that end within one scope. Shared state that lives longer than one scope is open.
-// Option A: tasks get only moved values and copies, and talk through queues.
-// Option B: a lock type in the library that owns a value and gives out one `&` access at a time.
-//     Several tasks must hold the lock itself. That needs a shared type in the unsafe layer.
+// Independent tasks already work. `todo-server.draft.mt` starts one task for each connection: each task owns
+// its connection, and the data lives in a database behind a handle. It needs a task group, like Trio's nursery
+// or Zig's `Io.Group`, that starts tasks, frees each finished one, and is awaited exactly once.
+// Still open: things that several tasks share and change, such as a cache, metrics counters, or a rate limiter.
+// Option A: library types behind plain handles, like `Database`. The library makes concurrent use safe inside
+//     the unsafe layer, and the program never sees the sharing. Suggested.
+// Option B: tasks get only moved values and copies, and talk through queues.
+// Option C: a lock type in the library that owns a value and gives out one `&` access at a time.
 // `docs/feature-designs/concurrency/proposal.md` was written for the old model with a garbage collector.
 
 // ## 20.8 `copy`, `replace`, `overwrite`, and `swap` for each type
@@ -1070,6 +1074,13 @@ item System = structure {
 
 // `[^salutation] (user: text) => ...` and `[&total] (point) => ...` are placeholders, as in C++.
 // Plain copies and aliases need no marker, so most closures have no capture list.
+
+// ## 20.15 Alias unions
+
+// A union whose case holds an alias, such as a query parameter that points into the caller's text:
+//     item SqlParameter = alias union { Text: text, Int: int };
+//     try db.query(io, "SELECT ... WHERE title = $1", [.Text(title)], allocator);
+// It would follow the rules of alias structures (section 14). The server port needs it.
 
 // ## 20.14 The cost of the `Io` interface
 
