@@ -924,7 +924,9 @@ item System = structure {
 // `io.async` takes a closure, starts it, and returns a future. `await` gives the result.
 //     item readBoth(system: System): String ! ReadError = {
 //         var first = system.io.async(() => readFile("a.txt", system));
+//         errdefer first.cancel(system.io);    // `cancel` waits, asks the task to stop, and frees any result
 //         var second = system.io.async(() => readFile("b.txt", system));
+//         errdefer second.cancel(system.io);   // without this, an error from `first` would leave `second` live
 //         val first_text = try first.await(system.io);
 //         defer free(^first_text);
 //         val second_text = try second.await(system.io);
@@ -1038,7 +1040,7 @@ item System = structure {
 // `item sum(numbers: int[3])` takes only length 3. A range parameter `int[]` covers most cases.
 // Generics over the length, `int[N]`, can come later.
 
-// ## 20.10 Writes to top-level vars
+// ## 20.10 Top-level owners and vars
 
 // A function can write a top-level var without an `&` at the call.
 // Then neither the alias rule nor the overlap rule sees the write. This breaks memory safety.
@@ -1048,9 +1050,20 @@ item System = structure {
 //         try grow();  // can move the buffer
 //         point.x = 1; // writes to freed memory
 //     }
-// Option A: functions cannot write top-level vars. State goes through parameters. Suggested.
-// Option B: a function declares which top-level vars it writes. A call counts as a write to each of them.
-// Option C: a runtime check, as Swift does for global variables.
+// The review found that option A is not enough: reads and frees are invisible to functions too.
+//     item addCopies(&target: List<Point>, allocator: Allocator): unit ! OutOfMemory = {
+//         for point in all_points { try target.append(point, allocator); } // only reads `all_points`
+//     };
+//     try addCopies(&all_points, heap);  // one argument, no overlap: the buffer moves under `point`
+//
+//     val greeting = try String("Hello", pool); // top level
+//     item show(): unit = { print(greeting); };
+//     free(^greeting);
+//     show();                             // reads freed memory, and no `var` is involved
+// Option A: functions cannot name top-level owners or vars at all, only plain constants and static text. Suggested.
+// Option B: top-level code is the body of `main`, and its names are locals.
+// Option C: a function declares which top-level names it uses. A call counts as a use of each of them.
+// Option D: a runtime check, as Swift does for global variables.
 
 // ## 20.11 Indexes that differ for sure
 
@@ -1075,6 +1088,13 @@ item System = structure {
 // `[^salutation] (user: text) => ...` and `[&total] (point) => ...` are placeholders, as in C++.
 // Plain copies and aliases need no marker, so most closures have no capture list.
 
+// ## 20.14 The cost of the `Io` interface
+
+// Each operation calls through the `Io` interface, which is an indirect call.
+// When a program uses only one implementation, the compiler can call it directly.
+// Option A: guarantee that, as Zig plans to.
+// Option B: make `Io` and `Allocator` compile-time parameters. That needs generics.
+
 // ## 20.15 Alias unions
 
 // A union whose case holds an alias, such as a query parameter that points into the caller's text:
@@ -1082,12 +1102,115 @@ item System = structure {
 //     try db.query(io, "SELECT ... WHERE title = $1", [.Text(title)], allocator);
 // It would follow the rules of alias structures (section 14). The server port needs it.
 
-// ## 20.14 The cost of the `Io` interface
+// Findings of the design review from 2026-12-15:
+//
+// A review of this draft and its ports found the core sound on a single thread: the alias rule, the overlap
+// rule, returned aliases with `from`, the linear rule with `defer` and `errdefer`, and the allocator rules.
+// It found three design flaws where the linear rule meets other features (20.16 to 20.18), some smaller
+// gaps (20.19 and 20.20), and three problems that only matter for concurrency (20.21 to 20.23).
 
-// Each operation calls through the `Io` interface, which is an indirect call.
-// When a program uses only one implementation, the compiler can call it directly.
-// Option A: guarantee that, as Zig plans to.
-// Option B: make `Io` and `Allocator` compile-time parameters. That needs generics.
+// ## 20.16 Destroying values: opaque types, resources, and containers (design flaw)
+
+// `free` takes a value apart, and only an opaque type's own module may take it apart. Together with the
+// linear rule, that causes three problems:
+// 1. A list of resources can never be freed, even after each file is closed. The compiler only sees the type.
+//        var files: List<File> = [];
+//        while files.length > 0 { files.pop().close(io); }
+//        free(^files);   // error: `free` would have to take apart a `File`
+// 2. A failing call cannot give a resource back. If `files.append(^file, pool)` runs out of memory,
+//    `append` must consume `file`, but it is not in the module of `File` and has no `Io`.
+// 3. It spreads to plain memory. A library type with private fields that only holds memory, such as a hash map,
+//    blocks `free` for each structure and list that contains it.
+// The cause: `opaque` now means two things, "my fields are private" and "nobody but me can destroy me".
+// The automatic-frees ports have the same gap: they let the compiler free `QueryResult`, a library type.
+//
+// Option A: destructors. Each value is destroyed when its scope ends, as in C++, Rust, and Swift.
+//     The compiler generates the destructor for types that only hold memory. A type such as `File` writes its own:
+//         destructor (^self: File) = { self.io.closeDescriptor(self.descriptor); };
+//     A destructor cannot fail. A type also offers an explicit `close` that reports errors, for code that cares.
+//     `free`, `overwrite`, and most `defer` and `errdefer` lines go away. This decides 20.1 and goes further:
+//     the closing of resources becomes automatic too. The cost is a hidden call at the end of each scope.
+// Option B: memory is destroyed automatically, resources stay linear. A type that only holds memory gets a
+//     generated or written destructor that only frees memory. A resource must still be consumed explicitly,
+//     on each path, and lists of resources too. Two tools make that possible:
+//         for ^file in ^files { file.close(io); }   // a consuming loop: moves each element out, consumes the list
+//         try files.reserve(1, allocator);          // may fail, but nothing has moved yet
+//         files.appendWithinCapacity(^file);        // cannot fail, so `file` is never stuck
+//     Each close that runs is written in the code, and forgetting one is a compile error.
+//     A wrapper such as `opaque structure FileList { files: List<File>; ... }` with a `closeAll` method is then
+//     a pattern for reuse, not a requirement.
+// Option C: like B, but each resource also has a destructor, used only where explicit code is impossible:
+//     when a list of resources is destroyed, or when a failing call drops a resource that it received.
+// Undecided. Options B and C keep the explicitness where it means something: the closing of resources.
+
+// ## 20.17 Function types and the kinds of closures (design flaw)
+
+// A function type such as `(text) => boolean` does not say what the closure holds or what a call does.
+// 1. No closure that can only be called once. The server's closure moves its connection out when it runs:
+//        [^connection] () => serveConnection(^connection, ...)
+//    A second call would move `connection` twice. Rust has `FnOnce` for this.
+// 2. An alias closure can escape. Section 16 says a read parameter of a function type accepts each kind,
+//    "because a read parameter cannot store anything". That is not true: a function can store a plain parameter.
+//        item keep(check: (text) => boolean): Validator = .{ check = check };
+//        val validator = keep((user) => rules.allows(user)); // holds `rules` as an alias, and now escapes
+// 3. A call that writes is invisible in the callee. A closure with `[&log]` passed as `action: () => unit`
+//    can be run by two tasks at the same time. The caller sees one argument, so the overlap rule does not help.
+// 4. A stored or returned closure has no fixed size. `Validator { check = ... }` puts captured values into a field.
+// Direction: a function type carries the kind of the closure (plain, owning, or alias) and the mode of a call
+//     (reads, writes, or consumes), like the three parameter forms. A parameter that accepts each kind is an alias
+//     in the callee: it cannot be copied, stored, or used by two live futures. Stored closures either have no
+//     captures, or are boxed with an allocator, or get one generic type for each closure.
+
+// ## 20.18 Two properties instead of three kinds (design flaw)
+
+// Section 16 calls plain, owning, and alias "the same three kinds as everything else", and section 14 says
+// an alias structure is never owning. But some values are both:
+// - a future over an alias closure: it must be awaited, and it cannot escape (19.1 and 19.2);
+// - a closure with one `^` capture and one alias capture;
+// - a `List<text>` (20.12, option B): it owns a buffer, and it holds aliases;
+// - the paused state of a generator that owns locals.
+// Direction: "must be consumed" and "cannot escape" are two separate yes-or-no properties, and all four
+//     combinations exist. That changes sections 14 and 16, and the keyword for binding a value that is both.
+//     If 20.16 chooses destructors, "must be consumed" becomes rare, and most of this point goes away.
+
+// ## 20.19 Temporary owners in expressions that can fail
+
+//     try project.tasks.append(.{ name = try String("Build", pool), dependencies = try List.of([0], pool), ... }, pool);
+// If the second `try` fails, the first `String` is a temporary without a name, so no `errdefer` can free it.
+// The same happens with a temporary owner passed to a call that fails before it consumes it.
+// Option A: the compiler frees the temporaries of an expression that leaves with an error. That is an
+//     automatic free, so it fits 20.16 option A or B.
+// Option B: an expression may hold at most one temporary owner at a point where it can fail.
+
+// ## 20.20 Two missing local rules
+
+// 1. A generator that yields a writable alias must count as passing `&` to the loop body.
+//    Otherwise the generator can keep an alias below the place that it yields, and the body can move it.
+// 2. Two writable alias fields of one alias structure that point into the same place must count as
+//    overlapping when the structure is passed with `&`.
+
+// ## 20.21 Futures and the minimal alias rule (concurrency, postponed)
+
+//     var check = system.io.async(() => rules.allows("ada"));  // the task reads `rules` through an alias
+//     try rules.blocked.append(try String("bob", pool), pool);  // the parent writes while the task reads
+// Rule 3 of section 19 only protects places that a future can write. The minimal alias rule allows the write,
+// because overwriting in place is safe when nothing else runs. A task that runs or waits at the same time
+// breaks that assumption. A direct assignment in the parent, such as `shape = .Square(1)`, is not covered either.
+// Direction: while a future is live, everything that it holds as an alias is frozen for everyone, and
+//     everything that it holds with `&` cannot be used at all. Generators already lock their arguments this way.
+
+// ## 20.22 Where the state of a task lives (concurrency, postponed)
+
+// Section 19 says tasks are state machines like generators, and `io.async` takes no allocator.
+// But a generator is not a value, and a future is: it can be moved, while the task holds pointers into its own state.
+// One of these must give: `Io` allocates the state without showing it, a future can never move, or each task
+// gets its own stack. Recursive code that waits has no fixed state size at all. `TaskGroup.spawn` in the server
+// already takes an allocator, so the two APIs disagree.
+
+// ## 20.23 Allocators used by several tasks (concurrency, postponed)
+
+// Handles are plain and can go to any task, and each value stores the handle of its allocator.
+// So each allocator must be safe for use by several tasks at once, including a pool such as `request_pool`.
 
 
 // Unchanged from `proposal.md`: equality by contents, no zero values, and opaque constructors.
