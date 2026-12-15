@@ -206,6 +206,21 @@ defer free(^first_line);
 // An owner with a pending `defer free` cannot be moved anywhere else.
 // A move inside a loop body is an error, unless the body gives the name a new value before the next step.
 
+// Destructuring takes an owner apart in one step. The old name is dead, and each named field is a new owner.
+//     item Station = structure {
+//         name: string;
+//         temperatures: int[];
+//         count: int;
+//     };
+//     val .{ name, temperatures, .. } = station; // `station` is dead after this line.
+//     free(^name);
+//     free(^temperatures);
+// `..` may only skip plain fields. A skipped owning field would never be freed,
+// so the compiler requires each owning field to be named.
+// Destructuring works only on an owner: a `val`, a `var`, or a `^` parameter. Never on an alias,
+// an `&` parameter, or a read parameter. Austral takes linear records apart the same way.
+// A single field cannot be moved out on its own. See open point 17.12.
+
 
 // # 6. Copies
 
@@ -857,15 +872,19 @@ item File = structure {
 
 // ## 17.12 Moving a part out of a value
 
-// val first_name = project.tasks[0].name; // Moves the string out. What is in the element after this line?
-// Option A: forbid it. Use `alias`, `copy`, or `replace`.
-// Option B: allow a move out of a field. The value is partly dead until the field gets a new value.
-//     A move out of an array element stays forbidden.
-// A method with `^self` that takes its receiver apart needs option B, for a value that is dead afterward:
+// Taking a whole owner apart is decided: destructuring (section 5).
 //     item close(^self: LineReader, system: System): unit = {
-//         system.io.close(^self.file);
-//         free(^self.buffer);
+//         val .{ file, buffer, .. } = self;
+//         system.io.close(^file);
+//         free(^buffer);
 //     };
+// Still open: moving one part out while the rest of the value stays in use.
+//     val station_name = current.name;         // What is in `current.name` after this line?
+//     val first_task = project.tasks[0];       // What is in `project.tasks[0]`?
+// Option A: forbid it. Use destructuring, `alias`, `copy`, or `replace`.
+// Option B: allow a move out of a field. The value is partly dead until the field gets a new value.
+//     A move out of an array element stays forbidden, because the compiler cannot track indexes.
+// Option A is suggested: destructuring covers the case that the 1BRC port needed.
 
 // ## 17.13 Functions over fixed arrays of any length
 

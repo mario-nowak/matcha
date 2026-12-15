@@ -145,10 +145,11 @@ export item LineReader = structure {
     };
 
     // Closes the file and frees the buffer. `reader.close(system)` moves the reader without a marker.
-    // It moves both fields out of `self`, which is dead afterward. That needs open point 17.12, option B.
+    // Destructuring takes `self` apart. `..` skips the plain fields.
     item close(^self: LineReader, system: System): unit = {
-        system.io.close(^self.file);
-        free(^self.buffer);
+        val .{ file, buffer, .. } = self;
+        system.io.close(^file);
+        free(^buffer);
     };
 
     item hasNextLine(&self: LineReader, system: System): boolean = {
