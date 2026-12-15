@@ -23,16 +23,16 @@
 // 1. A normal structure cannot hold an alias. `Measurement` is an alias structure (section 12 of the draft),
 //    so it can hold the station name as a range into the line. A first version used an end index instead.
 // 2. Text output needs a growable text buffer. `+` cannot allocate (open point 17.2), and strings are
-//    immutable. The port assumes a library type `TextBuffer`. The systems draft has no open point for this yet.
+//    immutable. The port assumes a library type `TextBuffer` (open point 17.19).
 // 3. `StationTable` stores its allocator for growth (open point 17.1). `record` takes the allocator for the
 //    copy of a new station name, so the call shows that it can allocate. The reader stores no handles.
 // 4. `nextLine` changes the reader and returns an alias. An alias from an `&` parameter can write,
-//    though `main` only reads it. A form for "changes self, returns a read-only alias" is missing.
+//    though `main` only reads it. A form for "changes self, returns a read-only alias" is missing (open point 17.20).
 // 5. The repeat literal is needed for a growable array with a count known at run time:
-//    `[.Empty; SLOT_COUNT] in allocator`. Section 14 of the draft has it only for fixed arrays.
+//    `[.Empty; SLOT_COUNT] in allocator`. Section 14 of the draft has it only for fixed arrays (open point 17.2).
 // 6. `File` stands for an open file and has only plain fields. It must not copy, and it must be closed exactly once.
 //    That needs open point 17.5, option A: a marker that makes it an owning type.
-// 7. `readChunk` allocates a new chunk for each read. Reading into an existing buffer needs a mutable buffer.
+// 7. `readChunk` allocates a new chunk for each read. Reading into an existing buffer needs a mutable buffer (open point 17.19).
 // 8. `copy`, `replace`, and `swap` need generics or compiler intrinsics (open point 17.11).
 // 9. Opening and reading a file can fail. The port ignores errors, because Matcha has no error design yet (open point 17.17).
 
