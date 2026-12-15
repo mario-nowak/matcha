@@ -34,9 +34,7 @@
 //    That needs open point 17.5, option A: a marker that makes it an owning type.
 // 7. `readChunk` allocates a new chunk for each read. Reading into an existing buffer needs a mutable buffer.
 // 8. `copy`, `replace`, and `swap` need generics or compiler intrinsics (open point 17.11).
-// 9. Closing the reader moves it. There is no form for a method that takes its receiver with `^`,
-//    so the port calls `LineReader.close(^reader, context)` like a plain function.
-// 10. Opening and reading a file can fail. The port ignores errors, because Matcha has no error design yet (open point 17.17).
+// 9. Opening and reading a file can fail. The port ignores errors, because Matcha has no error design yet (open point 17.17).
 
 
 // # polynomial_hash.mt (unchanged)
@@ -139,14 +137,14 @@ export item LineReader = structure {
     is_at_end_of_file: boolean;
 
     item open(path: string, context: Context): LineReader = .{
-        file = context.io.openFile(path), // Can fail. See friction 10.
+        file = context.io.openFile(path), // Can fail. See friction 9.
         buffer = "", // A literal in static memory. Its free does nothing.
         line_start = 0,
         line_end = 0,
         is_at_end_of_file = false,
     };
 
-    // Closes the file and frees the buffer. See friction 9.
+    // Closes the file and frees the buffer. `reader.close(context)` moves the reader without a marker.
     // It moves both fields out of `self`, which is dead afterward. That needs open point 17.12, option B.
     item close(^self: LineReader, context: Context): unit = {
         context.io.close(^self.file);
@@ -182,7 +180,7 @@ export item LineReader = structure {
 
     item readNextChunk(&self: LineReader, context: Context): unit = {
         val CHUNK_LENGTH_BYTES = 1048576;
-        val chunk = self.file.readChunk(context.io, CHUNK_LENGTH_BYTES, context.allocator); // Can fail. See friction 10.
+        val chunk = self.file.readChunk(context.io, CHUNK_LENGTH_BYTES, context.allocator); // Can fail. See friction 9.
         defer free(^chunk);
         if chunk.length == 0 {
             self.is_at_end_of_file = true;
@@ -317,7 +315,7 @@ item main(context: Context): unit = {
     var table = StationTable.create(context.allocator);
     defer free(^table);
     var reader = LineReader.open(arguments[0], context);
-    defer LineReader.close(^reader, context);
+    defer reader.close(context);
     while reader.hasNextLine(context) {
         alias line = reader.nextLine(); // Locks `reader` until the last use of `line`.
         if line.length > 0 {

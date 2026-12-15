@@ -243,6 +243,10 @@ var path = Line { from = .{ x = 0, y = 0 }, to = .{ x = 5, y = 5 } };
 stretch(&path);
 
 // A method that changes its receiver takes `&self`. The call `x.method()` passes `&x` for you.
+// A method that keeps its receiver takes `^self`. The call `x.method()` moves `x` without a marker,
+// the same way `&self` needs none. The compiler rejects each later use of `x`.
+//     item close(^self: LineReader, context: Context): unit = ...;
+//     reader.close(context); // `reader` is dead after this line.
 
 // A function that keeps its argument marks the parameter with `^`.
 // The caller passes `^x`, and `x` is dead after the call. The same marker is in both places.
