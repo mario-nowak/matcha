@@ -843,6 +843,11 @@ item ConfigError = error {
 //     };
 // `defer` counts on all exits, and `errdefer` counts only on error exits. The compiler checks each exit
 // separately, including the hidden one inside each `try`. Forgetting the `errdefer` is a compile error, not a leak.
+// Moving an owner ends its pending `errdefer`. So `errdefer free(^key)` frees `key` only on error exits
+// before `key` moves into a list, and never after. The compiler knows at each exit whether `key` has moved,
+// because of the rule for branches in section 7, so this needs no flag at run time.
+// A `^` parameter is an owner in the callee. If the callee fails, it must consume the parameter itself.
+// So `try values.append(^value, allocator)` leaks nothing when `append` runs out of memory.
 // Zig has the same keyword.
 
 

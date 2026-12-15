@@ -140,10 +140,11 @@ export item LineReader = owning structure {
         val CHUNK_LENGTH_BYTES = 1048576;
         var file = try system.io.openFile(path);
         errdefer file.close(system.io);
+        val buffer = try String.withCapacity(CHUNK_LENGTH_BYTES, system.allocator); // The only allocation.
 
         return .{
             file = file,
-            buffer = try String.withCapacity(CHUNK_LENGTH_BYTES, system.allocator), // The only allocation.
+            buffer = buffer,
             line_start = 0,
             line_end = 0,
             is_at_end_of_file = false,
