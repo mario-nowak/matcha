@@ -550,6 +550,18 @@ printString(temperature);  // Prints "12.0".
 //    The overlap rule sees through it: passing `&cursor` counts as passing `&` for each place
 //    that a writable alias field points into.
 
+// Decision: with alias structures, `alias` is part of the type system, but only as one yes-or-no property.
+// The model now has two layers with the same rules:
+// 1. Alias mode: any value can be held as an alias, as in `alias task = tasks[0]`. Its type stays normal.
+// 2. Alias types: an `alias structure` can only be held in alias mode. That is a property of the type.
+// An alias type has no parameter. Rust writes the borrow into the type, as in `Iter<'a, T>`, so each use
+// carries it. Here the compiler tracks where an alias structure points at the place where it is created,
+// the same as for a plain alias. The only annotation like a lifetime is `from` in a signature,
+// and it never appears inside a type.
+// Precedent: Swift's non-escapable types (`~Escapable`), such as `Span`. Their values cannot leave their scope,
+// and a function that returns one says which argument it depends on.
+// The cost shows up with generics. See open point 17.21.
+
 
 // # 13. Generators
 
@@ -924,6 +936,17 @@ item File = structure {
 // The caller only reads the line, but the alias could write into the reader's buffer.
 // Option A: accept it. The caller decides what it does with the alias.
 // Option B: a read-only form of the returned alias, for example `: alias val string`.
+
+
+// ## 17.21 Generics and alias types
+
+// A generic function must know whether its type parameter may be an alias type.
+// An alias type cannot be an array element and cannot be stored, so not every generic function can accept one:
+//     item first<T>(items: T[]): T = ...; // `T[]` cannot hold an alias type.
+//     item max<T>(a: T, b: T): T = ...;   // Could accept one, if the result is returned as an alias.
+// Option A: type parameters never accept alias types. Simple, but generic code cannot work on cursors or ranges.
+// Option B: a type parameter accepts alias types only when it says so, as Swift writes `T: ~Escapable`.
+// Generics come after this model, so this point can wait.
 
 
 // Unchanged from `learning-matcha.draft.mt`: shared state without shared references (section 14 there).
