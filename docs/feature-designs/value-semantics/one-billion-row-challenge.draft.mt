@@ -24,8 +24,9 @@
 //    so it can hold the station name as a range into the line. A first version used an end index instead.
 // 2. Text output needs a growable text buffer. `+` cannot allocate (open point 17.2), and strings are
 //    immutable. The port assumes a library type `TextBuffer` (open point 17.19).
-// 3. `StationTable` stores its allocator for growth (open point 17.1). `record` takes the allocator for the
-//    copy of a new station name, so the call shows that it can allocate. The reader stores no handles.
+// 3. Each call that can grow takes the allocator (open point 17.1, decided). So no structure stores an allocator,
+//    and `table.record(...)` shows that it can allocate. The cost is in formatting: each `out.write` can grow,
+//    so `writeResult`, `writeTo`, and `writeTemperatureTenths` pass the allocator down to each write.
 // 4. `nextLine` changes the reader and returns an alias. An alias from an `&` parameter can write,
 //    though `main` only reads it. A form for "changes self, returns a read-only alias" is missing (open point 17.20).
 // 5. The repeat literal is needed for a growable array with a count known at run time:
@@ -83,15 +84,15 @@ export item parseTemperatureTenths(text: string): int = {
 };
 
 // Was `formatTemperatureTenths`, which returned a new string. It now writes into a buffer and allocates nothing
-// beyond the growth of `out`.
-export item writeTemperatureTenths(&out: TextBuffer, temperature_tenths: int): unit = {
+// beyond the growth of `out`. Each write can grow `out`, so each takes the allocator. See friction 3.
+export item writeTemperatureTenths(&out: TextBuffer, temperature_tenths: int, allocator: Allocator): unit = {
     if temperature_tenths < 0 {
-        out.write("-");
+        out.write("-", allocator);
     }
     val tenths_absolute = if temperature_tenths < 0 { -temperature_tenths } else { temperature_tenths };
-    out.writeInt(tenths_absolute / 10);
-    out.write(".");
-    out.writeInt(tenths_absolute % 10);
+    out.writeInt(tenths_absolute / 10, allocator);
+    out.write(".", allocator);
+    out.writeInt(tenths_absolute % 10, allocator);
 };
 
 // `divideRoundingHalfUp` and `divideRoundingDown` are unchanged.
@@ -225,14 +226,14 @@ export item StationStatistics = structure {
     };
 
     // Writes "Hamburg=-23.0/18.0/59.2", which is minimum/mean/maximum. Was `format`, which built a new string with `+`.
-    item writeTo(self: StationStatistics, &out: TextBuffer): unit = {
-        out.write(self.name);
-        out.write("=");
-        writeTemperatureTenths(&out, self.temperature_tenths_minimum);
-        out.write("/");
-        writeTemperatureTenths(&out, divideRoundingHalfUp(self.temperature_tenths_sum, self.measurement_count));
-        out.write("/");
-        writeTemperatureTenths(&out, self.temperature_tenths_maximum);
+    item writeTo(self: StationStatistics, &out: TextBuffer, allocator: Allocator): unit = {
+        out.write(self.name, allocator);
+        out.write("=", allocator);
+        writeTemperatureTenths(&out, self.temperature_tenths_minimum, allocator);
+        out.write("/", allocator);
+        writeTemperatureTenths(&out, divideRoundingHalfUp(self.temperature_tenths_sum, self.measurement_count), allocator);
+        out.write("/", allocator);
+        writeTemperatureTenths(&out, self.temperature_tenths_maximum, allocator);
     };
 };
 
@@ -244,7 +245,6 @@ item Slot = union { Empty, Station: int };
 
 // A hash table with open addressing and linear probing. `stations` keeps the statistics in insertion order.
 export item StationTable = structure {
-    allocator: Allocator;
     slots: Slot[];
     stations: StationStatistics[];
 
@@ -253,14 +253,13 @@ export item StationTable = structure {
         val SLOT_COUNT = 16384;
 
         return .{
-            allocator = allocator,
             slots = [.Empty; SLOT_COUNT] in allocator, // See friction 5.
-            stations = [] in allocator,
+            stations = [],
         };
     };
 
     // `station` is a range into the line. The table copies it only for a new station, with `allocator`.
-    // The growth of `slots` and `stations` uses the stored allocator. See friction 3.
+    // The growth of `stations` uses `allocator` too. See friction 3.
     item record(&self: StationTable, station: string, temperature_tenths: int, allocator: Allocator): unit = {
         var slot_index = hashPolynomial(station) % self.slots.length;
         loop {
@@ -268,7 +267,7 @@ export item StationTable = structure {
                 .Empty => {
                     // Writes the union that this `match` looks at. Legal: no binding points into its payload.
                     self.slots[slot_index] = .Station(self.stations.length);
-                    self.stations.append(StationStatistics.create(copy(station, allocator), temperature_tenths));
+                    self.stations.append(StationStatistics.create(copy(station, allocator), temperature_tenths), allocator);
                     return;
                 },
                 .Station(station_index) => {
@@ -327,24 +326,24 @@ item main(system: System): unit = {
 
     sortStationsByName(&table.stations);
 
-    var out = TextBuffer.create(system.allocator);
+    var out = TextBuffer.empty();
     defer free(^out);
-    writeResult(&out, table.stations);
+    writeResult(&out, table.stations, system.allocator);
     output.write(out.text()); // `text` returns an alias: `item text(self: TextBuffer): alias string`.
 };
 
 // Was `formatResult`, which collected the parts in a `string[]` and joined them.
-item writeResult(&out: TextBuffer, stations: StationStatistics[]): unit = {
-    out.write("{");
+item writeResult(&out: TextBuffer, stations: StationStatistics[], allocator: Allocator): unit = {
+    out.write("{", allocator);
     var is_first = true;
     for station in stations {
         if not is_first {
-            out.write(", ");
+            out.write(", ", allocator);
         }
         is_first = false;
-        station.writeTo(&out);
+        station.writeTo(&out, allocator);
     }
-    out.write("}");
+    out.write("}", allocator);
 };
 
 // The runtime calls `main` with a `System`.

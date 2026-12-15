@@ -127,13 +127,29 @@ val pool: Allocator = createPool(1024 * 1024);
 // Each call that allocates takes the allocator as a parameter. A reader sees where memory comes from.
 val greeting = concat("Hello, ", "Ada", pool);
 
-// The value stores the handle in its header.
-// Each later growth and the free use the stored handle, so `free` takes no allocator.
-var names: string[] = [] in pool; // `in` is placeholder syntax, see open point 17.2.
-defer free(^names);               // Section 5 explains `free` and `defer`.
-names.append(^greeting);          // May grow the buffer through `pool`. See open point 17.1.
+// The value stores the handle of the allocator that made its current buffer.
+// `free` uses the stored handle, so it takes no allocator and can never use the wrong one.
 
-// A value never changes its allocator. To put a value into another allocator, copy it there.
+// A method that can grow takes the allocator as its last argument. A method that cannot grow takes none.
+var names: string[] = [];           // Empty: no buffer yet, so no allocator is needed.
+defer free(^names);                 // Section 5 explains `free` and `defer`.
+names.append(^greeting, pool);      // Can grow: takes the allocator.
+names.insert(0, copy("Grace", pool), pool);
+names.reserve(100, pool);           // Makes room for 100 more elements at once.
+names.swap(0, 1);                   // Cannot grow: no allocator.
+val last = names.pop();             // Cannot grow: no allocator. `last` is a new owner.
+defer free(^last);
+
+// Growth uses the allocator that the call gives. It makes the new buffer there, frees the old buffer
+// through the stored handle, and stores the new handle. So switching allocators is safe:
+//     list.append(^first, pool_a);   // The buffer comes from `pool_a`.
+//     list.append(^second, pool_b);  // Room left: no growth, and `pool_b` is not used.
+//     list.append(^third, pool_b);   // Growth: the new buffer comes from `pool_b`. The old one is freed through `pool_a`.
+//     free(^list);                   // Frees through `pool_b`.
+// The array moves to the new allocator at its next growth. Each buffer is freed through the allocator that made it.
+// Zig's `ArrayList` takes the allocator in each call too, but stores none. There a switch is undefined behavior.
+
+// To put a whole value into another allocator at once, copy it there.
 val backup = copy(names, heap);
 defer free(^backup);
 
@@ -157,7 +173,7 @@ defer free(^backup);
 // # 5. Freeing memory
 
 // Each value of an owning type must be moved exactly once before its scope ends:
-// - to a new owner: `val other = names;` or `registry.register(^name);`
+// - to a new owner: `val other = names;` or `registry.register(^name, heap);`
 // - to the caller: `return names;`
 // - to `free`: `free(^names);`
 // An owner that reaches the end of its scope without a move is a compile error.
@@ -197,7 +213,7 @@ defer free(^first_line);
 
 // Where branches join, each owner must be in the same state on every path: alive on all, or moved on all.
 //     if is_admin {
-//         registry.register(^name);
+//         registry.register(^name, heap);
 //     } else {
 //         free(^name);   // Without this line: error, `name` is moved in one branch only.
 //     }
@@ -231,7 +247,7 @@ val original: int[] = [1, 2, 3] in heap;
 defer free(^original);
 var changed = copy(original, heap);
 defer free(^changed);
-changed.append(4);
+changed.append(4, heap);
 printInt(original.length); // Prints 3.
 
 
@@ -268,17 +284,17 @@ stretch(&path);
 item Registry = structure {
     users: string[];
 
-    item register(&self: Registry, ^user: string): unit = {
-        self.users.append(^user);
+    item register(&self: Registry, ^user: string, allocator: Allocator): unit = {
+        self.users.append(^user, allocator);
     };
 };
 
-var registry = Registry { users = [] in heap };
+var registry = Registry { users = [] };
 defer free(^registry);
 val admin_name = copy("Ada", heap);
-registry.register(^admin_name);
+registry.register(^admin_name, heap);
 // printString(admin_name); // error: `admin_name` was moved into `register`
-registry.register(copy("Grace", heap)); // A temporary has no name, so it needs no marker.
+registry.register(copy("Grace", heap), heap); // A temporary has no name, so it needs no marker.
 
 // A plain call borrows, so a move at a call is the exception. That is why it has a marker.
 // An assignment always moves, so it needs none.
@@ -295,9 +311,9 @@ registry.register(copy("Grace", heap)); // A temporary has no name, so it needs 
 // section 11 counts as each argument that it could point into:
 //     alias first_task = board.task(0);
 //     merge(&first_task, board); // error: `first_task` is inside `board`
-item addInto(&target: int[], source: int[]): unit = {
+item addInto(&target: int[], source: int[], allocator: Allocator): unit = {
     for number in source {
-        target.append(number);
+        target.append(number, allocator);
     }
 };
 
@@ -326,7 +342,7 @@ item Project = structure {
 
 var project = Project {
     tasks = [
-        .{ name = "Design", done = false, dependencies = [] in heap },
+        .{ name = "Design", done = false, dependencies = [] },
         .{ name = "Build", done = false, dependencies = [0] in heap },
     ] in heap,
 };
@@ -366,7 +382,7 @@ segment = Line { from = .{ x = 1, y = 1 }, to = .{ x = 2, y = 2 } };
 
 // With a heap buffer between, the same kind of write is an error.
 alias first_dependency = first.dependencies[0];
-// second.dependencies.append(3);
+// second.dependencies.append(3, heap);
 // error: if both indexes are equal, `append` can move the buffer that holds `first_dependency`
 // free(^project); // error: moves out a place that contains live aliases
 
@@ -378,7 +394,7 @@ alias first_dependency = first.dependencies[0];
 // Each alias ends after its last use.
 
 // An alias owns nothing, so it can never become an owner.
-// `free(^task.name)` and `registry.register(^task.name)` are errors: they would free bytes that
+// `free(^task.name)` and `registry.register(^task.name, heap)` are errors: they would free bytes that
 // `project` still owns. To keep the value, copy it.
 
 // What an alias is when the program runs:
@@ -452,9 +468,9 @@ item Span = structure {
 // A function can create a value and return it. The return moves the value to the caller.
 // Only the header moves. The caller owns the value and must free it.
 item createGreetings(allocator: Allocator): string[] = {
-    var greetings: string[] = [] in allocator;
-    greetings.append(copy("hello", allocator));
-    greetings.append(copy("moin", allocator));
+    var greetings: string[] = [];
+    greetings.append(copy("hello", allocator), allocator);
+    greetings.append(copy("moin", allocator), allocator);
 
     return greetings;
 };
@@ -755,16 +771,12 @@ item System = structure {
 
 // Each point has an example of the problem and the options. Syntax in the options is a placeholder.
 
-// ## 17.1 Growth allocates without showing it
+// ## 17.1 Growth allocates without showing it (decided)
 
-// `names.append(^greeting)` can grow the buffer through the stored handle. The call does not show it.
-// Option A: accept it. The allocator was named when the value was created.
-// Option B: each call that can grow takes the allocator, as in Zig: `names.append(pool, ^greeting)`.
-//     A runtime check makes sure that it matches the stored handle.
-// Option B is more explicit and noisier.
-// The same question comes up for a whole structure. In the 1BRC port, `StationTable` stores its allocator,
-// so `table.record(...)` can grow the table without showing it. The port passes the allocator to `record`
-// for the copy of a new name, but the growth still uses the stored handle.
+// Decided: each method that can grow takes the allocator as its last argument (section 4).
+// The handle stays stored in the header, so `free` takes none. Growth uses the allocator that the call gives,
+// so switching allocators is safe, with no runtime check. An empty array `[]` needs no allocator.
+// A structure that only grows its fields no longer needs to store an allocator.
 
 // ## 17.2 Operators and literals that allocate
 
@@ -895,8 +907,8 @@ item File = structure {
 
 // A function can write a top-level var without an `&` at the call.
 // Then neither the alias rule nor the overlap rule sees the write. This breaks memory safety.
-//     var all_points: Point[] = [] in heap; // top level
-//     item grow(): unit = { all_points.append(.{ x = 0, y = 0 }); };
+//     var all_points: Point[] = []; // top level
+//     item grow(): unit = { all_points.append(.{ x = 0, y = 0 }, heap); };
 //     for point in all_points {
 //         grow();      // can move the buffer
 //         point.x = 1; // writes to freed memory
@@ -909,7 +921,7 @@ item File = structure {
 
 // The compiler treats each index as possibly equal to each other index. That is safe but sometimes too strict:
 //     alias cell = grid[0][0];
-//     grid[1].append(5); // error, but `grid[1]` can never be `grid[0]`
+//     grid[1].append(5, heap); // error, but `grid[1]` can never be `grid[0]`
 // Option A: accept it.
 // Option B: two different constant indexes count as different places.
 
@@ -938,10 +950,10 @@ item File = structure {
 
 // Strings are immutable, and `+` cannot allocate (17.2). So building text needs another way.
 // The 1BRC port assumes a library type `TextBuffer` that owns a growable buffer:
-//     var out = TextBuffer.create(system.allocator);
+//     var out = TextBuffer.empty();
 //     defer free(^out);
-//     out.write("Hamburg=");
-//     out.writeInt(12);
+//     out.write("Hamburg=", system.allocator); // Can grow, so it takes the allocator (17.1).
+//     out.writeInt(12, system.allocator);
 //     system.io.output().write(out.text()); // `text` returns an alias into the buffer.
 // Reading a file into an existing buffer needs a mutable buffer too. The port allocates a new chunk for each read.
 // Option A: strings stay immutable. A byte array `byte[]` and `TextBuffer` are the mutable forms.
