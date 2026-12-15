@@ -735,6 +735,9 @@ item System = structure {
 // Option B: each call that can grow takes the allocator, as in Zig: `names.append(pool, ^greeting)`.
 //     A runtime check makes sure that it matches the stored handle.
 // Option B is more explicit and noisier.
+// The same question comes up for a whole structure. In the 1BRC port, `StationTable` stores its allocator,
+// so `table.record(...)` can grow the table without showing it. The port passes the allocator to `record`
+// for the copy of a new name, but the growth still uses the stored handle.
 
 // ## 17.2 Operators and literals that allocate
 
@@ -743,6 +746,8 @@ item System = structure {
 // Option B: a suffix for the allocator, as this file uses: `[1, 2, 3] in pool`.
 // String literals: they live in static memory. Must a `val` that holds a literal be freed?
 //     Option A: yes, and the free does nothing. Option B: the compiler knows the static handle and needs no free.
+// The repeat literal from section 14 is needed for growable arrays too, with a count known at run time:
+//     slots = [.Empty; slot_count] in allocator;
 
 // ## 17.3 Overwriting a value that owns heap memory
 
@@ -753,8 +758,8 @@ item System = structure {
 // Option A: forbid it. Use a function that puts a new value in and gives the old one back:
 //     free(replace(&task.name, copy("Review", heap)));
 // Option B: an assignment frees the old value first. That is a small, local exception to explicit frees.
-// This point decides whether the model feels good or tiring. A paper port of the
-// 1 billion row challenge implementation would show the cost.
+// This point decides whether the model feels good or tiring. In the 1BRC port it came up once,
+// for the read buffer of the line reader, so option A was not tiring there.
 
 // ## 17.4 Arenas and explicit frees
 
@@ -790,6 +795,7 @@ item File = structure {
 // Option A: a marker that makes a structure an owning type, for example `owning structure`.
 //     Then `File` moves, `copy` refuses it, and `close(^file)` must happen exactly once.
 // Option B: a library type for a resource handle, for example `descriptor: Resource<int>`. It needs generics.
+// The 1BRC port needs this: `system.io.openFile(path)` returns a `File`, and `reader.close(system)` must close it exactly once.
 
 // ## 17.6 Plain or owning depends on the fields
 
@@ -833,6 +839,7 @@ item File = structure {
 // ## 17.11 `copy` for each type
 
 // `copy` must work for each type that can be copied. That is a generic function.
+// `replace(&place, ^value)` and `array.swap(i, j)` have the same problem.
 // Option A: a compiler intrinsic in `standard/memory`, until generics exist.
 // Option B: each type writes its own copy function.
 
@@ -842,6 +849,11 @@ item File = structure {
 // Option A: forbid it. Use `alias`, `copy`, or `replace`.
 // Option B: allow a move out of a field. The value is partly dead until the field gets a new value.
 //     A move out of an array element stays forbidden.
+// A method with `^self` that takes its receiver apart needs option B, for a value that is dead afterward:
+//     item close(^self: LineReader, system: System): unit = {
+//         system.io.close(^self.file);
+//         free(^self.buffer);
+//     };
 
 // ## 17.13 Functions over fixed arrays of any length
 
@@ -889,6 +901,29 @@ item File = structure {
 // When a program uses only one implementation, the compiler can call it directly.
 // Option A: guarantee that, as Zig plans to.
 // Option B: make `Io` and `Allocator` compile-time parameters. That needs generics.
+
+
+// ## 17.19 Text output and mutable buffers
+
+// Strings are immutable, and `+` cannot allocate (17.2). So building text needs another way.
+// The 1BRC port assumes a library type `TextBuffer` that owns a growable buffer:
+//     var out = TextBuffer.create(system.allocator);
+//     defer free(^out);
+//     out.write("Hamburg=");
+//     out.writeInt(12);
+//     system.io.output().write(out.text()); // `text` returns an alias into the buffer.
+// Reading a file into an existing buffer needs a mutable buffer too. The port allocates a new chunk for each read.
+// Option A: strings stay immutable. A byte array `byte[]` and `TextBuffer` are the mutable forms.
+// Option B: a `var` string can change in place, the same as an array.
+// Both options need a byte type first, which is part of the sized integers.
+
+// ## 17.20 A method that changes `self` and returns a read-only alias
+
+// From an `&` parameter, a returned alias can write (section 11, rule 4). Sometimes that is more than needed:
+//     item nextLine(&self: LineReader): alias string = ...; // moves the reader forward, returns a line
+// The caller only reads the line, but the alias could write into the reader's buffer.
+// Option A: accept it. The caller decides what it does with the alias.
+// Option B: a read-only form of the returned alias, for example `: alias val string`.
 
 
 // Unchanged from `learning-matcha.draft.mt`: shared state without shared references (section 14 there).
