@@ -1168,7 +1168,7 @@ item System = structure {
 // or the type writes its own. Then lists and structures that contain them can be freed again.
 // The consuming loop from option B is dropped: an early exit from its body would leave elements behind.
 
-// ## 20.17 Function types and the kinds of closures (design flaw)
+// ## 20.17 Function types and the kinds of closures (design flaw, solution noted)
 
 // A function type such as `(text) => boolean` does not say what the closure holds or what a call does.
 // 1. No closure that can only be called once. The server's closure moves its connection out when it runs:
@@ -1181,10 +1181,25 @@ item System = structure {
 // 3. A call that writes is invisible in the callee. A closure with `[&log]` passed as `action: () => unit`
 //    can be run by two tasks at the same time. The caller sees one argument, so the overlap rule does not help.
 // 4. A stored or returned closure has no fixed size. `Validator { check = ... }` puts captured values into a field.
-// Direction: a function type carries the kind of the closure (plain, owning, or alias) and the mode of a call
-//     (reads, writes, or consumes), like the three parameter forms. A parameter that accepts each kind is an alias
-//     in the callee: it cannot be copied, stored, or used by two live futures. Stored closures either have no
-//     captures, or are boxed with an allocator, or get one generic type for each closure.
+// Current solution:
+// 1. A function type carries the mode of a call, with the markers of the parameter forms:
+//    - `(text) => boolean`: a call only reads. It can be called any number of times, also by two tasks at once.
+//    - `&() => unit`: a call writes, as with `[&total]`. Calling it counts as passing `&` to the closure.
+//    - `^() => unit`: a call consumes the closure, as with `[^connection]`. It can be called exactly once.
+//          item runTwice(action: &() => unit): unit = { action(); action(); };
+//          item runOnce(action: ^() => unit): unit = { action(); };
+//    Rust has the same three: `Fn`, `FnMut`, and `FnOnce`.
+// 2. Two tasks that call the same writing closure overlap, because each call counts as `&action`. Point 3 above is solved.
+// 3. A read parameter of a function type is an alias in the callee: it can be called and passed on,
+//    but not stored or copied. Storing needs `^`, and an alias closure cannot be passed to `^`:
+//          item keep(check: (text) => boolean): Validator = .{ check = check };  // error: `check` is an alias here
+//          item keep(^check: (text) => boolean): Validator = .{ check = check }; // OK
+// 4. A field of a function type holds a function without captures, which is a pointer, or a closure boxed on the
+//    heap with an explicit allocator:
+//          val validator = Validator { check = try Closure((user) => user.length >= minimum, pool) };
+//    Parameters need no box, because a closure passed to a call stays in the frame of the caller.
+//    Generics could later avoid the box for stored closures, as Rust does.
+// Section 16 still shows the older rules. It changes when this solution is final.
 
 // ## 20.18 Two properties instead of three kinds (design flaw)
 
