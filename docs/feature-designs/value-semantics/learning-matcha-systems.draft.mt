@@ -1012,7 +1012,7 @@ item System = structure {
 // `item sum(numbers: int[3])` takes only length 3. A range parameter `int[]` covers most cases.
 // Generics over the length, `int[N]`, can come later.
 
-// ## 20.10 Top-level owners and vars
+// ## 20.10 Top-level owners and vars (decided)
 
 // A function can write a top-level var without an `&` at the call.
 // Then neither the alias rule nor the overlap rule sees the write. This breaks memory safety.
@@ -1028,10 +1028,11 @@ item System = structure {
 //         for point in all_points { try target.append(point, allocator); } // only reads `all_points`
 //     };
 //     try addCopies(&all_points, heap);  // one argument, no overlap: the buffer moves under `point`
-// Option A: functions can read top-level `val`s, but cannot name top-level `var`s at all. Suggested.
+// Option A: functions can read top-level `val`s, but cannot name top-level `var`s at all.
 // Option B: top-level code is the body of `main`, and its names are locals.
 // Option C: a function declares which top-level vars it uses. A call counts as a use of each of them.
 // Option D: a runtime check, as Swift does for global variables.
+// Decided on 2026-12-16: option A.
 
 // ## 20.11 Indexes that differ for sure
 
