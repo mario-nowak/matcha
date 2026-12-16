@@ -1201,7 +1201,7 @@ item System = structure {
 //    Generics could later avoid the box for stored closures, as Rust does.
 // Section 16 still shows the older rules. It changes when this solution is final.
 
-// ## 20.18 Two properties instead of three kinds (design flaw)
+// ## 20.18 Two properties instead of three kinds (design flaw, solution noted)
 
 // Section 16 calls plain, owning, and alias "the same three kinds as everything else", and section 14 says
 // an alias structure is never owning. But some values are both:
@@ -1209,9 +1209,29 @@ item System = structure {
 // - a closure with one `^` capture and one alias capture;
 // - a `List<text>` (20.12, option B): it owns a buffer, and it holds aliases;
 // - the paused state of a generator that owns locals.
-// Direction: "must be consumed" and "cannot escape" are two separate yes-or-no properties, and all four
-//     combinations exist. That changes sections 14 and 16, and the keyword for binding a value that is both.
-//     If 20.16 chooses destructors, "must be consumed" becomes rare, and most of this point goes away.
+// Current solution:
+// 1. Two separate properties of a type, and all four combinations exist:
+//    - "must be consumed": the type owns something (`owning`, `String`, `List`, `File`, futures);
+//    - "contains an alias": the type has alias fields or alias captures, so its values cannot escape.
+//    Each value that cannot escape has the same reason: it holds an alias somewhere inside.
+// 2. The `alias` keyword keeps its first meaning: a second name for a place that already exists.
+//        alias task = project.tasks[0];          // a place
+//        alias name = row[0..7];                 // a range
+//        alias word = findFirstWord(sentence);   // a returned alias
+// 3. A new value is bound with `val` or `var`, even if it contains an alias:
+//        var cursor = Cursor { content = row, position = 0 };
+//        var task = system.io.async(() => rules.allows("ada"));
+//    The compiler checks both properties from the type. A reader sees them in the declaration:
+//    `alias structure` means "a structure with alias fields", and `owning` means "must be consumed".
+//    Both can stand together: `alias owning structure`. Rust works alike: `let` everywhere, and whether a value
+//    holds a borrow comes from its type.
+// 4. Closures, futures, and containers get both properties from their parts. A closure with `^` captures
+//    must be consumed, and one with alias captures cannot escape. A `List<T>` cannot escape if `T` cannot.
+// Changes when this is final: section 14 drops "bound only with `alias`" and "never owning",
+// and section 16 describes closures with the two properties instead of three kinds.
+// Concern: for a reader, the line between "a name for a place" (`alias`) and "a new value that contains an alias"
+// (`val` with an alias type) can feel thin. The simple test: does the right side name a place that already
+// exists? Then `alias`. Does it create something new? Then `val` or `var`.
 
 // ## 20.19 Temporary owners in expressions that can fail
 
