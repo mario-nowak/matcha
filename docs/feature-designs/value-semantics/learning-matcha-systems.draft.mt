@@ -1141,7 +1141,32 @@ item System = structure {
 //     a pattern for reuse, not a requirement.
 // Option C: like B, but each resource also has a destructor, used only where explicit code is impossible:
 //     when a list of resources is destroyed, or when a failing call drops a resource that it received.
-// Undecided. Options B and C keep the explicitness where it means something: the closing of resources.
+// Option D: collections of resources are wrapped, and the wrapper is trusted.
+//     1. A single resource is checked fully: a `File` in a variable must be closed on each path.
+//     2. A collection of resources must live inside an opaque type with its own consuming method.
+//        The wrapper is a resource itself, so the compiler checks that its method is called.
+//     3. Inside the module of that type, the compiler trusts the programmer. `forget(^x)` drops a value
+//        without consuming it, and it is allowed only there. It marks where the programmer takes responsibility.
+//            item FileList = opaque owning structure {
+//                files: List<File>;
+//
+//                item closeAll(^self: FileList, io: Io): unit = {
+//                    val .{ files } = self;
+//                    while files.length > 0 {
+//                        files.pop().close(io);
+//                    }
+//                    forget(^files); // "I took care of this"
+//                };
+//            };
+//     4. A `List<File>` may only exist inside such a module, as a field or a local.
+//     A missed file is a leak, not a memory error, so memory safety holds. Rust allows forgetting a value too.
+//     It needs no destructors, no consuming loop, and no hidden calls. Trust sits in the wrappers only.
+//     A failing `append` is handled inside the module: with `reserve` first, or as the author decides.
+//
+// Current choice: option D for resources. Opaque types that only hold memory, such as a hash map, are a separate
+// case: they get a destroy method that `free` calls when it reaches them. The compiler generates it from the fields,
+// or the type writes its own. Then lists and structures that contain them can be freed again.
+// The consuming loop from option B is dropped: an early exit from its body would leave elements behind.
 
 // ## 20.17 Function types and the kinds of closures (design flaw)
 
