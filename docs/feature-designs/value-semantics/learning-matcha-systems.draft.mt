@@ -1203,14 +1203,21 @@ item System = structure {
 // (`val` with an alias type) can feel thin. The simple test: does the right side name a place that already
 // exists? Then `alias`. Does it create something new? Then `val` or `var`.
 
-// ## 20.19 Temporary owners in expressions that can fail
+// ## 20.19 Temporary owners in expressions that can fail (decided)
 
 //     try project.tasks.append(.{ name = try String("Build", pool), dependencies = try List.of([0], pool), ... }, pool);
 // If the second `try` fails, the first `String` is a temporary without a name, so no `errdefer` can free it.
 // The same happens with a temporary owner passed to a call that fails before it consumes it.
 // Solved for memory by automatic frees (20.1): the compiler destroys the temporaries of an expression that
-// leaves with an error. Still open for resources: an expression may hold at most one temporary resource at a point
-// where it can fail, or the compiler rejects it.
+// leaves with an error.
+// Decided on 2026-12-16 for resources: a resource must get a name before anything else in the same expression
+// can fail. The compiler rejects the expression otherwise:
+//     val log = Log { file = try system.io.openFile(path), header = try readHeader(path, system) }; // error
+// Written with a name, so that an `errdefer` can close it:
+//     var file = try system.io.openFile(path);
+//     errdefer file.close(system.io);
+//     val header = try readHeader(path, system);
+//     val log = Log { file = file, header = header };
 
 // ## 20.20 Two missing local rules
 
