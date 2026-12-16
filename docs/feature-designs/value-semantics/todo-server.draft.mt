@@ -1,7 +1,7 @@
 // DRAFT from 2026-12-15. This file does not compile. It is a new program, written to test the model in
+// `learning-matcha-systems.draft.mt` on a server. There is no original to port.
 // Open point 20.1 was decided for automatic frees of memory on 2026-12-16. This file keeps the explicit frees
 // as a record of the option that was not chosen. The current version is `todo-server.automatic-frees.draft.mt`.
-// `learning-matcha-systems.draft.mt` on a server. There is no original to port.
 //
 // A small HTTP server for todos, stored in a database:
 //     GET    /todos                 lists all todos

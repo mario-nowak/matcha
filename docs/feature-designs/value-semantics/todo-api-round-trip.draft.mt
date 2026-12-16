@@ -1,9 +1,9 @@
 // DRAFT from 2026-12-15. This file does not compile. It is a paper port of
-// Open point 20.1 was decided for automatic frees of memory on 2026-12-16. This file keeps the explicit frees
-// as a record of the option that was not chosen. The current version is `todo-api-round-trip.automatic-frees.draft.mt`.
 // `matcha-compiler/examples/todo-api-round-trip` to the model in `learning-matcha-systems.draft.mt`.
 // The modules of the example are sections of this one file. The program fetches a todo with curl,
 // parses the JSON into a `Todo`, changes it, sends it back, and parses the answer.
+// Open point 20.1 was decided for automatic frees of memory on 2026-12-16. This file keeps the explicit frees
+// as a record of the option that was not chosen. The current version is `todo-api-round-trip.automatic-frees.draft.mt`.
 //
 // What the port shows:
 //
