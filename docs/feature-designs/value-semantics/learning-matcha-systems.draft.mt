@@ -8,7 +8,7 @@
 // 3. The alias rule is only as strict as memory safety needs. Several aliases into one value can write.
 // 4. Plain and owning types are declared: `structure` copies, `owning structure` moves.
 // 5. Explicit allocators. Each call that allocates takes an `Allocator`, and a literal never allocates.
-// 6. Explicit frees. Each owner is moved exactly once: to a new owner, to a `return`, or to `free`.
+// 6. Memory is freed automatically. Resources such as files, and futures, must be consumed explicitly.
 // 7. Arrays come in three types: `int[3]` (fixed), `int[]` (a range), and `List<int>` (growable).
 // 8. Text comes in two types: `text` (a view) and `String` (growable). There is no `+` for text at run time.
 // 9. Functions can return aliases. Alias structures group aliases. Generators feed `for` loops.
@@ -23,13 +23,14 @@
 // Everything is a value, and each value has exactly one owner. Memory forms a forest: each owner is the
 // root of a tree, and each heap buffer has exactly one pointer to it. A name is a value (`val`), a place
 // that can change (`var`), or a second name for a place (`alias`). An alias never outlives the places
-// it names. Each allocation names its allocator, and each free is visible in the code. The compiler
-// checks that each owner is freed exactly once, and that no write frees memory that an alias still shows.
+// it names. Each allocation names its allocator. Memory is freed automatically when its owner's scope ends,
+// and each resource, such as a file, is closed explicitly. The compiler checks that each resource is consumed
+// exactly once, and that no write frees memory that an alias still shows.
 //
 // Four rules carry most of the model:
 // 1. One owner for each value.
 // 2. One alias rule: no write may free, move, or change the type of memory that a live alias points into.
-// 3. One linear rule: each owner, each resource, and each future is consumed exactly once, on every path.
+// 3. One linear rule: each resource and each future is consumed exactly once, on every path.
 // 4. Plain handles for things that never die: `Allocator`, `Io`, and `System`.
 //
 // Sections:
@@ -39,8 +40,8 @@
 // 4. Allocators
 // 5. Arrays and lists
 // 6. Text
-// 7. Freeing memory
-// 8. Copies and overwrites
+// 7. Destroying values
+// 8. Copies and assignments
 // 9. Parameters: read, `&`, and `^`
 // 10. `alias`
 // 11. `for` and `match` bindings
@@ -59,7 +60,7 @@
 // `! OutOfMemory`, so `try` works there.
 
 item { print, printInt } = import "builtin";
-item { Allocator, heap, createPool, copy, free, replace, overwrite, OutOfMemory } = import "standard/memory";
+item { Allocator, heap, createPool, copy, replace, OutOfMemory } = import "standard/memory";
 
 
 // # 1. Where values live
@@ -128,7 +129,7 @@ item Station = owning structure {
 // - Owning: `List<T>`, `String`, `Heap<T>`, and each `owning` type.
 // - Alias types, which only live as aliases: `int[]`, `text`, and each `alias structure` (sections 12 and 14).
 
-// An assignment never allocates and never frees. It only copies bytes.
+// An assignment never allocates. If the target holds memory, its old value is destroyed first (section 8).
 // An assignment needs no marker for a move, because an assignment of an owner always moves.
 
 
@@ -153,10 +154,9 @@ val pool: Allocator = createPool(1024 * 1024);
 // Each call that allocates takes the allocator, so a reader sees where memory comes from.
 // Allocation can fail, so each such call can return the error `OutOfMemory` (section 17).
 val greeting = try String("Hello, Ada", pool);
-defer free(^greeting);
 
 // A value stores the handle of the allocator that made its current buffer.
-// `free` uses the stored handle, so it takes no allocator and can never use the wrong one.
+// Destroying the value uses the stored handle, so it can never use the wrong allocator.
 
 // A function that makes temporary values and a result can take two allocators.
 // Here `scratch` is a pool that lives forever and reuses the memory of the freed temporary values.
@@ -197,16 +197,13 @@ printInt(sumNumbers([2, 3, 5, 7])); // A literal as a range: nothing is allocate
 // A `List` starts empty, or comes from a call that names the allocator.
 // An empty `[]` with the type `List<T>` allocates nothing, because it has no buffer yet.
 var primes: List<int> = [];
-defer free(^primes);              // Section 7 explains `free` and `defer`.
 try primes.appendAll([2, 3, 5, 7], pool);
 try primes.append(11, pool);
 
 var slots: List<int> = [];
-defer free(^slots);
 try slots.resize(16384, 0, pool);  // Fills with one value.
 
 val squares = try List.of([1, 4, 9], pool);  // From a literal in one call.
-defer free(^squares);
 
 // Each method that can grow takes the allocator as its last argument. A method that cannot grow takes none.
 try primes.insert(0, 1, pool);
@@ -219,7 +216,7 @@ val largest = primes.pop();        // Cannot grow: no allocator.
 //     try list.append(first, pool_a);   // The buffer comes from `pool_a`.
 //     try list.append(second, pool_b);  // Room left: no growth, and `pool_b` is not used.
 //     try list.append(third, pool_b);   // Growth: the new buffer comes from `pool_b`. The old one is freed through `pool_a`.
-//     free(^list);                      // Frees through `pool_b`.
+//     // When `list` is destroyed, its buffer is freed through `pool_b`.
 // The list moves to the new allocator at its next growth. Each buffer is freed through the allocator that made it.
 // Zig's `ArrayList` takes the allocator in each call too, but stores none. There a switch is undefined behavior.
 
@@ -247,7 +244,6 @@ greet(greeting);                  // `greeting` is a String from section 4.
 
 // A `String` comes from a call that names the allocator.
 var report = String.empty();      // Allocates nothing yet.
-defer free(^report);
 try report.append("Total: ", pool);
 try report.appendInt(42, pool);
 print(report);
@@ -261,89 +257,84 @@ print(report);
 // Reading fills a `String` that already has room. Section 19 shows `file.readInto(&buffer, io)`.
 // The bytes are checked for valid UTF-8 when they enter the string, once for each read, not for each line.
 var buffer = try String.withCapacity(4096, pool);
-defer free(^buffer);
 
 // A range of text must not cut a character in half. Creating a range checks one byte at each edge.
 // Ranges that split at ASCII characters such as ';' or a newline always pass.
 
 
-// # 7. Freeing memory
+// # 7. Destroying values
 
-// Each owner must be moved exactly once before its scope ends:
-// - to a new owner: `val other = names;` or `registry.register(^name, pool);`
-// - to the caller: `return names;`
-// - to `free`: `free(^names);`
-// An owner that reaches the end of its scope without a move is a compile error.
-// The compiler inserts no free. It only checks. See open point 20.1 for the alternative.
+// Memory is freed automatically. An owner is destroyed at the end of its scope, unless it was moved:
+// to a new owner, to the caller with `return`, or into a `^` parameter. There is no `free`.
+// The compiler inserts each destroy. It knows on each path whether an owner has moved, so no flag at run time is needed.
 item printTotal(total: int, allocator: Allocator): unit ! OutOfMemory = {
     var line = String.empty();
-    defer free(^line);
     try line.append("Total: ", allocator);
-    try line.appendInt(total, allocator);   // on error: the `defer` frees `line`, then the error returns
+    try line.appendInt(total, allocator);   // on error: `line` is destroyed, then the error returns
     print(line);
-};
+};                                          // `line` is destroyed here
+
+// Destroying a value destroys its parts, each buffer through its own stored handle.
+// The compiler generates the destroy method of each type from its fields. A type can write its own,
+// for example an opaque hash map that frees its private buckets. Then lists and structures that contain it
+// are destroyed the same way. To free memory early, end a scope early: put the value into an inner block.
+
+// Resources are different. A resource is an `opaque owning` type whose cleanup has effects and can fail,
+// such as a file, a network connection, or a database connection. It must be consumed explicitly,
+// on each path, by one of its own methods:
+//     var file = try system.io.openFile("app.log");
+//     defer file.close(system.io);
+// Forgetting it is a compile error. Futures (section 19) follow the same rule.
+// An opaque type controls its whole lifetime:
+// - Creation: only its constructor creates a value, so each value starts valid.
+// - Cleanup: only its own methods can consume a resource, so cleanup such as `close` cannot be skipped.
 
 // `defer` runs its statement at each exit of the scope: at the end, at each `return`, and at each `try`
 // that returns an error. Several `defer` statements run in reverse order.
-// Until the scope ends, the owner stays usable. The move happens when the `defer` runs.
+// `errdefer` runs only at an error exit (section 17).
 
-// `free` takes a value apart all the way down and frees each heap buffer on the way,
-// each through its own stored handle.
+// Where branches join, each resource must be in the same state on every path: alive on all, or consumed on all.
+//     if is_finished {
+//         file.close(io);
+//     } else {
+//         queue.push(^file);   // Without one of the two: error, `file` is consumed in one branch only.
+//     }
+// Memory needs no such rule: the compiler destroys an owner at the end of each branch where it is still alive.
+// A resource with a pending `defer` cannot be moved anywhere else.
+
+// A collection of resources lives inside an opaque wrapper with its own consuming method, such as
+// `FileList.closeAll(io)`. Inside the wrapper's module, `forget(^files)` may drop the list without
+// consuming each element. The author of the wrapper takes responsibility there. See open point 20.16, option D.
 
 // Destructuring takes an owner apart in one step. The old name is dead, and each named field is a new owner.
-//     val .{ name, temperatures, .. } = station; // `station` is dead after this line.
-//     free(^name);
-//     free(^temperatures);
-// `..` may only skip plain fields, so the compiler requires each owning field to be named.
+//     val .{ file, .. } = log;  // `log` is dead after this line. Its other fields are destroyed.
+// `..` may skip fields that are destroyed automatically, but never a resource.
 // Destructuring works only on an owner: a `val`, a `var`, or a `^` parameter.
 // A single field cannot be moved out on its own. See open point 20.6.
 
-// `free` is a deep destructuring. So it follows the rule for `opaque` types: only a type's own module
-// can take an opaque value apart. An opaque type controls its whole lifetime:
-// - Creation: only its constructor creates a value, so each value starts valid.
-// - Destruction: only its own methods take it apart, so cleanup such as `close` cannot be skipped.
-//     free(^file); // error: `free` would have to take apart `File`, which is opaque
-//     item Log = owning structure { file: File; name: String; };
-//     free(^log);  // error too: `free` would reach the `File` inside it
-// An opaque type that only holds memory offers its own method for freeing it.
-
-// Where branches join, each owner must be in the same state on every path: alive on all, or moved on all.
-//     if is_admin {
-//         registry.register(^name, pool);
-//     } else {
-//         free(^name);   // Without this line: error, `name` is moved in one branch only.
-//     }
-// Rust allows the mixed case and frees through a hidden flag at the end of the scope.
-// Here each path shows what happens to the value. Austral has the same rule.
-// An owner with a pending `defer free` cannot be moved anywhere else.
-// A move inside a loop body is an error, unless the body gives the name a new value before the next step.
-
-// An alias and an `&` parameter own nothing, so they free nothing.
-// A panic stops the process. Nothing is freed, and the operating system takes the memory back.
+// An alias and an `&` parameter own nothing, so they destroy nothing.
+// A panic stops the process. Nothing is destroyed, and the operating system takes everything back.
 
 
-// # 8. Copies and overwrites
+// # 8. Copies and assignments
 
 // A copy of an owner is an explicit call that names the allocator. The copy is deep:
 // the header, the buffer, and each buffer that the elements own.
 var changed = try copy(primes, pool);
-defer free(^changed);
 try changed.append(13, pool);
 printInt(primes.length); // Unchanged.
 
-// An assignment never frees, so it cannot replace an owner: the old value would be lost.
-//     station.name = name;          // error: the old value of `station.name` owns heap memory
-// `overwrite` frees the old value and puts in the new one:
-//     overwrite(&station.name, ^name);
+// An assignment to a place that holds memory destroys the old value first:
+//     station.name = try String("Review", pool);
 // `replace` gives the old value back instead, for when you keep it:
 //     val previous = replace(&station.name, ^name);
 // A `String` can also change in place, which reuses its buffer:
 //     try station.name.set("Review", pool);
-// Plain values are not affected: `station.count = 3` is a normal assignment.
+// A place that holds a resource cannot be assigned, because the old resource would be dropped without its cleanup.
+// Use `replace`, and consume the old resource.
 
-// Spread builds a new value and moves the source in. It may only override plain fields,
-// because an overridden owning field would be lost:
-//     val counted = .{ ..^station, count = 3 };  // OK: `count` is plain, `station` is dead after this line.
+// Spread builds a new value and moves the source in. An overridden field is destroyed, so it may not be a resource:
+//     val counted = .{ ..^station, count = 3 };  // `station` is dead after this line.
 
 
 // # 9. Parameters: read, `&`, and `^`
@@ -372,7 +363,6 @@ item Registry = owning structure {
 };
 
 var registry = Registry { users = [] };
-defer free(^registry);
 val admin_name = try String("Ada", pool);
 try registry.register(^admin_name, pool);
 // print(admin_name); // error: `admin_name` was moved into `register`
@@ -421,7 +411,6 @@ item Project = owning structure {
 };
 
 var project = Project { tasks = [] };
-defer free(^project);
 try project.tasks.append(.{ name = try String("Design", pool), done = false, dependencies = [] }, pool);
 try project.tasks.append(.{ name = try String("Build", pool), done = false, dependencies = try List.of([0], pool) }, pool);
 
@@ -461,7 +450,7 @@ segment = Line { from = .{ x = 1, y = 1 }, to = .{ x = 2, y = 2 } };
 alias first_dependency = first.dependencies[0];
 // try second.dependencies.append(3, pool);
 // error: if both indexes are equal, `append` can move the buffer that holds `first_dependency`
-// free(^project); // error: moves out a place that contains live aliases
+// val moved_project = project; // error: moves out a place that contains live aliases
 
 // An alias cannot be a field of a normal structure and it cannot be stored. It can be passed as an argument,
 // and it leaves a function only as a returned alias (section 13), which locks the arguments.
@@ -469,8 +458,8 @@ alias first_dependency = first.dependencies[0];
 // An alias of a var can write. An alias of a val is read-only. Each alias ends after its last use.
 
 // An alias owns nothing, so it can never become an owner.
-// `free(^task.name)` and `registry.register(^task.name, pool)` are errors: they would free bytes that
-// `project` still owns. To keep the value, copy it.
+// `registry.register(^task.name, pool)` is an error: it would move bytes that `project` still owns.
+// To keep the value, copy it.
 
 // What an alias is when the program runs:
 // - A pointer to its slot. It is never a cached copy of the header in the slot.
@@ -486,7 +475,6 @@ alias first_dependency = first.dependencies[0];
 // A `for` or `match` binding is an alias for the element or the payload. It is not a copy.
 // It can write when the subject is a var.
 var points: List<Point> = [];
-defer free(^points);
 try points.appendAll([.{ x = 1, y = 1 }, .{ x = 2, y = 2 }], pool);
 for point in points {
     point.x *= 10; // Changes the element in `points`.
@@ -552,10 +540,9 @@ item Span = structure {
 // # 13. Returning values and aliases
 
 // A function can create a value and return it. The return moves the value to the caller.
-// Only the header moves. The caller owns the value and must free it.
+// Only the header moves. The caller owns the value.
 item createGreetings(allocator: Allocator): List<String> ! OutOfMemory = {
     var greetings: List<String> = [];
-    errdefer free(^greetings);    // Section 17: runs only if the function returns an error.
     try greetings.append(try String("hello", allocator), allocator);
     try greetings.append(try String("moin", allocator), allocator);
 
@@ -563,7 +550,6 @@ item createGreetings(allocator: Allocator): List<String> ! OutOfMemory = {
 };
 
 val greetings = try createGreetings(pool);
-defer free(^greetings);
 
 // A function can also return an alias into its parameters. The return type starts with `alias`.
 item findFirstWord(content: text): alias text = {
@@ -610,7 +596,6 @@ print(word); // Prints "hello".
 
 // To keep the result, copy it.
 val owned_word = try copy(findFirstWord(sentence), pool);
-defer free(^owned_word);
 
 
 // # 14. Alias structures
@@ -738,11 +723,9 @@ val isLong = (user: text) => user.length >= minimum;
 val salutation = try String("Hello, ", pool);
 val greetUser = [^salutation] (user: text) => { print(salutation); print(user); };
 greetUser("Ada");
-free(^greetUser);  // An owning closure must be consumed. `free` frees `salutation` inside it.
 
 // c) A value that the closure only reads, and that is not plain, is held as an alias. No marker is needed.
 var rules = Rules { blocked = [] };
-defer free(^rules);
 val isAllowed = (user: text) => rules.allows(user);
 
 // d) A var that the closure changes is held with `&` in the capture list.
@@ -751,7 +734,7 @@ points.forEach([&total] (point) => { total += point.x; });
 
 // These four ways decide the kind of the closure, with the same three kinds as everything else:
 // - only copies: a plain closure. It can be stored, returned, and sent to another thread.
-// - at least one moved owner: an owning closure. It must be consumed, and it frees what it owns.
+// - at least one moved owner: an owning closure. It is destroyed like any owner, and destroys what it owns.
 // - at least one alias or `&` capture: an alias closure. The alias rules apply.
 
 // An alias closure can be passed into calls, such as `forEach`, `filter`, or `sort`.
@@ -801,14 +784,13 @@ item JsonError = error {
     OutOfMemory,
 };
 
-// An `owning error` may carry owners. The handler must consume it, the same as any returned owner.
+// An `owning error` may carry owners. It is destroyed like any owner when the handler is done with it.
 item UserServiceError = owning error {
     MissingEmail: structure { userUuid: String; },
     OutOfMemory,
 };
 //     val user = createUser(payload, pool) catch (error) {
 //         respond(400, error.asJsonApiError(), pool);
-//         free(^error);
 //         return;
 //     };
 // If building the data of an error fails, the function returns its plain `OutOfMemory` case instead.
@@ -830,23 +812,21 @@ item ConfigError = error {
 // `OutOfMemory` alone is a built-in error set with one case. A `try` passes it into each error set
 // that has an `OutOfMemory` case, without `as`. Otherwise each allocation would need `as .OutOfMemory`.
 
-// `errdefer` runs only when the scope is left with an error. It cleans up what a function builds
-// and would return on success:
-//     item loadUser(path: text, system: System): User ! LoadError = {
-//         var user_name = String.empty();
-//         errdefer free(^user_name);              // runs only on an error exit
-//         try readName(&user_name, path, system);
-//         val email = try readEmail(path, system); // on error: `user_name` is freed, then the error returns
-//         errdefer free(^email);
+// `errdefer` runs only when the scope is left with an error. It cleans up a resource that a function
+// would hand over on success:
+//     item openLog(path: text, system: System): Log ! LogError = {
+//         var file = try system.io.openFile(path);
+//         errdefer file.close(system.io);            // runs only on an error exit
+//         val header = try file.readLine(system.io); // on error: `file` is closed, then the error returns
 //
-//         return User { name = user_name, email = email }; // success: no `errdefer` runs
+//         return Log { file = file, header = header }; // success: `file` moves into the `Log`, no `errdefer` runs
 //     };
+// Memory needs no `errdefer`: an owner that has not moved is destroyed on each exit anyway.
 // `defer` counts on all exits, and `errdefer` counts only on error exits. The compiler checks each exit
-// separately, including the hidden one inside each `try`. Forgetting the `errdefer` is a compile error, not a leak.
-// Moving an owner ends its pending `errdefer`. So `errdefer free(^key)` frees `key` only on error exits
-// before `key` moves into a list, and never after. The compiler knows at each exit whether `key` has moved,
-// because of the rule for branches in section 7, so this needs no flag at run time.
-// A `^` parameter is an owner in the callee. If the callee fails, it must consume the parameter itself.
+// separately, including the hidden one inside each `try`. Forgetting the `errdefer` is a compile error.
+// Moving a resource ends its pending `errdefer`. The compiler knows at each exit whether it has moved,
+// so this needs no flag at run time.
+// A `^` parameter is an owner in the callee. If the callee fails, the parameter is destroyed there.
 // So `try values.append(^value, allocator)` leaks nothing when `append` runs out of memory.
 // Zig has the same keyword.
 
@@ -860,7 +840,7 @@ item ConfigError = error {
 
 // A type that contains itself needs an owning pointer for the inner value.
 // A list works today. `Heap<T>` holds exactly one value on the heap.
-// `Heap(^value, allocator)` allocates one cell. `Heap<T>` moves, and `free` frees it.
+// `Heap(^value, allocator)` allocates one cell. `Heap<T>` moves, and it is destroyed like any owner.
 // The optional type `T?` and `none` are planned and not designed.
 //     item Node = owning structure {
 //         value: int;
@@ -928,12 +908,9 @@ item System = structure {
 //         var second = system.io.async(() => readFile("b.txt", system));
 //         errdefer second.cancel(system.io);   // without this, an error from `first` would leave `second` live
 //         val first_text = try first.await(system.io);
-//         defer free(^first_text);
 //         val second_text = try second.await(system.io);
-//         defer free(^second_text);
 //
 //         var both = try copy(first_text, system.allocator);
-//         errdefer free(^both);
 //         try both.append(second_text, system.allocator);
 //         return both;
 //     };
@@ -961,17 +938,13 @@ item System = structure {
 
 // Each point has an example of the problem and the options. Syntax in the options is a placeholder.
 
-// ## 20.1 Explicit or automatic frees
+// ## 20.1 Explicit or automatic frees (decided)
 
-// This file uses explicit frees. Errors made the cost visible: each `try` is an exit, and each exit must
-// account for each owner, which needs `defer` and `errdefer`.
-// Option A: explicit frees, as in this file. Each free is visible, and the compiler checks it.
-// Option B: memory is freed automatically, and resources stay explicit. An owner that only owns memory
-//     (`String`, `List`, an `owning structure` built from them) is freed by the compiler at the end of its scope,
-//     unless it was moved, as in Rust. An opaque owning type such as `File`, and each future, must still be
-//     consumed explicitly. Freeing memory cannot fail and has no effects, so doing it automatically is harmless.
-//     Most `defer free` lines and each `errdefer free` would go away. Allocation stays fully explicit.
-// Undecided. The paper ports in this folder show the cost of option A.
+// Decided on 2026-12-16: memory is freed automatically, and resources stay explicit (section 7).
+// The paper ports showed the cost of explicit frees: each `try` is an exit, and each exit had to account for each
+// owner with `defer` and `errdefer`. Freeing memory cannot fail and has no effects, so seeing it bought little.
+// Closing a resource has effects and can fail, so it stays visible, and the compiler still checks it.
+// The ports with explicit frees stay in this folder as a record of the other option.
 
 // ## 20.2 Arenas
 
@@ -981,10 +954,9 @@ item System = structure {
 //         total += lines.length;
 //     } // Frees all of `scratch` at once.
 // Two problems:
-// 1. With explicit frees, each value from the arena still needs its `free`, so freeing at once gains nothing.
-//    Automatic frees (20.1, option B) solve this: the inserted free does nothing for arena memory.
+// 1. Solved by automatic frees (20.1): the destroy that the compiler inserts does nothing for arena memory.
 // 2. A value from the arena must not move to a place that lives longer than the arena.
-//    That is a lifetime problem, and it stays with both options of 20.1.
+//    That is a lifetime problem, and it stays.
 // Option A: no arenas. Allocators live forever, and pools reuse freed memory. This is the current choice.
 // Option B: arenas with a runtime check. The arena counts its live values, and its end panics if the count is not 0.
 // Option C: region typing. A function that returns a value from a given allocator says so, like `from` for
@@ -999,7 +971,7 @@ item System = structure {
 
 // ## 20.4 Panics
 
-// A panic skips each `defer` and each `free`.
+// A panic skips each `defer` and each automatic destroy.
 // Option A: a panic stops the process. The operating system takes back the memory. This file assumes this.
 // Option B: a panic unwinds the stack and runs each `defer`. Necessary if a program can recover from a panic.
 
@@ -1029,7 +1001,7 @@ item System = structure {
 // Option C: a lock type in the library that owns a value and gives out one `&` access at a time.
 // `docs/feature-designs/concurrency/proposal.md` was written for the old model with a garbage collector.
 
-// ## 20.8 `copy`, `replace`, `overwrite`, and `swap` for each type
+// ## 20.8 `copy`, `replace`, and `swap` for each type
 
 // These work for each type, so they are generic functions.
 // Option A: compiler intrinsics in `standard/memory`, until generics exist.
@@ -1050,19 +1022,15 @@ item System = structure {
 //         try grow();  // can move the buffer
 //         point.x = 1; // writes to freed memory
 //     }
-// The review found that option A is not enough: reads and frees are invisible to functions too.
+// A top-level `val` lives until the program ends, because nothing frees it early. So functions can read it safely.
+// A top-level `var` stays dangerous, even if a function only reads it:
 //     item addCopies(&target: List<Point>, allocator: Allocator): unit ! OutOfMemory = {
 //         for point in all_points { try target.append(point, allocator); } // only reads `all_points`
 //     };
 //     try addCopies(&all_points, heap);  // one argument, no overlap: the buffer moves under `point`
-//
-//     val greeting = try String("Hello", pool); // top level
-//     item show(): unit = { print(greeting); };
-//     free(^greeting);
-//     show();                             // reads freed memory, and no `var` is involved
-// Option A: functions cannot name top-level owners or vars at all, only plain constants and static text. Suggested.
+// Option A: functions can read top-level `val`s, but cannot name top-level `var`s at all. Suggested.
 // Option B: top-level code is the body of `main`, and its names are locals.
-// Option C: a function declares which top-level names it uses. A call counts as a use of each of them.
+// Option C: a function declares which top-level vars it uses. A call counts as a use of each of them.
 // Option D: a runtime check, as Swift does for global variables.
 
 // ## 20.11 Indexes that differ for sure
@@ -1111,6 +1079,7 @@ item System = structure {
 
 // ## 20.16 Destroying values: opaque types, resources, and containers (design flaw)
 
+// Written before 20.1 was decided. Since then, there is no `free`: read "destroy" where this point says `free`.
 // `free` takes a value apart, and only an opaque type's own module may take it apart. Together with the
 // linear rule, that causes three problems:
 // 1. A list of resources can never be freed, even after each file is closed. The compiler only sees the type.
@@ -1238,9 +1207,9 @@ item System = structure {
 //     try project.tasks.append(.{ name = try String("Build", pool), dependencies = try List.of([0], pool), ... }, pool);
 // If the second `try` fails, the first `String` is a temporary without a name, so no `errdefer` can free it.
 // The same happens with a temporary owner passed to a call that fails before it consumes it.
-// Option A: the compiler frees the temporaries of an expression that leaves with an error. That is an
-//     automatic free, so it fits 20.16 option A or B.
-// Option B: an expression may hold at most one temporary owner at a point where it can fail.
+// Solved for memory by automatic frees (20.1): the compiler destroys the temporaries of an expression that
+// leaves with an error. Still open for resources: an expression may hold at most one temporary resource at a point
+// where it can fail, or the compiler rejects it.
 
 // ## 20.20 Two missing local rules
 

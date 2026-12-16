@@ -1,6 +1,7 @@
 // DRAFT from 2026-12-15. This file does not compile. It is `todo-server.draft.mt` with option B of open point 20.1
 // in `learning-matcha-systems.draft.mt`: memory is freed automatically, and resources stay explicit.
 // Put the two files side by side to compare them. Only the frees differ.
+// Open point 20.1 was decided for this option on 2026-12-16, so this is the current version of the program.
 // The findings of the port, and each "friction N" in the comments, are in `todo-server.draft.mt`.
 //
 // The rules of option B:
