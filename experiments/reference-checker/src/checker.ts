@@ -15,7 +15,7 @@ type State = { holders: Map<string, Holder>; consumed: Set<string> };
 // The references inside a value, by path relative to the value. "" is the value itself.
 type Value = Map<string, Holder>;
 
-type SimpleStatement = Extract<Statement, { kind: "declare" | "assign" | "expression" }>;
+type SimpleStatement = Extract<Statement, { kind: "declare" | "assign" | "expression" | "append" }>;
 type Node =
     | { kind: "statement"; statement: SimpleStatement; line: number; successors: number[] }
     | { kind: "free"; names: string[]; line: number; successors: number[] }
@@ -58,6 +58,12 @@ function stepType(type: Type, segment: string, structures: Structures): Type {
     if (segment === "box" && type.kind === "box") {
         return type.target;
     }
+    if (segment === "*" && type.kind === "slice") {
+        return type.element;
+    }
+    if (segment === "_" && type.kind === "list") {
+        return type.element;
+    }
 
     return getFieldType(type, segment, structures) as Type;
 }
@@ -67,7 +73,7 @@ function getRoot(path: string): string {
 }
 
 function hasDereference(place: Place): boolean {
-    return place.kind === "dereference" || (place.kind === "field" && hasDereference(place.of));
+    return place.kind === "dereference" || place.kind === "index" || (place.kind === "field" && hasDereference(place.of));
 }
 
 function formatPath(place: Place): string {
@@ -77,6 +83,7 @@ function formatPath(place: Place): string {
         case "field":
             return `${formatPath(place.of)}.${place.field}`;
         case "dereference":
+        case "index":
             throw new Error("internal: a path cannot contain a dereference");
     }
 }
@@ -92,7 +99,7 @@ class Rejection extends Error {
 }
 
 // A function body ends with its `return`, the check of its write reference parameters, and the free of its frame.
-function buildGraph(body: Statement[], declaration: FunctionDeclaration | null): { nodes: Node[]; entry: number } {
+function buildGraph(body: Statement[], declaration: FunctionDeclaration | null, names: Map<string, NameInfo>): { nodes: Node[]; entry: number } {
     const nodes: Node[] = [];
     const addNode = (node: Node): number => {
         nodes.push(node);
@@ -121,7 +128,29 @@ function buildGraph(body: Statement[], declaration: FunctionDeclaration | null):
             case "declare":
             case "assign":
             case "expression":
+            case "append":
                 return addNode({ kind: "statement", statement, line: statement.line, successors: [next] });
+            case "for": {
+                // R29: the slice stays in a hidden name for the whole loop. Each iteration borrows `hidden[_]`.
+                const hidden = `__for${statement.line}`;
+                const exitFree = addNode({ kind: "free", names: [hidden], line: statement.endLine, successors: [next] });
+                const head = addNode({ kind: "junction", line: statement.line, successors: [] });
+                const bodyNames = [statement.binding, ...statement.body.flatMap((inner) => (inner.kind === "declare" ? [inner.name] : []))];
+                const bodyFree = addNode({ kind: "free", names: bodyNames, line: statement.endLine, successors: [head] });
+                const bodyEntry = buildSequence(statement.body, bodyFree);
+                const element: Place = { kind: "index", of: { kind: "name", name: hidden }, index: { kind: "literal", value: 0 } };
+                const hiddenType = (names.get(hidden) as NameInfo).type;
+                const bindAccess = hiddenType.kind === "slice" ? hiddenType.access : "read";
+                const bind = addNode({
+                    kind: "statement",
+                    statement: { kind: "declare", mutable: false, name: statement.binding, value: { kind: "borrow", access: bindAccess, place: element }, line: statement.line },
+                    line: statement.line,
+                    successors: [bodyEntry],
+                });
+                (nodes[head] as Node).successors = [bind, exitFree];
+
+                return addNode({ kind: "statement", statement: { kind: "declare", mutable: false, name: hidden, value: statement.iterable, line: statement.line }, line: statement.line, successors: [head] });
+            }
             case "block":
                 return buildScope(statement.body, statement.endLine, next);
             case "if": {
@@ -202,7 +231,7 @@ function getDefinedPath(node: Node): string | null {
     if (statement.kind === "declare") {
         return statement.name;
     }
-    if (statement.kind === "expression") {
+    if (statement.kind === "expression" || statement.kind === "append") {
         return null;
     }
 
@@ -348,6 +377,9 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         if (place.kind === "field") {
             return getFieldType(inner, place.field, structures) as Type;
         }
+        if (place.kind === "index") {
+            return (inner as Extract<Type, { kind: "slice" }>).element;
+        }
         if (inner.kind !== "reference" && inner.kind !== "box") {
             throw new Error("internal: dereference of a non-reference");
         }
@@ -368,6 +400,9 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         if (innerType.kind === "box") {
             return isWritablePath(place.of);
         }
+        if (innerType.kind === "slice") {
+            return innerType.access === "write" && isWritablePath(place.of);
+        }
 
         return innerType.kind === "reference" && innerType.access === "write" && isWritablePath(place.of);
     };
@@ -377,7 +412,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         if (place.kind === "name") {
             return (names.get(place.name) as NameInfo).mutable;
         }
-        if (place.kind === "field" || getPlaceType(place.of).kind === "box") {
+        if (place.kind === "field" || (place.kind === "dereference" && getPlaceType(place.of).kind === "box")) {
             return isWritablePlace(place.of);
         }
 
@@ -396,6 +431,20 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             return { ...inner, cells: new Set([...inner.cells].map((cell) => `${cell}.${place.field}`)) };
         }
         const inner = resolvePlace(place.of, accessMode);
+        if (place.kind === "index") {
+            // R28: the checker cannot tell indexes apart, so every element is the place `list._`.
+            const elements = new Set<string>();
+            for (const cell of inner.cells) {
+                markUse(cell);
+                accessCell(cell, accessMode, inner.via);
+                for (const target of followHolder(cell)) {
+                    elements.add(target);
+                }
+            }
+            evaluateExpression(place.index);
+
+            return { cells: elements, via: inner.cells, holders: [...inner.holders, ...inner.cells] };
+        }
         if (getPlaceType(place.of).kind === "box") {
             // The value in a box is part of the box: following it reads the box like a field, without a holder.
             for (const cell of inner.cells) {
@@ -425,7 +474,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             throw new Error(`internal: '${cell}' holds no reference`);
         }
         const referenceType = getPathType(cell);
-        const expected = referenceType.kind === "reference" ? referenceType.target : null;
+        const expected = referenceType.kind === "reference" ? referenceType.target : referenceType.kind === "slice" ? referenceType.element : null;
         const followed = new Set<string>();
         for (const target of holder.targets) {
             if (!expected) {
@@ -547,6 +596,37 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
 
                 return value;
             }
+            case "list": {
+                const value: Value = new Map();
+                for (const element of expression.elements) {
+                    for (const [relative, holder] of evaluateExpression(element)) {
+                        mergeIntoValue(value, relative === "" ? "_" : `_.${relative}`, holder);
+                        holdTemporary(holder);
+                    }
+                }
+
+                return value;
+            }
+            case "items": {
+                // A slice borrows the elements of a list: a loan on `list._`.
+                requireNotConsumed(expression.place);
+                const accessMode = expression.access;
+                if (accessMode === "write" && !isWritablePlace(expression.place)) {
+                    reject("R2", "mutableItems() needs a var list, or a list behind write references only");
+                }
+                const resolved = resolvePlace(expression.place, accessMode);
+                const elements = new Set([...resolved.cells].map((cell) => `${cell}._`));
+                for (const cell of resolved.cells) {
+                    markUse(cell);
+                }
+                for (const cell of elements) {
+                    accessCell(cell, accessMode, resolved.via);
+                }
+                const kind: LoanKind = accessMode === "write" ? "unique" : "shared";
+                const loans: Loan[] = [...elements, ...resolved.holders].map((cell) => ({ kind, cell }));
+
+                return new Map([["", { targets: elements, loans, parents: new Set(resolved.holders) }]]);
+            }
         }
     };
 
@@ -615,6 +695,9 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 }
                 continue;
             }
+            if (type.kind === "slice") {
+                type = { kind: "reference", access: type.access, target: type.element };
+            }
             if (type.kind !== "reference") {
                 // `.*` on a structure at the end: the targets of the references inside it.
                 if (cells === null) {
@@ -671,7 +754,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             current = stepType(current, segment, structures);
         }
 
-        return current.kind === "reference" && current.access === "write" ? "unique" : "shared";
+        return (current.kind === "reference" || current.kind === "slice") && current.access === "write" ? "unique" : "shared";
     };
 
     // R23: the callee may read every value that its arguments reach, so a call uses all of them.
@@ -824,6 +907,24 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     if (statement.kind === "expression") {
         return state;
     }
+    if (statement.kind === "append") {
+        // R30: growing a list may move its buffer, so `append` is a write to the whole list.
+        requireNotConsumed(statement.list);
+        if (!isWritablePlace(statement.list)) {
+            reject("R2", "append() needs a var list, or a list behind write references only");
+        }
+        const resolved = resolvePlace(statement.list, "write");
+        for (const cell of resolved.cells) {
+            accessCell(cell, "write", resolved.via);
+            for (const [relative, holder] of value) {
+                const key = relative === "" ? `${cell}._` : `${cell}._.${relative}`;
+                const existing = state.holders.get(key);
+                state.holders.set(key, existing ? mergeHolders(existing, holder) : cloneHolder(holder));
+            }
+        }
+
+        return state;
+    }
     if (statement.kind === "declare") {
         state.consumed.delete(statement.name);
         storeValue(new Set([statement.name]), value);
@@ -861,8 +962,8 @@ function resolveArrowInCallee(environment: Environment, path: string): Set<strin
         } else if (segment !== "*") {
             type = getFieldType(type, segment, environment.structures) as Type;
             current = `${current}.${segment}`;
-        } else if (type.kind === "reference") {
-            type = type.target;
+        } else if (type.kind === "reference" || type.kind === "slice") {
+            type = type.kind === "reference" ? type.target : type.element;
             current = `${current}.*`;
         } else {
             return new Set(listReferencePaths(type, environment.structures).map((relative) => `${current}${relative === "" ? "" : `.${relative}`}.*`));
@@ -881,6 +982,11 @@ function createParameterState(environment: Environment, declaration: FunctionDec
             expand(`${path}.*`, type.target);
         } else if (type.kind === "box") {
             expand(`${path}.box`, type.target);
+        } else if (type.kind === "slice") {
+            holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
+            expand(`${path}.*`, type.element);
+        } else if (type.kind === "list") {
+            expand(`${path}._`, type.element);
         } else if (type.kind === "structure") {
             for (const field of (environment.structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
                 expand(`${path}.${field.name}`, field.type);
@@ -907,13 +1013,13 @@ export function checkProgram(program: Program): CheckResult {
     const { names, structures, functions } = typeResult;
     for (const declaration of program.functions) {
         const environment: Environment = { names, structures, functions, declaration };
-        const result = checkUnit(environment, buildGraph(declaration.body, declaration), createParameterState(environment, declaration));
+        const result = checkUnit(environment, buildGraph(declaration.body, declaration, names), createParameterState(environment, declaration));
         if (!result.accepted) {
             return result;
         }
     }
 
-    return checkUnit({ names, structures, functions, declaration: null }, buildGraph(program.body, null), { holders: new Map(), consumed: new Set() });
+    return checkUnit({ names, structures, functions, declaration: null }, buildGraph(program.body, null, names), { holders: new Map(), consumed: new Set() });
 }
 
 function checkUnit(environment: Environment, graph: { nodes: Node[]; entry: number }, initialState: State): CheckResult {

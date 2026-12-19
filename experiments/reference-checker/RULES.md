@@ -96,3 +96,20 @@ The rules come from `docs/feature-designs/value-semantics/learning-matcha-system
 - **R25. The value in a box belongs to the box.** The checker treats `b.*` as an inline part of `b`, like a field. So freeing `b` frees its value (R10), and moving or assigning `b` is a write that overlaps every reference into its value (R8, R9).
 - **R26. Writable boxes.** The value in a box can be written exactly when the box can: through a `var`, or behind a write reference.
 - **R27. Assignment drops the old value.** Assigning a new box to `b` drops the old one. This needs no rule of its own: the assignment is a write to `b`, and R8 and R9 already reject it while a reference into the old value is in use.
+
+## Slice 6: lists, slices and loops over them
+
+### The language of slice 6
+
+1. `List<T>` owns a growable buffer. In Matcha it is library code, like `Box`. `List(a, b)` builds one. A list is moving.
+2. `items(list)` borrows the elements as a read slice `[]T`, and `mutableItems(list)` as a write slice `[&]T`. A read slice copies, and a write slice moves, like `*T` and `&T`.
+3. `slice[i]` names one element. An index needs a slice. A list has no index of its own, because it is library code.
+4. `append(list, value)` grows a list.
+5. `for x in slice { }` binds a reference to each element: `*T` from `[]T`, `&T` from `[&]T`.
+6. In an arrow, `values[_]` follows a slice to its elements, like `.*` follows a reference.
+
+### Rules
+
+- **R28. One place for all elements.** The checker cannot tell indexes apart, so every element of list `l` is the one inline place `l._`. A slice of `l` is a holder whose target is `l._`.
+- **R29. Loops keep their slice in use.** A `for` loop holds its slice for the whole loop, and every iteration borrows an element through it. So the list is locked for every iteration, and code in the body cannot grow it.
+- **R30. Growing is a write to the whole list.** `append` may move the buffer, so it is a write to the list. R8 and R9 then reject it while any slice, element reference or loop over the list is in use.

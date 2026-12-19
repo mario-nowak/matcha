@@ -8,8 +8,9 @@ type FunctionPlan = { parameterTypes: number[]; resultType: number; arrowMode: n
 type Binding = { name: string; type: Type; mutable: boolean };
 // `writable`: the place can be assigned or borrowed with `&` (R2).
 type TypedPlace = { place: Place; type: Type; writable: boolean };
-type ScopeKind = "block" | "then" | "otherwise" | "while";
-type Scope = { kind: ScopeKind; bindings: Binding[]; statements: Statement[]; thenStatements: Statement[] };
+type ScopeKind = "block" | "then" | "otherwise" | "while" | "for";
+// A `for` scope remembers its binding and the slice it iterates.
+type Scope = { kind: ScopeKind; bindings: Binding[]; statements: Statement[]; thenStatements: Statement[]; loop?: { binding: string; iterable: Expression } };
 
 // `choices` decide every `?` when the interpreter runs the program.
 export type GeneratedProgram = { program: Program; source: string; choices: boolean[] };
@@ -22,6 +23,8 @@ const cursorType: Type = { kind: "structure", name: "Cursor" };
 const leverType: Type = { kind: "structure", name: "Lever" };
 const holderType: Type = { kind: "structure", name: "Holder" };
 const boxOf = (target: Type): Type => ({ kind: "box", target });
+const listOf = (element: Type): Type => ({ kind: "list", element });
+const sliceOf = (access: "read" | "write", element: Type): Type => ({ kind: "slice", access, element });
 const readOf = (target: Type): Type => ({ kind: "reference", access: "read", target });
 const writeOf = (target: Type): Type => ({ kind: "reference", access: "write", target });
 
@@ -34,7 +37,8 @@ const structures: StructureDeclaration[] = [
     { name: "Holder", moving: true, fields: [{ name: "inner", type: boxOf(intType) }], line: 0 },
 ];
 
-const parameterPalette: Type[] = [intType, pointType, readOf(intType), writeOf(intType), readOf(pointType), writeOf(pointType), readOf(pairType), writeOf(pairType), pairType, writeOf(cursorType), readOf(cursorType), leverType, boxOf(intType), readOf(boxOf(pointType)), writeOf(boxOf(intType)), holderType];
+const parameterPalette: Type[] = [intType, pointType, readOf(intType), writeOf(intType), readOf(pointType), writeOf(pointType), readOf(pairType), writeOf(pairType), pairType, writeOf(cursorType), readOf(cursorType), leverType, boxOf(intType), readOf(boxOf(pointType)), writeOf(boxOf(intType)), holderType, sliceOf("read", pointType), sliceOf("write", intType), writeOf(listOf(intType)), sliceOf("read", readOf(intType))];
+const listElementPalette: Type[] = [intType, pointType, readOf(intType), readOf(pointType)];
 const resultPalette: Type[] = [{ kind: "unit" }, intType, readOf(intType), readOf(pointType), writeOf(intType), writeOf(pointType), pairType, readOf(pairType), cursorType, boxOf(intType), readOf(intType)];
 
 function pick<T>(items: T[], index: number): T | undefined {
@@ -46,7 +50,13 @@ function findStructure(name: string): StructureDeclaration {
 }
 
 function isMoving(type: Type): boolean {
-    return (type.kind === "reference" && type.access === "write") || type.kind === "box" || (type.kind === "structure" && findStructure(type.name).moving);
+    return (
+        (type.kind === "reference" && type.access === "write") ||
+        (type.kind === "slice" && type.access === "write") ||
+        type.kind === "box" ||
+        type.kind === "list" ||
+        (type.kind === "structure" && findStructure(type.name).moving)
+    );
 }
 
 function listReferencePaths(type: Type, prefix = ""): string[] {
@@ -55,6 +65,12 @@ function listReferencePaths(type: Type, prefix = ""): string[] {
     }
     if (type.kind === "box") {
         return listReferencePaths(type.target, prefix === "" ? "box" : `${prefix}.box`);
+    }
+    if (type.kind === "slice") {
+        return [prefix];
+    }
+    if (type.kind === "list") {
+        return listReferencePaths(type.element, prefix === "" ? "_" : `${prefix}._`);
     }
     if (type.kind !== "structure") {
         return [];
@@ -76,25 +92,42 @@ function expandPlace(place: Place, type: Type, writable: boolean, writablePath: 
     } else if (type.kind === "box") {
         // The value in a box can be written exactly when the box can.
         expandPlace({ kind: "dereference", of: place }, type.target, writable, writablePath, places);
+    } else if (type.kind === "slice") {
+        const isWritableElement = type.access === "write" && writablePath;
+        expandPlace({ kind: "index", of: place, index: { kind: "literal", value: 0 } }, type.element, isWritableElement, isWritableElement, places);
     }
 }
 
 function hasDereference(place: Place): boolean {
-    return place.kind === "dereference" || (place.kind === "field" && hasDereference(place.of));
+    return place.kind === "dereference" || place.kind === "index" || (place.kind === "field" && hasDereference(place.of));
 }
 
 // The places right behind a parameter, which arrows can name: `point.*`, `pair.start.*`, `holder.*.target.*`.
 function listArrowCandidates(parameter: Parameter): string[] {
+    // Arrows reach the value in a box with `.*`. Elements of a list have no arrow syntax, so they are skipped.
+    const toArrowPath = (base: string, relative: string): string | null => {
+        if (relative.split(".").includes("_")) {
+            return null;
+        }
+
+        return relative === "" ? `${base}.*` : `${base}.${relative.replaceAll("box", "*")}.*`;
+    };
     const candidates: string[] = [];
     const type = parameter.type;
-    if (type.kind === "reference") {
+    if (type.kind === "reference" || type.kind === "slice") {
         candidates.push(`${parameter.name}.*`);
-        for (const relative of listReferencePaths(type.target)) {
-            candidates.push(`${parameter.name}.*.${relative.replaceAll("box", "*")}.*`);
+        for (const relative of listReferencePaths(type.kind === "reference" ? type.target : type.element)) {
+            const path = toArrowPath(`${parameter.name}.*`, relative);
+            if (path) {
+                candidates.push(path);
+            }
         }
     } else if (type.kind === "structure" || type.kind === "box") {
         for (const relative of listReferencePaths(type)) {
-            candidates.push(`${parameter.name}.${relative.replaceAll("box", "*")}.*`);
+            const path = toArrowPath(parameter.name, relative);
+            if (path) {
+                candidates.push(path);
+            }
         }
     }
 
@@ -168,6 +201,26 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
 
             return values;
         }
+        if (type.kind === "list") {
+            const elementValues = depth < 3 ? listValuesOfType(type.element, seed + 1, depth + 1) : [];
+            const first = pick(elementValues, seed);
+            const second = pick(elementValues, seed + 3);
+            if (first && second) {
+                values.push({ kind: "list", elements: seed % 2 === 0 ? [first] : [first, second] });
+            }
+
+            return values;
+        }
+        if (type.kind === "slice") {
+            const sources = type.access === "write" ? listWritablePlaces() : places;
+            for (const typed of sources) {
+                if (typed.type.kind === "list" && isSameType(typed.type.element, type.element)) {
+                    values.push({ kind: "items", access: type.access, place: typed.place });
+                }
+            }
+
+            return values;
+        }
         const target = type.target;
         const sources = type.access === "write" ? listWritablePlaces() : places;
         for (const typed of sources) {
@@ -220,6 +273,11 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
             case "while":
                 parent.statements.push({ kind: "while", body: closed.statements, line: 0, endLine: 0 });
                 break;
+            case "for": {
+                const loop = closed.loop as { binding: string; iterable: Expression };
+                parent.statements.push({ kind: "for", binding: loop.binding, iterable: loop.iterable, body: closed.statements, line: 0, endLine: 0 });
+                break;
+            }
         }
     };
     const openScope = (kind: ScopeKind): void => {
@@ -251,6 +309,46 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                     closeScope();
                 }
                 break;
+            case 20: {
+                const listType = listOf(pick(listElementPalette, operation.second) as Type);
+                const value = pick(listValuesOfType(listType, operation.third), operation.third);
+                if (value) {
+                    declare(mutable, value, listType);
+                }
+                break;
+            }
+            case 21: {
+                const list = pick(
+                    listWritablePlaces().filter((candidate) => candidate.type.kind === "list"),
+                    operation.second,
+                );
+                const value = list && list.type.kind === "list" ? pick(listValuesOfType(list.type.element, operation.third), operation.third) : undefined;
+                if (list && value) {
+                    getCurrentScope().statements.push({ kind: "append", list: list.place, value, line: 0 });
+                }
+                break;
+            }
+            case 22:
+            case 23: {
+                const access = operation.first % 2 === 0 ? "read" : "write";
+                const lists = (access === "write" ? listWritablePlaces() : listPlaces()).filter((candidate) => candidate.type.kind === "list");
+                const slices = listPlaces().filter((candidate) => candidate.type.kind === "slice" && candidate.type.access === access);
+                const sourceIndex = operation.second % (lists.length + slices.length || 1);
+                const list = lists[sourceIndex];
+                const slice = slices[sourceIndex - lists.length];
+                const element = list && list.type.kind === "list" ? list.type.element : slice && slice.type.kind === "slice" ? slice.type.element : undefined;
+                const iterable: Expression | undefined = list ? { kind: "items", access, place: list.place } : slice ? { kind: "place", place: slice.place } : undefined;
+                if (!element || !iterable) {
+                    break;
+                }
+                if (operation.kind === 22) {
+                    declare(mutable, iterable, sliceOf(access, element));
+                } else if (scopes.length <= maximumDepth) {
+                    const binding = nameSource.createName();
+                    scopes.push({ ...createScope("for"), bindings: [{ name: binding, type: { kind: "reference", access, target: element }, mutable: false }], loop: { binding, iterable } });
+                }
+                break;
+            }
             case 19: {
                 const boxType = boxOf(operation.second % 2 === 0 ? intType : pointType);
                 const value = pick(listValuesOfType(boxType, operation.third), operation.third);
@@ -358,7 +456,7 @@ function buildFunction(plan: FunctionPlan, index: number, functions: FunctionDec
     const parameters: Parameter[] = plan.parameterTypes.map((typeIndex) => {
         const type = parameterPalette[typeIndex % parameterPalette.length] as Type;
 
-        return { name: nameSource.createName(), owned: type.kind !== "reference" && isMoving(type), type, arrows: [] };
+        return { name: nameSource.createName(), owned: type.kind !== "reference" && type.kind !== "slice" && isMoving(type), type, arrows: [] };
     });
     const candidates = parameters.flatMap(listArrowCandidates);
     // Mode 0 to 4: all candidates, which every body fits. Mode 5 to 7: a random part, which may not fit.
@@ -399,12 +497,16 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
     const source = formatProgram({ structures, functions, body: built.statements });
 
     // Parsing the printed text gives every statement its real line number.
-    return { program: parseProgram(source), source, choices };
+    try {
+        return { program: parseProgram(source), source, choices };
+    } catch (error) {
+        throw new Error(`${String(error)}\n${source}`);
+    }
 }
 
 // Without `noBias`, fast-check prefers 0 and 1, which open scopes and leave them empty.
 const operationArbitrary = fc.record({
-    kind: fc.noBias(fc.nat({ max: 19 })),
+    kind: fc.noBias(fc.nat({ max: 23 })),
     first: fc.noBias(fc.nat({ max: 60 })),
     second: fc.noBias(fc.nat({ max: 60 })),
     third: fc.noBias(fc.nat({ max: 60 })),

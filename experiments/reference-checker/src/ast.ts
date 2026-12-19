@@ -1,9 +1,18 @@
 export type Access = "read" | "write";
 
 // `Box<T>` owns one value on the heap. `b.*` is that value. A box moves, and its value is freed with it.
-export type Type = { kind: "int" } | { kind: "unit" } | { kind: "reference"; access: Access; target: Type } | { kind: "structure"; name: string } | { kind: "box"; target: Type };
+export type Type =
+    | { kind: "int" }
+    | { kind: "unit" }
+    | { kind: "reference"; access: Access; target: Type }
+    | { kind: "structure"; name: string }
+    | { kind: "box"; target: Type }
+    // `List<T>` owns a growable buffer. `[]T` and `[&]T` are slices: references to the elements of a list.
+    | { kind: "list"; element: Type }
+    | { kind: "slice"; access: Access; element: Type };
 
-export type Place = { kind: "name"; name: string } | { kind: "dereference"; of: Place } | { kind: "field"; of: Place; field: string };
+// `slice[index]` names one element. The checker cannot tell indexes apart, so every element is the same place.
+export type Place = { kind: "name"; name: string } | { kind: "dereference"; of: Place } | { kind: "field"; of: Place; field: string } | { kind: "index"; of: Place; index: Expression };
 
 export type Expression =
     | { kind: "literal"; value: number }
@@ -12,7 +21,10 @@ export type Expression =
     | { kind: "borrow"; access: Access; place: Place }
     | { kind: "structure"; typeName: string; fields: { name: string; value: Expression }[] }
     | { kind: "call"; callee: string; arguments: Argument[] }
-    | { kind: "box"; value: Expression };
+    | { kind: "box"; value: Expression }
+    | { kind: "list"; elements: Expression[] }
+    // `items(list)` and `mutableItems(list)` borrow the elements of a list as a slice.
+    | { kind: "items"; access: Access; place: Place };
 
 // `^place` passes a value to a `^` parameter. For a moving value it is a move.
 export type Argument = { moved: boolean; value: Expression };
@@ -24,7 +36,11 @@ export type Statement =
     // `?` is an unknown condition. Values never matter to the reference rules.
     | { kind: "if"; then: Statement[]; otherwise: Statement[] | null; line: number; thenEndLine: number; otherwiseEndLine: number }
     | { kind: "while"; body: Statement[]; line: number; endLine: number }
-    | { kind: "expression"; value: Expression; line: number };
+    | { kind: "expression"; value: Expression; line: number }
+    // `append(list, value)` may move the buffer to a larger one.
+    | { kind: "append"; list: Place; value: Expression; line: number }
+    // `for binding in slice { }` binds a reference to each element: `*T` from `[]T`, `&T` from `[&]T`.
+    | { kind: "for"; binding: string; iterable: Expression; body: Statement[]; line: number; endLine: number };
 
 // An arrow says where a reference may point after the function: `-> point.*.x`. `field` limits it to one field.
 export type Arrow = { field: string | null; path: string };
@@ -61,6 +77,12 @@ export function isSameType(left: Type, right: Type): boolean {
     if (left.kind === "box" || right.kind === "box") {
         return left.kind === "box" && right.kind === "box" && isSameType(left.target, right.target);
     }
+    if (left.kind === "list" || right.kind === "list") {
+        return left.kind === "list" && right.kind === "list" && isSameType(left.element, right.element);
+    }
+    if (left.kind === "slice" || right.kind === "slice") {
+        return left.kind === "slice" && right.kind === "slice" && left.access === right.access && isSameType(left.element, right.element);
+    }
 
     return left.access === right.access && isSameType(left.target, right.target);
 }
@@ -74,6 +96,12 @@ export function formatType(type: Type): string {
     }
     if (type.kind === "box") {
         return `Box<${formatType(type.target)}>`;
+    }
+    if (type.kind === "list") {
+        return `List<${formatType(type.element)}>`;
+    }
+    if (type.kind === "slice") {
+        return `[${type.access === "write" ? "&" : ""}]${formatType(type.element)}`;
     }
 
     return (type.access === "read" ? "*" : "&") + formatType(type.target);

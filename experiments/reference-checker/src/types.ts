@@ -18,7 +18,7 @@ export function isMovingType(type: Type, structures: Structures): boolean {
         return structures.get(type.name)?.moving ?? false;
     }
 
-    return type.kind === "box";
+    return type.kind === "box" || type.kind === "list" || (type.kind === "slice" && type.access === "write");
 }
 
 // The paths inside a value of this type that hold references, relative to the value. "" is the value itself.
@@ -28,6 +28,13 @@ export function listReferencePaths(type: Type, structures: Structures, prefix = 
     }
     if (type.kind === "box") {
         return listReferencePaths(type.target, structures, prefix === "" ? "box" : `${prefix}.box`);
+    }
+    if (type.kind === "slice") {
+        return [prefix];
+    }
+    if (type.kind === "list") {
+        // Every element of a list is the one place `_` (R28).
+        return listReferencePaths(type.element, structures, prefix === "" ? "_" : `${prefix}._`);
     }
     if (type.kind !== "structure") {
         return [];
@@ -71,6 +78,16 @@ export function checkTypes(program: Program): TypeResult {
             return info.type;
         }
         const inner = getPlaceType(place.of, line);
+        if (place.kind === "index") {
+            if (inner.kind !== "slice") {
+                throw new TypeError(line, `cannot index a value of type ${formatType(inner)}. Take a slice with items() first`);
+            }
+            if (getExpressionType(place.index, line).kind !== "int") {
+                throw new TypeError(line, "an index must be an int");
+            }
+
+            return inner.element;
+        }
         if (place.kind === "field") {
             const fieldType = getFieldType(inner, place.field, structures);
             if (!fieldType) {
@@ -125,6 +142,28 @@ export function checkTypes(program: Program): TypeResult {
             }
             case "box":
                 return { kind: "box", target: getExpressionType(expression.value, line) };
+            case "list": {
+                const first = expression.elements[0];
+                if (!first) {
+                    throw new TypeError(line, "a list literal needs at least one element");
+                }
+                const element = getExpressionType(first, line);
+                for (const other of expression.elements.slice(1)) {
+                    if (!isSameType(getExpressionType(other, line), element)) {
+                        throw new TypeError(line, "all elements of a list literal need the same type");
+                    }
+                }
+
+                return { kind: "list", element };
+            }
+            case "items": {
+                const listType = getPlaceType(expression.place, line);
+                if (listType.kind !== "list") {
+                    throw new TypeError(line, `items() needs a list, found ${formatType(listType)}`);
+                }
+
+                return { kind: "slice", access: expression.access, element: listType.element };
+            }
             case "call": {
                 const callee = functions.get(expression.callee);
                 if (!callee) {
@@ -171,7 +210,10 @@ export function checkTypes(program: Program): TypeResult {
         let type = parameter.type;
         let followsReference = false;
         for (const [index, segment] of segments.entries()) {
-            if (segment === "*" && type.kind === "box") {
+            if (segment === "*" && type.kind === "slice") {
+                type = type.element;
+                followsReference = true;
+            } else if (segment === "*" && type.kind === "box") {
                 // The value in a box belongs to the box. Following it does not leave the parameter.
                 type = type.target;
             } else if (segment === "*") {
@@ -239,7 +281,7 @@ export function checkTypes(program: Program): TypeResult {
             scopes.push(new Set());
             for (const parameter of declaration.parameters) {
                 checkTypeExists(parameter.type, declaration.line);
-                if (!parameter.owned && parameter.type.kind !== "reference" && isMovingType(parameter.type, structures)) {
+                if (!parameter.owned && parameter.type.kind !== "reference" && parameter.type.kind !== "slice" && isMovingType(parameter.type, structures)) {
                     throw new TypeError(declaration.line, `R3: the moving parameter '${parameter.name}' needs '^'`);
                 }
                 declareName(parameter.name, { type: parameter.type, mutable: false, line: declaration.line });
@@ -256,7 +298,9 @@ export function checkTypes(program: Program): TypeResult {
     };
 
     const checkTypeExists = (type: Type, line: number): void => {
-        if (type.kind === "reference" || type.kind === "box") {
+        if (type.kind === "list" || type.kind === "slice") {
+            checkTypeExists(type.element, line);
+        } else if (type.kind === "reference" || type.kind === "box") {
             checkTypeExists(type.target, line);
         } else if (type.kind === "structure" && !structures.has(type.name)) {
             throw new TypeError(line, `unknown structure '${type.name}'`);
@@ -303,6 +347,30 @@ export function checkTypes(program: Program): TypeResult {
                         throw new TypeError(statement.line, "a unit value cannot be bound");
                     }
                     declareName(statement.name, { type, mutable: statement.mutable, line: statement.line });
+                    break;
+                }
+                case "append": {
+                    const listType = getPlaceType(statement.list, statement.line);
+                    if (listType.kind !== "list") {
+                        throw new TypeError(statement.line, `append() needs a list, found ${formatType(listType)}`);
+                    }
+                    const valueType = getExpressionType(statement.value, statement.line);
+                    if (!isSameType(valueType, listType.element)) {
+                        throw new TypeError(statement.line, `append() needs ${formatType(listType.element)}, found ${formatType(valueType)}`);
+                    }
+                    break;
+                }
+                case "for": {
+                    const iterableType = getExpressionType(statement.iterable, statement.line);
+                    if (iterableType.kind !== "slice") {
+                        throw new TypeError(statement.line, `for needs a slice, found ${formatType(iterableType)}`);
+                    }
+                    // The checker keeps the slice in a hidden name for the whole loop.
+                    declareName(`__for${statement.line}`, { type: iterableType, mutable: false, line: statement.line });
+                    scopes.push(new Set());
+                    declareName(statement.binding, { type: { kind: "reference", access: iterableType.access, target: iterableType.element }, mutable: false, line: statement.line });
+                    visit(statement.body);
+                    scopes.pop();
                     break;
                 }
                 case "expression":

@@ -18,7 +18,15 @@ type Cell = {
 type Tag = { id: number; kind: "shared" | "unique"; cell: Cell; parent: Tag | null; createdStep: number; line: number };
 
 // A box owns its heap cell. The heap cell has no container, so it never overlaps the cell that holds the box.
-type ScalarValue = { kind: "int"; value: number } | { kind: "unit" } | { kind: "reference"; cell: Cell; tag: Tag } | { kind: "box"; heap: Cell };
+// A list owns its buffer cell in the same way. The buffer's sub-cells are the elements.
+// A slice remembers the buffer and its element cells from when it was created. Its tag is on the buffer.
+type ScalarValue =
+    | { kind: "int"; value: number }
+    | { kind: "unit" }
+    | { kind: "reference"; cell: Cell; tag: Tag }
+    | { kind: "box"; heap: Cell }
+    | { kind: "list"; buffer: Cell }
+    | { kind: "slice"; buffer: Cell; elements: Cell[]; tag: Tag };
 
 type Value = ScalarValue | { kind: "structure"; fields: Map<string, Value> };
 
@@ -33,6 +41,9 @@ class RunStopped extends Error {}
 
 class RecursionLimit extends Error {}
 
+// An index out of range stops the run without a violation.
+class BoundsPanic extends Error {}
+
 const maxLoopIterations = 6;
 
 const maxCallDepth = 64;
@@ -43,6 +54,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     let choiceIndex = 0;
     let nextTagId = 0;
     let nextBoxNumber = 1;
+    let nextBufferNumber = 1;
     let callDepth = 0;
     const functionsByName = new Map(program.functions.map((declaration) => [declaration.name, declaration]));
     const topLevelCellsByName = new Map<string, Cell>();
@@ -121,9 +133,9 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         if (cell.content instanceof Map) {
             return { kind: "structure", fields: new Map([...cell.content].map(([field, subCell]) => [field, moveCellValue(subCell, line)])) };
         }
-        if (cell.content.kind === "box") {
+        if (cell.content.kind === "box" || cell.content.kind === "list") {
             if (cell.movedOutLine !== null) {
-                stopWithViolation("use-after-move", line, `reads the box in '${cell.path}', which was moved out on line ${cell.movedOutLine}`);
+                stopWithViolation("use-after-move", line, `reads the ${cell.content.kind} in '${cell.path}', which was moved out on line ${cell.movedOutLine}`);
             }
             cell.movedOutLine = line;
         }
@@ -136,7 +148,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         dropBoxesIn(cell, step, line, reason);
     };
 
-    // Drops every box in the cell that was not moved out. A dropped heap cell drops the boxes inside it too.
+    // Drops every box and list in the cell that was not moved out. A dropped heap cell or buffer drops the boxes and lists inside it too.
     const dropBoxesIn = (cell: Cell, step: number, line: number, reason: string): void => {
         if (cell.content instanceof Map) {
             for (const subCell of cell.content.values()) {
@@ -145,15 +157,74 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
 
             return;
         }
-        if (cell.content.kind !== "box" || cell.movedOutLine !== null) {
+        if ((cell.content.kind !== "box" && cell.content.kind !== "list") || cell.movedOutLine !== null) {
             return;
         }
-        const heap = cell.content.heap;
-        if (heap.freedStep !== null) {
-            stopWithViolation("double-free", line, `drops the box in '${cell.path}', but '${heap.path}' was already freed ${heap.freedReason}`);
+        const owned = cell.content.kind === "box" ? cell.content.heap : cell.content.buffer;
+        if (owned.freedStep !== null) {
+            stopWithViolation("double-free", line, `drops the ${cell.content.kind} in '${cell.path}', but '${owned.path}' was already freed ${owned.freedReason}`);
         }
-        markFreed(heap, step, `with the box in '${cell.path}' ${reason}`);
-        dropBoxesIn(heap, step, line, reason);
+        markFreed(owned, step, `with the ${cell.content.kind} in '${cell.path}' ${reason}`);
+        dropBoxesIn(owned, step, line, reason);
+    };
+
+    // A list has no tag, so its buffer is reached with the tag of the place that holds the list.
+    const followList = (holder: ResolvedPlace, line: number): { cell: Cell; via: Tag | null } => {
+        const list = readCellValue(holder.cell);
+        if (list.kind !== "list") {
+            throw new Error(`line ${line}: '${holder.cell.path}' holds no list`);
+        }
+        if (holder.cell.movedOutLine !== null) {
+            stopWithViolation("use-after-move", line, `uses the list in '${holder.cell.path}', which was moved out on line ${holder.cell.movedOutLine}`);
+        }
+        if (list.buffer.freedStep !== null) {
+            stopWithViolation("use-after-free", line, `uses the list in '${holder.cell.path}' with '${list.buffer.path}', which was freed ${list.buffer.freedReason}`);
+        }
+
+        return { cell: list.buffer, via: holder.via };
+    };
+
+    const createBuffer = (line: number, values: Value[]): Cell => {
+        const buffer: Cell = { path: `buffer ${nextBufferNumber++} from line ${line}`, container: null, content: new Map(), freedStep: null, freedReason: null, movedOutLine: null };
+        for (const [index, value] of values.entries()) {
+            (buffer.content as Map<string, Cell>).set(String(index), createCell(`${buffer.path}[${index}]`, buffer, value));
+        }
+
+        return buffer;
+    };
+
+    const getElementCells = (buffer: Cell): Cell[] => [...(buffer.content as Map<string, Cell>).values()];
+
+    // Following a slice is a use of its tag. The element cell must still be alive.
+    const followSlice = (slice: Value, line: number): Extract<ScalarValue, { kind: "slice" }> => {
+        if (slice.kind !== "slice") {
+            throw new Error(`line ${line}: cannot index a ${slice.kind}`);
+        }
+        const step = takeStep();
+        if (slice.buffer.freedStep !== null) {
+            violations.push({
+                kind: "use-after-free",
+                line,
+                step,
+                message: `line ${line}: follows a slice of '${slice.buffer.path}', which was freed ${slice.buffer.freedReason}`,
+            });
+            throw new RunStopped();
+        }
+        recordUse(slice.tag, step);
+
+        return slice;
+    };
+
+    const findElementCell = (slice: Extract<ScalarValue, { kind: "slice" }>, index: number, line: number): Cell => {
+        const element = slice.elements[index];
+        if (!element) {
+            throw new BoundsPanic();
+        }
+        if (element.freedStep !== null) {
+            stopWithViolation("use-after-free", line, `reaches '${element.path}', which was freed ${element.freedReason}`);
+        }
+
+        return element;
     };
 
     const resolvePlace = (place: Place, mode: Access, line: number): ResolvedPlace => {
@@ -166,6 +237,15 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         }
         recordAccess(inner, mode, line);
         const pointer = readCellValue(inner.cell);
+        if (place.kind === "index") {
+            const slice = followSlice(pointer, line);
+            const index = evaluate(place.index, line);
+            if (index.kind !== "int") {
+                throw new Error(`line ${line}: an index must be an int`);
+            }
+
+            return { cell: findElementCell(slice, index.value, line), via: slice.tag };
+        }
         if (pointer.kind === "box") {
             return followBox(inner, pointer, line);
         }
@@ -173,9 +253,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         return followReference(pointer, line);
     };
 
-    const createReference = (access: Access, place: Place, line: number): Value => {
-        const resolved = resolvePlace(place, access, line);
-        recordAccess(resolved, access, line);
+    const createTag = (access: Access, resolved: ResolvedPlace, line: number): Tag => {
         const tag: Tag = {
             id: nextTagId++,
             kind: access === "read" ? "shared" : "unique",
@@ -186,7 +264,24 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         };
         tags.push(tag);
 
-        return { kind: "reference", cell: resolved.cell, tag };
+        return tag;
+    };
+
+    const createReference = (access: Access, place: Place, line: number): Value => {
+        const resolved = resolvePlace(place, access, line);
+        recordAccess(resolved, access, line);
+
+        return { kind: "reference", cell: resolved.cell, tag: createTag(access, resolved, line) };
+    };
+
+    // Like `&list.*` on a box: the holder of the list is accessed with the slice's mode, then the buffer.
+    const createSlice = (access: Access, place: Place, line: number): Value => {
+        const holder = resolvePlace(place, access, line);
+        recordAccess(holder, access, line);
+        const buffer = followList(holder, line);
+        recordAccess(buffer, access, line);
+
+        return { kind: "slice", buffer: buffer.cell, elements: getElementCells(buffer.cell), tag: createTag(access, buffer, line) };
     };
 
     const evaluate = (expression: Expression, line: number): Value => {
@@ -214,6 +309,10 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                 return { kind: "structure", fields: new Map(expression.fields.map((field) => [field.name, evaluate(field.value, line)])) };
             case "box":
                 return { kind: "box", heap: createCell(`box ${nextBoxNumber++} from line ${line}`, null, evaluate(expression.value, line)) };
+            case "list":
+                return { kind: "list", buffer: createBuffer(line, expression.elements.map((element) => evaluate(element, line))) };
+            case "items":
+                return createSlice(expression.access, expression.place, line);
             case "call":
                 return callFunction(findFunction(expression.callee), expression.arguments.map((argument) => evaluate(argument.value, line)));
         }
@@ -274,6 +373,12 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                 case "expression":
                     evaluate(statement.value, statement.line);
                     break;
+                case "append":
+                    appendToList(statement.list, statement.value, statement.line);
+                    break;
+                case "for":
+                    executeFor(statement.binding, statement.iterable, statement.body, statement.line, statement.endLine);
+                    break;
                 case "block":
                     executeBlock(statement.body, statement.endLine);
                     break;
@@ -293,6 +398,45 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         }
     };
 
+    // Every append reallocates: the elements move to a fresh buffer and the old buffer is freed.
+    const appendToList = (place: Place, valueExpression: Expression, line: number): void => {
+        const value = evaluate(valueExpression, line);
+        const holder = resolvePlace(place, "write", line);
+        recordAccess(holder, "write", line);
+        const oldBuffer = followList(holder, line).cell;
+        const newBuffer = createBuffer(line, []);
+        const oldElements = getElementCells(oldBuffer);
+        const newElements = newBuffer.content as Map<string, Cell>;
+        for (const [index, element] of oldElements.entries()) {
+            newElements.set(String(index), copyCell(element, `${newBuffer.path}[${index}]`, newBuffer));
+        }
+        newElements.set(String(oldElements.length), createCell(`${newBuffer.path}[${oldElements.length}]`, newBuffer, value));
+        markFreed(oldBuffer, takeStep(), `when '${holder.cell.path}' grew on line ${line}`);
+        holder.cell.content = { kind: "list", buffer: newBuffer };
+    };
+
+    const executeFor = (binding: string, iterable: Expression, body: Statement[], line: number, endLine: number): void => {
+        const slice = evaluate(iterable, line);
+        if (slice.kind !== "slice") {
+            throw new Error(`line ${line}: for needs a slice`);
+        }
+        const access: Access = slice.tag.kind === "shared" ? "read" : "write";
+        for (const index of slice.elements.keys()) {
+            followSlice(slice, line);
+            const element: ResolvedPlace = { cell: findElementCell(slice, index, line), via: slice.tag };
+            recordAccess(element, access, line);
+            cellsByName.set(binding, createCell(binding, null, { kind: "reference", cell: element.cell, tag: createTag(access, element, line) }));
+            execute(body);
+            const freedStep = takeStep();
+            freeCell(findCell(binding), freedStep, endLine, `at the end of the iteration on line ${endLine}`);
+            for (const inner of body) {
+                if (inner.kind === "declare") {
+                    freeCell(findCell(inner.name), freedStep, endLine, `at the end of the iteration on line ${endLine}`);
+                }
+            }
+        }
+    };
+
     const executeBlock = (body: Statement[], endLine: number): void => {
         execute(body);
         const freedStep = takeStep();
@@ -306,7 +450,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     try {
         execute(program.body);
     } catch (error) {
-        if (!(error instanceof RunStopped) && !(error instanceof RecursionLimit)) {
+        if (!(error instanceof RunStopped) && !(error instanceof RecursionLimit) && !(error instanceof BoundsPanic)) {
             throw error;
         }
     }
@@ -374,6 +518,20 @@ function createCell(path: string, container: Cell | null, value: Value): Cell {
     }
 
     return cell;
+}
+
+// The copy keeps the contents and the moved-out marks. Boxes and lists in it now belong to the copy.
+function copyCell(source: Cell, path: string, container: Cell | null): Cell {
+    const copy: Cell = { path, container, content: new Map(), freedStep: null, freedReason: null, movedOutLine: source.movedOutLine };
+    if (source.content instanceof Map) {
+        for (const [field, subCell] of source.content) {
+            (copy.content as Map<string, Cell>).set(field, copyCell(subCell, `${path}.${field}`, copy));
+        }
+    } else {
+        copy.content = source.content;
+    }
+
+    return copy;
 }
 
 function findSubCell(cell: Cell, field: string): Cell {

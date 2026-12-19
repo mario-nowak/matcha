@@ -115,3 +115,25 @@ Moving a box while a reference into its value is in use is safe at run time, bec
 ### Holes found
 
 None. Box needed no new rule beyond "the value in a box is an inline part of the box". The slice 1 to 4 rules covered the rest.
+
+## Slice 6: lists, slices and loops over them (2026-12-20)
+
+Status: done. 1,000,000 generated programs found no hole.
+
+### What changed
+
+1. The checker treats every element of list `l` as the inline place `l._` (R28). Indexes, slices, element references and loops work through the existing path machinery.
+2. The interpreter gives a list a buffer cell with one sub-cell per element. Every `append` reallocates the buffer, so a reference into an old element really dangles.
+
+### Checking the test itself
+
+1. Coverage: in 20,000 programs, 1,888 are accepted and use a list. Among them, 168 append, 165 loop and 123 index.
+2. A planted bug: when `append` counted as a read instead of a write, the fuzzer found a hole after 2,143 programs. It shrank to four lines: a reference to the list, an `append`, then a read through the reference.
+
+### Where the checker is stricter than needed
+
+A reference to `points[1]` blocks a write to `points[0]`, because both are `points._`. That is the `[_]` rule from the draft, as strict as Rust. Library functions with unsafe code inside, such as `swap` or a split, can cover the cases that need two elements at once.
+
+### Holes found
+
+None. The `[_]` rule from the draft works as written. The function `first(values: []Point): *Point -> values[_]` from the generics discussion checks and calls as expected.

@@ -8,6 +8,8 @@ export function formatPlace(place: Place): string {
             return `${formatPlace(place.of)}.*`;
         case "field":
             return `${formatPlace(place.of)}.${place.field}`;
+        case "index":
+            return `${formatPlace(place.of)}[${formatExpression(place.index)}]`;
     }
 }
 
@@ -25,6 +27,10 @@ export function formatExpression(expression: Expression): string {
             return `${expression.typeName} { ${expression.fields.map((field) => `${field.name} = ${formatExpression(field.value)}`).join(", ")} }`;
         case "box":
             return `Box(${formatExpression(expression.value)})`;
+        case "list":
+            return `List(${expression.elements.map(formatExpression).join(", ")})`;
+        case "items":
+            return `${expression.access === "read" ? "items" : "mutableItems"}(${formatPlace(expression.place)})`;
         case "call":
             return `${expression.callee}(${expression.arguments.map((argument) => (argument.moved ? "^" : "") + formatExpression(argument.value)).join(", ")})`;
     }
@@ -60,6 +66,14 @@ function formatStatements(statements: Statement[], indent: string, lines: string
                 break;
             case "expression":
                 lines.push(`${indent}${formatExpression(statement.value)};`);
+                break;
+            case "append":
+                lines.push(`${indent}append(${formatPlace(statement.list)}, ${formatExpression(statement.value)});`);
+                break;
+            case "for":
+                lines.push(`${indent}for ${statement.binding} in ${formatExpression(statement.iterable)} {`);
+                formatStatements(statement.body, `${indent}    `, lines);
+                lines.push(`${indent}}`);
                 break;
         }
     }

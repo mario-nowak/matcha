@@ -452,4 +452,146 @@ describe("interpreter", () => {
             ]);
         });
     });
+
+    describe("lists", () => {
+        it("reports no violations when an element is read through a read slice", () => {
+            const lines = ["var list = List(1, 2);", "val slice = items(list);", "val a = slice[0];"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["a", 1]]));
+        });
+
+        it("reports a use after free when a slice is indexed after the list grew", () => {
+            const lines = ["var list = List(1, 2);", "val slice = items(list);", "append(list, 3);", "val a = slice[0];"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-free", line: 4, message: "line 4: follows a slice of 'buffer 1 from line 1', which was freed when 'list' grew on line 3" }]);
+        });
+
+        it("reports a use after free when a reference to an element is followed after the list grew", () => {
+            const lines = ["var list = List(1, 2);", "val slice = items(list);", "val first = *slice[0];", "append(list, 3);", "val a = first.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 5 }]);
+        });
+
+        it("reports no violations and keeps the elements when a slice is taken after the list grew", () => {
+            const lines = ["var list = List(1, 2);", "append(list, 3);", "val slice = items(list);", "val a = slice[0];", "val c = slice[2];"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["a", 1], ["c", 3]]));
+        });
+
+        it("reports a shared write when a write slice writes an element while a read slice of the same list is still used", () => {
+            const lines = ["var list = List(1, 2);", "val reader = items(list);", "val writer = mutableItems(list);", "writer[0] = 5;", "val a = reader[0];"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([
+                { kind: "shared-write", line: 3 },
+                { kind: "shared-write", line: 4 },
+            ]);
+        });
+
+        it("reports no violations when a write slice writes an element through the list after a read slice is no longer used", () => {
+            const lines = ["var list = List(1, 2);", "val reader = items(list);", "val a = reader[1];", "val writer = mutableItems(list);", "writer[0] = 5;", "val check = items(list);", "val b = check[0];"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["a", 2], ["b", 5]]));
+        });
+
+        it("reports no violations and changes every element when a for loop writes through the binding of a write slice", () => {
+            const lines = ["var list = List(1, 2, 3);", "for element in mutableItems(list) {", "    element.* = element.* + 10;", "}", "val check = items(list);", "val a = check[0];", "val b = check[1];", "val c = check[2];"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["a", 11], ["b", 12], ["c", 13]]));
+        });
+
+        it("reports a use after free when a for loop body appends to the list it iterates", () => {
+            const lines = ["var list = List(1, 2);", "for element in items(list) {", "    append(list, 3);", "}"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-free", line: 2, message: "line 2: follows a slice of 'buffer 1 from line 1', which was freed when 'list' grew on line 3" }]);
+        });
+
+        it("reports a use after free when the binding is followed after the for loop body appended to the list", () => {
+            const lines = ["var list = List(1, 2);", "for element in items(list) {", "    append(list, 3);", "    val a = element.*;", "}"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 4 }]);
+        });
+
+        it("reports a use after free when the binding is followed after the for loop body overwrote the list", () => {
+            const lines = ["var list = List(1, 2);", "val other = List(7);", "for element in items(list) {", "    list = other;", "    val a = element.*;", "}"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 5 }]);
+        });
+
+        it("reports a use after move when a list is used after it was moved into a new name", () => {
+            const lines = ["var list = List(1, 2);", "val moved = list;", "val slice = items(list);", "val a = 1;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-move", line: 3, message: "line 3: uses the list in 'list', which was moved out on line 2" }]);
+        });
+
+        it("reports no violations when a slice taken before a list was moved is indexed while the new owner lives", () => {
+            const lines = ["var list = List(1, 2);", "val slice = items(list);", "val moved = list;", "val a = slice[1];"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["a", 2]]));
+        });
+
+        it("reports a use after free when a slice is indexed after the block of the list ends", () => {
+            const lines = ["var outer = List(0);", "var slice = items(outer);", "{", "    val list = List(1, 2);", "    slice = items(list);", "}", "val a = slice[0];"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-free", line: 7, message: "line 7: follows a slice of 'buffer 2 from line 4', which was freed with the list in 'list' at the end of the block on line 6" }]);
+        });
+
+        it("reports a use after free when a reference into a box inside a list element is followed after the list is overwritten", () => {
+            const lines = ["var list = List(Box(1));", "val slice = items(list);", "val inner = *slice[0].*;", "list = List(Box(2));", "val a = inner.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 5, message: "line 5: follows a reference to 'box 1 from line 1', which was freed with the box in 'buffer 1 from line 1[0]' when 'list' was overwritten on line 4" },
+            ]);
+        });
+
+        it("reports no violations when a reference into a box element is followed after the list grew", () => {
+            const lines = ["var list = List(Box(1));", "val slice = items(list);", "val inner = *slice[0].*;", "append(list, Box(2));", "val a = inner.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["a", 1]]));
+        });
+
+        it("stops without a violation when an index is out of range", () => {
+            const lines = ["var list = List(1, 2);", "val slice = items(list);", "val a = slice[2];", "val b = 3;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map());
+        });
+    });
 });

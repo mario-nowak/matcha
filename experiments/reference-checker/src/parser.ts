@@ -2,8 +2,8 @@ import type { Argument, Arrow, Expression, FunctionDeclaration, Parameter, Place
 
 type Token = { text: string; kind: "identifier" | "number" | "symbol" | "end"; line: number };
 
-const keywords = new Set(["val", "var", "if", "else", "while", "item", "structure", "moving", "return"]);
-const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")", "?", ":", ",", "^", "<", ">"]);
+const keywords = new Set(["val", "var", "if", "else", "while", "item", "structure", "moving", "return", "for", "in"]);
+const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")", "?", ":", ",", "^", "<", ">", "[", "]"]);
 
 function tokenize(source: string): Token[] {
     const tokens: Token[] = [];
@@ -74,7 +74,14 @@ export function parseProgram(source: string): Program {
 
     const parsePlace = (): Place => {
         let place: Place = { kind: "name", name: expectIdentifier().text };
-        while (isSymbol(".")) {
+        while (isSymbol(".") || isSymbol("[")) {
+            if (isSymbol("[")) {
+                next();
+                const index = parseExpression();
+                expectSymbol("]");
+                place = { kind: "index", of: place, index };
+                continue;
+            }
             next();
             if (isSymbol("*")) {
                 next();
@@ -106,6 +113,28 @@ export function parseProgram(source: string): Program {
 
             return inner;
         }
+        if (token.kind === "identifier" && token.text === "List" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+            next();
+            expectSymbol("(");
+            const elements: Expression[] = [];
+            while (!isSymbol(")")) {
+                elements.push(parseExpression());
+                if (!isSymbol(")")) {
+                    expectSymbol(",");
+                }
+            }
+            expectSymbol(")");
+
+            return { kind: "list", elements };
+        }
+        if (token.kind === "identifier" && (token.text === "items" || token.text === "mutableItems") && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+            next();
+            expectSymbol("(");
+            const place = parsePlace();
+            expectSymbol(")");
+
+            return { kind: "items", access: token.text === "items" ? "read" : "write", place };
+        }
         if (token.kind === "identifier" && token.text === "Box" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
             next();
             expectSymbol("(");
@@ -132,7 +161,8 @@ export function parseProgram(source: string): Program {
 
             return { kind: "call", callee, arguments: callArguments };
         }
-        if (token.kind === "identifier" && peekAfter().kind === "symbol" && peekAfter().text === "{") {
+        // A structure literal starts with a type name, which is capitalized: `Point { ... }`.
+        if (token.kind === "identifier" && /^[A-Z]/.test(token.text) && peekAfter().kind === "symbol" && peekAfter().text === "{") {
             const typeName = expectIdentifier().text;
             expectSymbol("{");
             const fields: { name: string; value: Expression }[] = [];
@@ -203,6 +233,29 @@ export function parseProgram(source: string): Program {
 
             return { kind: "while", body, line: token.line, endLine };
         }
+        if (token.kind === "identifier" && token.text === "append" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+            next();
+            expectSymbol("(");
+            const list = parsePlace();
+            expectSymbol(",");
+            const value = parseExpression();
+            expectSymbol(")");
+            expectSymbol(";");
+
+            return { kind: "append", list, value, line: token.line };
+        }
+        if (isKeyword("for")) {
+            next();
+            const binding = expectIdentifier().text;
+            if (!isKeyword("in")) {
+                throw new Error(`line ${token.line}: expected 'in'`);
+            }
+            next();
+            const iterable = parseExpression();
+            const { body, endLine } = parseBody();
+
+            return { kind: "for", binding, iterable, body, line: token.line, endLine };
+        }
         if (token.kind === "identifier" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
             const value = parseExpression();
             expectSymbol(";");
@@ -232,16 +285,26 @@ export function parseProgram(source: string): Program {
 
             return { kind: "reference", access, target: parseType() };
         }
+        if (isSymbol("[")) {
+            next();
+            const access = isSymbol("&") ? "write" : "read";
+            if (access === "write") {
+                next();
+            }
+            expectSymbol("]");
+
+            return { kind: "slice", access, element: parseType() };
+        }
         const name = expectIdentifier().text;
         if (name === "int" || name === "unit") {
             return { kind: name };
         }
-        if (name === "Box") {
+        if (name === "Box" || name === "List") {
             expectSymbol("<");
             const target = parseType();
             expectSymbol(">");
 
-            return { kind: "box", target };
+            return name === "Box" ? { kind: "box", target } : { kind: "list", element: target };
         }
 
         return { kind: "structure", name };
@@ -281,6 +344,9 @@ export function parseProgram(source: string): Program {
                 return `${formatPathOf(place.of)}.*`;
             case "field":
                 return `${formatPathOf(place.of)}.${place.field}`;
+            case "index":
+                // In an arrow, `items[_]` follows the slice to its elements, like `.*` follows a reference.
+                return `${formatPathOf(place.of)}.*`;
         }
     };
 
