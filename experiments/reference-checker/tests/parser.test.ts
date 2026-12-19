@@ -19,6 +19,14 @@ describe("parser", () => {
         expect(printed).toBe(source);
     });
 
+    it("returns the same text when printing a parsed program with structures and fields", () => {
+        const source = ["item Point = structure { x: int; y: int; };", "item Lever = moving structure { handle: &int; spare: int; };", "var line = Point { x = 1, y = 2 };", "val reader = *line.x;", "line.y = reader.* + 1;"].join("\n");
+
+        const printed = formatProgram(parseProgram(source));
+
+        expect(printed).toBe(source);
+    });
+
     it("records the line of each statement when parsing a program with comments", () => {
         const source = ["// a comment", "var cursor = 1;", "", "cursor = 2; // trailing"].join("\n");
 

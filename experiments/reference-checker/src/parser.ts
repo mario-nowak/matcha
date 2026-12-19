@@ -1,9 +1,9 @@
-import type { Expression, Place, Program, Statement } from "./ast.ts";
+import type { Expression, Place, Program, Statement, StructureDeclaration, Type } from "./ast.ts";
 
 type Token = { text: string; kind: "identifier" | "number" | "symbol" | "end"; line: number };
 
-const keywords = new Set(["val", "var", "if", "else", "while"]);
-const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")", "?"]);
+const keywords = new Set(["val", "var", "if", "else", "while", "item", "structure", "moving"]);
+const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")", "?", ":", ","]);
 
 function tokenize(source: string): Token[] {
     const tokens: Token[] = [];
@@ -49,6 +49,7 @@ export function parseProgram(source: string): Program {
     let position = 0;
 
     const peek = (): Token => tokens[position] as Token;
+    const peekAfter = (): Token => (tokens[position + 1] ?? tokens[tokens.length - 1]) as Token;
     const next = (): Token => tokens[position++] as Token;
     const isSymbol = (text: string): boolean => peek().kind === "symbol" && peek().text === text;
     const expectSymbol = (text: string): Token => {
@@ -72,8 +73,12 @@ export function parseProgram(source: string): Program {
         let place: Place = { kind: "name", name: expectIdentifier().text };
         while (isSymbol(".")) {
             next();
-            expectSymbol("*");
-            place = { kind: "dereference", of: place };
+            if (isSymbol("*")) {
+                next();
+                place = { kind: "dereference", of: place };
+            } else {
+                place = { kind: "field", of: place, field: expectIdentifier().text };
+            }
         }
 
         return place;
@@ -97,6 +102,22 @@ export function parseProgram(source: string): Program {
             expectSymbol(")");
 
             return inner;
+        }
+        if (token.kind === "identifier" && peekAfter().kind === "symbol" && peekAfter().text === "{") {
+            const typeName = expectIdentifier().text;
+            expectSymbol("{");
+            const fields: { name: string; value: Expression }[] = [];
+            while (!isSymbol("}")) {
+                const name = expectIdentifier().text;
+                expectSymbol("=");
+                fields.push({ name, value: parseExpression() });
+                if (!isSymbol("}")) {
+                    expectSymbol(",");
+                }
+            }
+            expectSymbol("}");
+
+            return { kind: "structure", typeName, fields };
         }
 
         return { kind: "place", place: parsePlace() };
@@ -170,10 +191,52 @@ export function parseProgram(source: string): Program {
         return { kind: "assign", target, value, line: token.line };
     };
 
+    const parseType = (): Type => {
+        if (isSymbol("*") || isSymbol("&")) {
+            const access = next().text === "*" ? "read" : "write";
+
+            return { kind: "reference", access, target: parseType() };
+        }
+        const name = expectIdentifier().text;
+
+        return name === "int" ? { kind: "int" } : { kind: "structure", name };
+    };
+
+    const parseStructureDeclaration = (): StructureDeclaration => {
+        const start = next();
+        const name = expectIdentifier().text;
+        expectSymbol("=");
+        const moving = isKeyword("moving");
+        if (moving) {
+            next();
+        }
+        if (!isKeyword("structure")) {
+            throw new Error(`line ${start.line}: expected 'structure'`);
+        }
+        next();
+        expectSymbol("{");
+        const fields: { name: string; type: Type }[] = [];
+        while (!isSymbol("}")) {
+            const fieldName = expectIdentifier().text;
+            expectSymbol(":");
+            fields.push({ name: fieldName, type: parseType() });
+            expectSymbol(";");
+        }
+        expectSymbol("}");
+        expectSymbol(";");
+
+        return { name, moving, fields, line: start.line };
+    };
+
+    const structures: StructureDeclaration[] = [];
     const body: Statement[] = [];
     while (peek().kind !== "end") {
-        body.push(parseStatement());
+        if (isKeyword("item")) {
+            structures.push(parseStructureDeclaration());
+        } else {
+            body.push(parseStatement());
+        }
     }
 
-    return { body };
+    return { structures, body };
 }

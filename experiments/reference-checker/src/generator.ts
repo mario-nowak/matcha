@@ -1,11 +1,12 @@
 import fc from "fast-check";
-import { intType, isSameType, type Expression, type Place, type Program, type Statement, type Type } from "./ast.ts";
+import { intType, isSameType, type Expression, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 import { parseProgram } from "./parser.ts";
 import { formatProgram } from "./printer.ts";
 
 type Operation = { kind: number; first: number; second: number; third: number };
 type Binding = { name: string; type: Type; mutable: boolean };
-type TypedPlace = { place: Place; type: Type };
+// `writable`: the place can be assigned or borrowed with `&` (R2).
+type TypedPlace = { place: Place; type: Type; writable: boolean };
 type ScopeKind = "block" | "then" | "otherwise" | "while";
 type Scope = { kind: ScopeKind; bindings: Binding[]; statements: Statement[]; thenStatements: Statement[] };
 
@@ -14,22 +15,45 @@ export type GeneratedProgram = { program: Program; source: string; choices: bool
 
 const maximumDepth = 3;
 
+const pointType: Type = { kind: "structure", name: "Point" };
+const structures: StructureDeclaration[] = [
+    { name: "Point", moving: false, fields: [{ name: "x", type: intType }, { name: "y", type: intType }], line: 0 },
+    { name: "Line", moving: false, fields: [{ name: "from", type: pointType }, { name: "to", type: pointType }], line: 0 },
+    { name: "Pair", moving: false, fields: [{ name: "start", type: { kind: "reference", access: "read", target: pointType } }, { name: "end", type: { kind: "reference", access: "read", target: pointType } }], line: 0 },
+    { name: "Cursor", moving: false, fields: [{ name: "target", type: { kind: "reference", access: "read", target: intType } }, { name: "count", type: intType }], line: 0 },
+    { name: "Lever", moving: true, fields: [{ name: "handle", type: { kind: "reference", access: "write", target: intType } }, { name: "spare", type: intType }], line: 0 },
+];
+
 function pick<T>(items: T[], index: number): T | undefined {
     return items.length === 0 ? undefined : items[index % items.length];
 }
 
+function findStructure(name: string): StructureDeclaration {
+    return structures.find((structure) => structure.name === name) as StructureDeclaration;
+}
+
+// `writablePath`: every reference followed so far is a write reference.
+function expandPlace(place: Place, type: Type, writable: boolean, writablePath: boolean, places: TypedPlace[]): void {
+    places.push({ place, type, writable });
+    if (type.kind === "structure") {
+        for (const field of findStructure(type.name).fields) {
+            expandPlace({ kind: "field", of: place, field: field.name }, field.type, writable, writablePath, places);
+        }
+    } else if (type.kind === "reference") {
+        const isWritableTarget = type.access === "write" && writablePath;
+        expandPlace({ kind: "dereference", of: place }, type.target, isWritableTarget, isWritableTarget, places);
+    }
+}
+
 function listPlacesOfBinding(binding: Binding): TypedPlace[] {
     const places: TypedPlace[] = [];
-    let place: Place = { kind: "name", name: binding.name };
-    let type = binding.type;
-    places.push({ place, type });
-    while (type.kind === "reference") {
-        place = { kind: "dereference", of: place };
-        type = type.target;
-        places.push({ place, type });
-    }
+    expandPlace({ kind: "name", name: binding.name }, binding.type, binding.mutable, true, places);
 
     return places;
+}
+
+function hasDereference(place: Place): boolean {
+    return place.kind === "dereference" || (place.kind === "field" && hasDereference(place.of));
 }
 
 function buildProgram(operations: Operation[], choices: boolean[]): GeneratedProgram {
@@ -40,27 +64,32 @@ function buildProgram(operations: Operation[], choices: boolean[]): GeneratedPro
     const getCurrentScope = (): Scope => scopes[scopes.length - 1] as Scope;
     const listVisibleBindings = (): Binding[] => scopes.flatMap((scope) => scope.bindings);
     const listPlaces = (): TypedPlace[] => listVisibleBindings().flatMap(listPlacesOfBinding);
-    const isWritable = (typed: TypedPlace, all: TypedPlace[]): boolean => {
-        if (typed.place.kind === "name") {
-            const name = typed.place.name;
-
-            return listVisibleBindings().some((binding) => binding.name === name && binding.mutable);
+    const listWritablePlaces = (): TypedPlace[] => listPlaces().filter((typed) => typed.writable);
+    const buildLiteral = (name: string, seed: number, depth: number): Expression | undefined => {
+        const fields: { name: string; value: Expression }[] = [];
+        for (const [index, field] of findStructure(name).fields.entries()) {
+            const value = pick(listValuesOfType(field.type, seed + index, depth + 1), seed + index * 7);
+            if (!value) {
+                return undefined;
+            }
+            fields.push({ name: field.name, value });
         }
-        const innerPlace = typed.place.of;
-        const inner = all.find((candidate) => candidate.place === innerPlace);
 
-        return inner !== undefined && inner.type.kind === "reference" && inner.type.access === "write";
+        return { kind: "structure", typeName: name, fields };
     };
-    const listWritablePlaces = (): TypedPlace[] => {
-        const all = listPlaces();
-
-        return all.filter((typed) => isWritable(typed, all));
-    };
-    const listValuesOfType = (type: Type): Expression[] => {
+    const listValuesOfType = (type: Type, seed: number, depth = 0): Expression[] => {
         const places = listPlaces();
         const values: Expression[] = places.filter((typed) => isSameType(typed.type, type)).map((typed) => ({ kind: "place", place: typed.place }));
         if (type.kind === "int") {
             values.push({ kind: "literal", value: values.length % 10 });
+
+            return values;
+        }
+        if (type.kind === "structure") {
+            const literal = depth < 3 ? buildLiteral(type.name, seed, depth) : undefined;
+            if (literal) {
+                values.push(literal);
+            }
 
             return values;
         }
@@ -129,7 +158,7 @@ function buildProgram(operations: Operation[], choices: boolean[]): GeneratedPro
                 }
                 break;
             case 6: {
-                const ints = listValuesOfType(intType);
+                const ints = listValuesOfType(intType, operation.third);
                 const value = pick(ints, operation.second) as Expression;
                 declare(mutable, operation.third % 3 === 0 ? { kind: "add", left: value, right: { kind: "literal", value: 1 } } : value, intType);
                 break;
@@ -155,25 +184,24 @@ function buildProgram(operations: Operation[], choices: boolean[]): GeneratedPro
                 }
                 break;
             }
-            case 10: {
-                const binding = pick(
-                    listVisibleBindings().filter((candidate) => candidate.mutable),
+            case 10:
+            case 11: {
+                const isThroughReference = operation.kind === 11;
+                const typed = pick(
+                    listWritablePlaces().filter((candidate) => hasDereference(candidate.place) === isThroughReference),
                     operation.second,
                 );
-                const value = binding ? pick(listValuesOfType(binding.type), operation.third) : undefined;
-                if (binding && value) {
-                    getCurrentScope().statements.push({ kind: "assign", target: { kind: "name", name: binding.name }, value, line: 0 });
+                const value = typed ? pick(listValuesOfType(typed.type, operation.third), operation.third) : undefined;
+                if (typed && value) {
+                    getCurrentScope().statements.push({ kind: "assign", target: typed.place, value, line: 0 });
                 }
                 break;
             }
-            case 11: {
-                const typed = pick(
-                    listWritablePlaces().filter((candidate) => candidate.place.kind === "dereference"),
-                    operation.second,
-                );
-                const value = typed ? pick(listValuesOfType(typed.type), operation.third) : undefined;
-                if (typed && value) {
-                    getCurrentScope().statements.push({ kind: "assign", target: typed.place, value, line: 0 });
+            case 12: {
+                const structure = pick(structures, operation.second) as StructureDeclaration;
+                const literal = buildLiteral(structure.name, operation.third, 0);
+                if (literal) {
+                    declare(mutable, literal, { kind: "structure", name: structure.name });
                 }
                 break;
             }
@@ -192,7 +220,7 @@ function buildProgram(operations: Operation[], choices: boolean[]): GeneratedPro
     while (scopes.length > 1) {
         closeScope();
     }
-    const source = formatProgram({ body: getCurrentScope().statements });
+    const source = formatProgram({ structures, body: getCurrentScope().statements });
 
     // Parsing the printed text gives every statement its real line number.
     return { program: parseProgram(source), source, choices };

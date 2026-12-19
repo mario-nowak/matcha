@@ -154,4 +154,16 @@ describe("checker", () => {
 
         expectRejection(result, "R4", 4);
     });
+
+    it("rejects with R9 when checking a structure literal that reads a place after borrowing it for an earlier field", () => {
+        const result = checkSource(["item Lever = moving structure { handle: &int; spare: int; };", "var target = 1;", "var lever = Lever { handle = &target, spare = target };"]);
+
+        expectRejection(result, "R9", 3);
+    });
+
+    it("rejects with R9 when checking an assignment of a structure whose new value points into the old one", () => {
+        const result = checkSource(["item Lever = moving structure { handle: &int; spare: int; };", "var target = 0;", "var lever = Lever { handle = &target, spare = 1 };", "lever = Lever { handle = &lever.spare, spare = 2 };"]);
+
+        expectRejection(result, "R9", 4);
+    });
 });

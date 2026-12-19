@@ -1,10 +1,32 @@
-import { formatType, intType, isSameType, type Expression, type Place, type Program, type Statement, type Type } from "./ast.ts";
+import { formatType, intType, isSameType, type Expression, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 
 export type NameInfo = { type: Type; mutable: boolean; line: number };
 
+export type Structures = Map<string, StructureDeclaration>;
+
 export type TypeResult =
-    | { ok: true; names: Map<string, NameInfo> }
+    | { ok: true; names: Map<string, NameInfo>; structures: Structures }
     | { ok: false; line: number; message: string };
+
+// R3, R18: a type moves instead of copying if it is a write reference or a `moving structure`.
+export function isMovingType(type: Type, structures: Structures): boolean {
+    if (type.kind === "reference") {
+        return type.access === "write";
+    }
+    if (type.kind === "structure") {
+        return structures.get(type.name)?.moving ?? false;
+    }
+
+    return false;
+}
+
+export function getFieldType(type: Type, field: string, structures: Structures): Type | undefined {
+    if (type.kind !== "structure") {
+        return undefined;
+    }
+
+    return structures.get(type.name)?.fields.find((candidate) => candidate.name === field)?.type;
+}
 
 class TypeError extends Error {
     constructor(
@@ -17,6 +39,7 @@ class TypeError extends Error {
 
 export function checkTypes(program: Program): TypeResult {
     const names = new Map<string, NameInfo>();
+    const structures: Structures = new Map();
     const scopes: Set<string>[] = [new Set()];
 
     const isVisible = (name: string): boolean => scopes.some((scope) => scope.has(name));
@@ -31,6 +54,14 @@ export function checkTypes(program: Program): TypeResult {
             return info.type;
         }
         const inner = getPlaceType(place.of, line);
+        if (place.kind === "field") {
+            const fieldType = getFieldType(inner, place.field, structures);
+            if (!fieldType) {
+                throw new TypeError(line, `${formatType(inner)} has no field '${place.field}'`);
+            }
+
+            return fieldType;
+        }
         if (inner.kind !== "reference") {
             throw new TypeError(line, `cannot follow a value of type ${formatType(inner)}`);
         }
@@ -55,6 +86,65 @@ export function checkTypes(program: Program): TypeResult {
                 return getPlaceType(expression.place, line);
             case "borrow":
                 return { kind: "reference", access: expression.access, target: getPlaceType(expression.place, line) };
+            case "structure": {
+                const declaration = structures.get(expression.typeName);
+                if (!declaration) {
+                    throw new TypeError(line, `unknown structure '${expression.typeName}'`);
+                }
+                const given = expression.fields.map((field) => field.name);
+                const expected = declaration.fields.map((field) => field.name);
+                if (given.length !== expected.length || expected.some((name) => !given.includes(name))) {
+                    throw new TypeError(line, `a ${declaration.name} literal needs exactly the fields ${expected.join(", ")}`);
+                }
+                for (const field of expression.fields) {
+                    const fieldType = declaration.fields.find((candidate) => candidate.name === field.name)?.type as Type;
+                    const valueType = getExpressionType(field.value, line);
+                    if (!isSameType(fieldType, valueType)) {
+                        throw new TypeError(line, `field '${field.name}' needs ${formatType(fieldType)}, found ${formatType(valueType)}`);
+                    }
+                }
+
+                return { kind: "structure", name: declaration.name };
+            }
+        }
+    };
+
+    const checkTypeExists = (type: Type, line: number): void => {
+        if (type.kind === "reference") {
+            checkTypeExists(type.target, line);
+        } else if (type.kind === "structure" && !structures.has(type.name)) {
+            throw new TypeError(line, `unknown structure '${type.name}'`);
+        }
+    };
+
+    // A structure cannot contain itself inline, only behind a reference.
+    const checkNotInline = (name: string, type: Type, line: number): void => {
+        if (type.kind !== "structure") {
+            return;
+        }
+        if (type.name === name) {
+            throw new TypeError(line, `'${name}' contains itself`);
+        }
+        for (const field of (structures.get(type.name) as StructureDeclaration).fields) {
+            checkNotInline(name, field.type, line);
+        }
+    };
+
+    const checkStructures = (): void => {
+        for (const declaration of program.structures) {
+            if (structures.has(declaration.name)) {
+                throw new TypeError(declaration.line, `structure '${declaration.name}' is declared twice`);
+            }
+            structures.set(declaration.name, declaration);
+        }
+        for (const declaration of program.structures) {
+            for (const field of declaration.fields) {
+                checkTypeExists(field.type, declaration.line);
+                checkNotInline(declaration.name, field.type, declaration.line);
+                if (!declaration.moving && isMovingType(field.type, structures)) {
+                    throw new TypeError(declaration.line, `R18: '${declaration.name}' holds the moving field '${field.name}', so it must be a moving structure`);
+                }
+            }
         }
     };
 
@@ -99,6 +189,7 @@ export function checkTypes(program: Program): TypeResult {
     };
 
     try {
+        checkStructures();
         visit(program.body);
     } catch (error) {
         if (error instanceof TypeError) {
@@ -107,5 +198,5 @@ export function checkTypes(program: Program): TypeResult {
         throw error;
     }
 
-    return { ok: true, names };
+    return { ok: true, names, structures };
 }

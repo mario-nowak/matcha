@@ -150,4 +150,71 @@ describe("interpreter", () => {
 
         expect(result.finalValues).toEqual(new Map([["n", 0]]));
     });
+
+    describe("structures", () => {
+        const lineItems = ["item Point = structure { x: int; y: int; };", "item Line = structure { from: Point; to: Point; };"];
+        const lineDeclaration = "var line = Line { from = Point { x = 1, y = 2 }, to = Point { x = 3, y = 4 } };";
+
+        it("reports no violations when a sibling of the borrowed field is written", () => {
+            const lines = [...lineItems, lineDeclaration, "val r = *line.from;", "line.to = Point { x = 5, y = 6 };", "val b = r.*.x;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["b", 1]]));
+        });
+
+        it("reports a shared write when a field inside the borrowed field is written", () => {
+            const lines = [...lineItems, lineDeclaration, "val r = *line.from;", "line.from.x = 5;", "val b = r.*.x;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "shared-write", line: 5, message: "line 5: writes 'line.from.x' while the read reference to 'line.from' from line 4 is still used" },
+            ]);
+        });
+
+        it("reports a shared write when the structure containing the borrowed field is written", () => {
+            const lines = [...lineItems, lineDeclaration, "val r = *line.from;", "line = Line { from = Point { x = 5, y = 6 }, to = Point { x = 7, y = 8 } };", "val b = r.*.x;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 5 }]);
+        });
+
+        it("reports a unique alias when the whole structure is read while a write reference to one of its fields is still used", () => {
+            const lines = [...lineItems, lineDeclaration, "val w = &line.from;", "val copy = line;", "w.*.x = 5;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "unique-alias", line: 5 }]);
+        });
+
+        it("reports a shared write when a reference field of a copied structure is followed after its target was written", () => {
+            const lines = ["item Holder = structure { target: *int; spare: int; };", "var a = 1;", "val holder = Holder { target = *a, spare = 2 };", "val copy = holder;", "a = 3;", "val b = copy.target.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 5 }]);
+        });
+
+        it("reports a use after free when a reference to a field of a block-local structure is followed after the block", () => {
+            const lines = [...lineItems, "var outer = Point { x = 1, y = 2 };", "var r = *outer;", "{", `    ${lineDeclaration}`, "    r = *line.from;", "}", "val b = r.*.x;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 9, message: "line 9: follows a reference to 'line.from', which was freed at the end of the block on line 8" },
+            ]);
+        });
+
+        it("keeps references into the fields pointing at the same sub-cells when a whole new structure value is assigned", () => {
+            const lines = [...lineItems, lineDeclaration, "val r = *line.from.x;", "line = Line { from = Point { x = 5, y = 6 }, to = Point { x = 7, y = 8 } };", "val b = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 5 }]);
+            expect(result.finalValues).toEqual(new Map([["b", 5]]));
+        });
+    });
 });

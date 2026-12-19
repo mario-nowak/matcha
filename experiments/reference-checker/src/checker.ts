@@ -1,5 +1,5 @@
 import { getRootName, type Expression, type Place, type Program, type Statement, type Type } from "./ast.ts";
-import { checkTypes, type NameInfo } from "./types.ts";
+import { checkTypes, getFieldType, isMovingType, type NameInfo, type Structures } from "./types.ts";
 
 export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10";
 
@@ -12,6 +12,8 @@ type Holder = { targets: Set<string>; loans: Loan[]; parents: Set<string> };
 // The state before a node, merged over every path that reaches it. Holders are never removed: a freed or moved
 // holder is simply never in use again, and keeping it lets the first pass record reads that the second pass rejects.
 type State = { holders: Map<string, Holder>; consumed: Set<string> };
+// The references inside a value, by path relative to the value. "" is the value itself.
+type Value = Map<string, Holder>;
 
 type SimpleStatement = Extract<Statement, { kind: "declare" | "assign" }>;
 type Node =
@@ -22,6 +24,40 @@ type Node =
 type Mode = "propagate" | "record" | "check";
 type ResolvedPlace = { cells: Set<string>; via: Set<string>; holders: string[] };
 type CheckContext = { inUseBase: Set<string>; pendingUses: string[]; findNextUseLine: (holder: string) => number };
+
+// Places are paths such as `line.from.x`. A path contains every longer path that starts with it.
+function isWithin(path: string, container: string): boolean {
+    return path === container || path.startsWith(`${container}.`);
+}
+
+// R12: two places overlap if one contains the other.
+function isOverlapping(left: string, right: string): boolean {
+    return isWithin(left, right) || isWithin(right, left);
+}
+
+// An assignment to `line.from` replaces the old values of `line.from` and everything inside it.
+function isReplacedBy(path: string, definedPath: string | null): boolean {
+    return definedPath !== null && isWithin(path, definedPath);
+}
+
+function getRoot(path: string): string {
+    return path.split(".")[0] as string;
+}
+
+function hasDereference(place: Place): boolean {
+    return place.kind === "dereference" || (place.kind === "field" && hasDereference(place.of));
+}
+
+function formatPath(place: Place): string {
+    switch (place.kind) {
+        case "name":
+            return place.name;
+        case "field":
+            return `${formatPath(place.of)}.${place.field}`;
+        case "dereference":
+            throw new Error("internal: a path cannot contain a dereference");
+    }
+}
 
 class Rejection extends Error {
     constructor(
@@ -125,7 +161,8 @@ function describeState(state: State): string {
     return `${holders.join(";")}#${[...state.consumed].sort().join(",")}`;
 }
 
-function getDefinedName(node: Node): string | null {
+// The path whose old value a node replaces for sure, if any.
+function getDefinedPath(node: Node): string | null {
     if (node.kind !== "statement") {
         return null;
     }
@@ -134,25 +171,35 @@ function getDefinedName(node: Node): string | null {
         return statement.name;
     }
 
-    return statement.target.kind === "name" ? statement.target.name : null;
+    return hasDereference(statement.target) ? null : formatPath(statement.target);
 }
 
 // Runs one node on a copy of its state. "propagate" computes the state after the node, "record" lists the values
 // the node reads in evaluation order, and "check" applies the rules.
-function executeNode(names: Map<string, NameInfo>, node: Node, inState: State, mode: Mode, recordedUses: string[], context: CheckContext | null): State {
+function executeNode(names: Map<string, NameInfo>, structures: Structures, node: Node, inState: State, mode: Mode, recordedUses: string[], context: CheckContext | null): State {
     const state = cloneState(inState);
     const isChecking = mode === "check";
     const line = node.line;
     let inUse = new Set<string>();
+    // R19: references inside a value under construction belong to no name yet. They are in use until the statement ends.
+    const temporaries: Holder[] = [];
 
-    // R7: a holder in use keeps every place it points into in use.
+    // R7: a place in use keeps every holder inside it in use, and a holder in use keeps every place it points into in use.
     const computeNamesInUse = (): Set<string> => {
-        const result = new Set<string>([...(context?.inUseBase ?? []), ...(context?.pendingUses ?? [])]);
+        const temporaryCells = temporaries.flatMap((holder) => holder.loans.map((loan) => loan.cell));
+        const result = new Set<string>([...(context?.inUseBase ?? []), ...(context?.pendingUses ?? []), ...temporaryCells]);
         let changed = true;
         while (changed) {
             changed = false;
-            for (const name of [...result]) {
-                for (const loan of state.holders.get(name)?.loans ?? []) {
+            for (const [key, holder] of state.holders) {
+                if (!result.has(key) && [...result].some((path) => isWithin(key, path))) {
+                    result.add(key);
+                    changed = true;
+                }
+                if (!result.has(key)) {
+                    continue;
+                }
+                for (const loan of holder.loans) {
                     if (!result.has(loan.cell)) {
                         result.add(loan.cell);
                         changed = true;
@@ -163,20 +210,33 @@ function executeNode(names: Map<string, NameInfo>, node: Node, inState: State, m
 
         return result;
     };
+
+    const listHoldersWithin = (path: string): string[] => [...state.holders.keys()].filter((key) => isWithin(key, path));
     if (isChecking) {
         inUse = computeNamesInUse();
     }
 
-    const markUse = (name: string): void => {
-        recordedUses.push(name);
+    // Reading a value reads every reference inside it too.
+    const markUse = (path: string): void => {
+        const used = [path, ...listHoldersWithin(path).filter((key) => key !== path)];
+        recordedUses.push(...used);
         if (!context) {
             return;
         }
-        const position = context.pendingUses.indexOf(name);
-        if (position >= 0) {
-            context.pendingUses.splice(position, 1);
+        for (const usedPath of used) {
+            const position = context.pendingUses.indexOf(usedPath);
+            if (position >= 0) {
+                context.pendingUses.splice(position, 1);
+            }
         }
         inUse = computeNamesInUse();
+    };
+
+    const holdTemporary = (holder: Holder): void => {
+        temporaries.push(holder);
+        if (isChecking) {
+            inUse = computeNamesInUse();
+        }
     };
 
     const reject = (rule: Rule, message: string): void => {
@@ -206,12 +266,25 @@ function executeNode(names: Map<string, NameInfo>, node: Node, inState: State, m
             return;
         }
         const exempt = new Set([...via, ...collectAncestors(via)]);
+        for (const temporary of temporaries) {
+            for (const loan of temporary.loans) {
+                if (!isOverlapping(loan.cell, cell)) {
+                    continue;
+                }
+                if (loan.kind === "unique") {
+                    throw new Rejection("R9", line, `'${cell}' is used while a write reference into it is still being built into a value`);
+                }
+                if (accessMode === "write") {
+                    throw new Rejection("R8", line, `'${cell}' is written while a read reference into it is still being built into a value`);
+                }
+            }
+        }
         for (const [holderName, holder] of state.holders) {
             if (!inUse.has(holderName) || exempt.has(holderName)) {
                 continue;
             }
             for (const loan of holder.loans) {
-                if (loan.cell !== cell) {
+                if (!isOverlapping(loan.cell, cell)) {
                     continue;
                 }
                 if (loan.kind === "unique") {
@@ -236,6 +309,9 @@ function executeNode(names: Map<string, NameInfo>, node: Node, inState: State, m
             return (names.get(place.name) as NameInfo).type;
         }
         const inner = getPlaceType(place.of);
+        if (place.kind === "field") {
+            return getFieldType(inner, place.field, structures) as Type;
+        }
         if (inner.kind !== "reference") {
             throw new Error("internal: dereference of a non-reference");
         }
@@ -244,22 +320,37 @@ function executeNode(names: Map<string, NameInfo>, node: Node, inState: State, m
     };
 
     // R2: every reference on the path to a written place must be a write reference.
+    // A field of a val is frozen too, unless it is reached through a write reference.
     const isWritablePath = (place: Place): boolean => {
         if (place.kind === "name") {
             return true;
+        }
+        if (place.kind === "field") {
+            return isWritablePath(place.of);
         }
         const innerType = getPlaceType(place.of);
 
         return innerType.kind === "reference" && innerType.access === "write" && isWritablePath(place.of);
     };
 
-    const isWritablePlace = (place: Place): boolean => (place.kind === "name" ? (names.get(place.name) as NameInfo).mutable : isWritablePath(place));
+    const isWritablePlace = (place: Place): boolean => {
+        if (place.kind === "name") {
+            return (names.get(place.name) as NameInfo).mutable;
+        }
+
+        return place.kind === "field" ? isWritablePlace(place.of) : isWritablePath(place);
+    };
 
     // R13: every reference on the path is accessed with the mode of the final operation.
     // Following a reference reads the value of the name that holds it, so it is a use of that name.
     const resolvePlace = (place: Place, accessMode: "read" | "write"): ResolvedPlace => {
         if (place.kind === "name") {
             return { cells: new Set([place.name]), via: new Set(), holders: [] };
+        }
+        if (place.kind === "field") {
+            const inner = resolvePlace(place.of, accessMode);
+
+            return { ...inner, cells: new Set([...inner.cells].map((cell) => `${cell}.${place.field}`)) };
         }
         const inner = resolvePlace(place.of, accessMode);
         const targets = new Set<string>();
@@ -278,49 +369,78 @@ function executeNode(names: Map<string, NameInfo>, node: Node, inState: State, m
         return { cells: targets, via: inner.cells, holders: [...inner.holders, ...inner.cells] };
     };
 
-    const combineHolders = (cells: Set<string>): Holder => {
-        let combined: Holder | null = null;
-        for (const cell of cells) {
-            const holder = state.holders.get(cell) as Holder;
-            combined = combined ? mergeHolders(combined, holder) : cloneHolder(holder);
-        }
-
-        return combined as Holder;
+    const mergeIntoValue = (value: Value, path: string, holder: Holder): void => {
+        const existing = value.get(path);
+        value.set(path, existing ? mergeHolders(existing, holder) : cloneHolder(holder));
     };
 
-    // Returns the holder data of the value, if the value is a reference.
-    const evaluateExpression = (expression: Expression): Holder | null => {
+    const readValue = (cells: Set<string>): Value => {
+        const value: Value = new Map();
+        for (const cell of cells) {
+            for (const key of listHoldersWithin(cell)) {
+                mergeIntoValue(value, key === cell ? "" : key.slice(cell.length + 1), state.holders.get(key) as Holder);
+            }
+        }
+
+        return value;
+    };
+
+    // R11: with one possible target, a store replaces the old references there. With several, any of them may hold the new value.
+    const storeValue = (cells: Set<string>, value: Value): void => {
+        for (const cell of cells) {
+            if (cells.size === 1) {
+                for (const key of listHoldersWithin(cell)) {
+                    state.holders.delete(key);
+                }
+            }
+            for (const [relative, holder] of value) {
+                const key = relative === "" ? cell : `${cell}.${relative}`;
+                const existing = state.holders.get(key);
+                state.holders.set(key, cells.size === 1 || !existing ? cloneHolder(holder) : mergeHolders(existing, holder));
+            }
+        }
+    };
+
+    // Returns the references inside the value.
+    const evaluateExpression = (expression: Expression): Value => {
         switch (expression.kind) {
             case "literal":
-                return null;
+                return new Map();
             case "add":
                 evaluateExpression(expression.left);
                 evaluateExpression(expression.right);
-                return null;
+                return new Map();
+            case "structure": {
+                const value: Value = new Map();
+                for (const field of expression.fields) {
+                    for (const [relative, holder] of evaluateExpression(field.value)) {
+                        mergeIntoValue(value, relative === "" ? field.name : `${field.name}.${relative}`, holder);
+                        holdTemporary(holder);
+                    }
+                }
+
+                return value;
+            }
             case "place": {
                 requireNotConsumed(expression.place);
-                const type = getPlaceType(expression.place);
-                // R8: a move ends the source, so it counts as a write.
-                const isMove = type.kind === "reference" && type.access === "write";
+                // R3, R8: a moving value is moved, and a move ends the source, so it counts as a write.
+                const isMove = isMovingType(getPlaceType(expression.place), structures);
                 const accessMode = isMove ? "write" : "read";
                 const resolved = resolvePlace(expression.place, accessMode);
                 for (const cell of resolved.cells) {
                     markUse(cell);
                     accessCell(cell, accessMode, resolved.via);
                 }
-                if (type.kind !== "reference") {
-                    return null;
-                }
-                const copy = combineHolders(resolved.cells);
+                const value = readValue(resolved.cells);
                 if (isMove) {
                     if (expression.place.kind !== "name") {
-                        reject("R3", "a write reference cannot be moved out of a place behind a reference");
+                        reject("R3", "a moving value cannot be moved out of a field or a place behind a reference");
                     } else {
                         state.consumed.add(expression.place.name);
                     }
                 }
 
-                return copy;
+                return value;
             }
             case "borrow": {
                 requireNotConsumed(expression.place);
@@ -335,7 +455,7 @@ function executeNode(names: Map<string, NameInfo>, node: Node, inState: State, m
                 const kind: LoanKind = accessMode === "write" ? "unique" : "shared";
                 const loans: Loan[] = [...resolved.cells, ...resolved.holders].map((cell) => ({ kind, cell }));
 
-                return { targets: new Set(resolved.cells), loans, parents: new Set(resolved.holders) };
+                return new Map([["", { targets: new Set(resolved.cells), loans, parents: new Set(resolved.holders) }]]);
             }
         }
     };
@@ -346,12 +466,13 @@ function executeNode(names: Map<string, NameInfo>, node: Node, inState: State, m
     if (node.kind === "free") {
         // R1, R10: a place cannot be freed while a reference into it is still in use.
         if (isChecking && context) {
-            for (const freedName of node.names) {
-                for (const [holderName, holder] of state.holders) {
-                    if (node.names.includes(holderName) || !inUse.has(holderName) || !holder.loans.some((loan) => loan.cell === freedName)) {
-                        continue;
-                    }
-                    throw new Rejection("R10", context.findNextUseLine(holderName), `'${holderName}' points into '${freedName}', which is freed at the end of its block`);
+            for (const [holderKey, holder] of state.holders) {
+                if (node.names.includes(getRoot(holderKey)) || !inUse.has(holderKey)) {
+                    continue;
+                }
+                const loan = holder.loans.find((candidate) => node.names.some((freedName) => isWithin(candidate.cell, freedName)));
+                if (loan) {
+                    throw new Rejection("R10", context.findNextUseLine(holderKey), `'${holderKey}' points into '${loan.cell}', which is freed at the end of its block`);
                 }
             }
         }
@@ -363,47 +484,29 @@ function executeNode(names: Map<string, NameInfo>, node: Node, inState: State, m
     }
     const statement = node.statement;
     const value = evaluateExpression(statement.value);
+    for (const holder of value.values()) {
+        holdTemporary(holder);
+    }
     if (statement.kind === "declare") {
         state.consumed.delete(statement.name);
-        if (value) {
-            state.holders.set(statement.name, value);
-        } else {
-            state.holders.delete(statement.name);
-        }
+        storeValue(new Set([statement.name]), value);
 
         return state;
     }
     const target = statement.target;
-    if (target.kind === "name") {
-        if (!(names.get(target.name) as NameInfo).mutable) {
-            reject("R2", `'${target.name}' is a val and cannot be assigned`);
-        }
-        accessCell(target.name, "write", new Set());
-        // R11: the assignment replaces the arrows of the old value. R4: it also revives a moved name.
-        state.consumed.delete(target.name);
-        if (value) {
-            state.holders.set(target.name, value);
-        } else {
-            state.holders.delete(target.name);
-        }
-
-        return state;
-    }
     requireNotConsumed(target);
     if (!isWritablePlace(target)) {
-        reject("R2", "writing through a reference needs write references only");
+        reject("R2", "the target is a val, a field of a val, or behind a read reference");
     }
     const resolved = resolvePlace(target, "write");
     for (const cell of resolved.cells) {
         accessCell(cell, "write", resolved.via);
     }
-    if (value) {
-        // With one possible target, the write replaces its value. With several, any of them may hold the new value.
-        for (const cell of resolved.cells) {
-            const existing = state.holders.get(cell);
-            state.holders.set(cell, resolved.cells.size === 1 || !existing ? cloneHolder(value) : mergeHolders(existing, value));
-        }
+    if (target.kind === "name") {
+        // R4: an assignment revives a moved name.
+        state.consumed.delete(target.name);
     }
+    storeValue(resolved.cells, value);
 
     return state;
 }
@@ -418,7 +521,7 @@ export function checkProgram(program: Program): CheckResult {
     if (!typeResult.ok) {
         return { accepted: false, rule: "type", line: typeResult.line, message: typeResult.message };
     }
-    const names = typeResult.names;
+    const { names, structures } = typeResult;
     const { nodes, entry } = buildGraph(program);
 
     const inStates: (State | undefined)[] = nodes.map(() => undefined);
@@ -427,7 +530,7 @@ export function checkProgram(program: Program): CheckResult {
     while (worklist.length > 0) {
         const index = worklist.pop() as number;
         const node = nodes[index] as Node;
-        const outState = executeNode(names, node, inStates[index] as State, "propagate", [], null);
+        const outState = executeNode(names, structures, node, inStates[index] as State, "propagate", [], null);
         for (const successor of node.successors) {
             const previous = inStates[successor];
             const merged = previous ? mergeStates(previous, outState) : cloneState(outState);
@@ -442,13 +545,13 @@ export function checkProgram(program: Program): CheckResult {
         const uses: string[] = [];
         const inState = inStates[index];
         if (inState) {
-            executeNode(names, node, inState, "record", uses, null);
+            executeNode(names, structures, node, inState, "record", uses, null);
         }
 
         return uses;
     });
     const useSets = usesByNode.map((uses) => new Set(uses));
-    const definedNames = nodes.map(getDefinedName);
+    const definedPaths = nodes.map(getDefinedPath);
 
     // R6: a value is in use after a step if some path reads it before the name is assigned again.
     const liveIn: Set<string>[] = nodes.map(() => new Set());
@@ -465,7 +568,7 @@ export function checkProgram(program: Program): CheckResult {
             }
             const incoming = new Set(useSets[index]);
             for (const name of out) {
-                if (name !== definedNames[index]) {
+                if (!isReplacedBy(name, definedPaths[index] ?? null)) {
                     incoming.add(name);
                 }
             }
@@ -489,7 +592,7 @@ export function checkProgram(program: Program): CheckResult {
             if ((useSets[index] as Set<string>).has(holder)) {
                 return (nodes[index] as Node).line;
             }
-            if (definedNames[index] !== holder) {
+            if (!isReplacedBy(holder, definedPaths[index] ?? null)) {
                 queue.push(...(nodes[index] as Node).successors);
             }
         }
@@ -504,13 +607,13 @@ export function checkProgram(program: Program): CheckResult {
             if (!inState) {
                 continue;
             }
-            const inUseBase = new Set([...(liveOut[index] as Set<string>)].filter((name) => name !== definedNames[index]));
+            const inUseBase = new Set([...(liveOut[index] as Set<string>)].filter((name) => !isReplacedBy(name, definedPaths[index] ?? null)));
             const context: CheckContext = {
                 inUseBase,
                 pendingUses: [...(usesByNode[index] as string[])],
                 findNextUseLine: (holder) => findNextUseLine(index, holder),
             };
-            executeNode(names, nodes[index] as Node, inState, "check", [], context);
+            executeNode(names, structures, nodes[index] as Node, inState, "check", [], context);
         }
     } catch (error) {
         if (error instanceof Rejection) {

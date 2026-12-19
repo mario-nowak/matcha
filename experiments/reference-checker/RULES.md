@@ -47,3 +47,19 @@ The rules come from `docs/feature-designs/value-semantics/learning-matcha-system
 - **R15. Loops.** A loop body may run zero or more times. A value read in a later iteration is in use at the end of the current one.
 - **R16. Maybe moved.** A name that is moved on some path counts as moved afterwards (R4), until every path assigns it again. A move inside a loop body is a second move in the next iteration.
 - **R17. Loop locals.** A name declared in a loop body is freed at the end of every iteration (R1). A reference into it cannot be used after the loop or in the next iteration (R10).
+
+## Slice 3: structures and fields
+
+### The language of slice 3
+
+1. `item Point = structure { x: int; y: int; };` declares a plain structure. `item Lever = moving structure { handle: &int; spare: int; };` declares a moving one.
+2. A literal names every field once: `Point { x = 1, y = 2 }`.
+3. Places can name fields: `line.from.x`, also after `.*`: `r.*.x`.
+4. Fields are inline. A field place adds no access and follows no reference.
+
+### Rules
+
+- **R12, now with fields.** A place is a path, such as `line.from`. A lock on a path covers every longer path that starts with it, and every shorter path that it starts with. A lock on `line.from` does not cover `line.to`.
+- **R18. Moving structures.** A structure that holds a `&` reference, or another moving structure, must be declared `moving structure`. An assignment moves it (R3), and a move counts as a write (R8). A moving value cannot be moved out of a field or out of a place behind a reference.
+- **R19. Values under construction.** References inside a value that is still being built belong to no name yet. They are in use until the end of the statement. So `Lever { handle = &target, spare = target }` reads `target` while a write reference into it exists, and `lever = Lever { handle = &lever.spare, spare = 2 }` writes `lever` while a reference into it exists.
+- **R20. Frozen fields.** A field of a `val` cannot be assigned or borrowed with `&`, unless it is reached through a `&` reference.
