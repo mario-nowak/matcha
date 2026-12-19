@@ -1,4 +1,4 @@
-import type { Access, Expression, Place, Program, Statement } from "./ast.ts";
+import type { Access, Expression, FunctionDeclaration, Place, Program, Statement } from "./ast.ts";
 
 export type Violation = { kind: "use-after-free" | "shared-write" | "unique-alias"; line: number; message: string };
 
@@ -9,7 +9,7 @@ type Cell = { path: string; container: Cell | null; content: ScalarValue | Map<s
 
 type Tag = { id: number; kind: "shared" | "unique"; cell: Cell; parent: Tag | null; createdStep: number; line: number };
 
-type ScalarValue = { kind: "int"; value: number } | { kind: "reference"; cell: Cell; tag: Tag };
+type ScalarValue = { kind: "int"; value: number } | { kind: "unit" } | { kind: "reference"; cell: Cell; tag: Tag };
 
 type Value = ScalarValue | { kind: "structure"; fields: Map<string, Value> };
 
@@ -21,14 +21,22 @@ type StepViolation = Violation & { step: number };
 
 class UseAfterFree extends Error {}
 
+class RecursionLimit extends Error {}
+
 const maxLoopIterations = 6;
+
+const maxCallDepth = 64;
 
 // Each `if` and each loop iteration takes the next choice. Missing choices are false.
 export function interpret(program: Program, choices: boolean[] = []): RunResult {
     let stepCounter = 0;
     let choiceIndex = 0;
     let nextTagId = 0;
-    const cellsByName = new Map<string, Cell>();
+    let callDepth = 0;
+    const functionsByName = new Map(program.functions.map((declaration) => [declaration.name, declaration]));
+    const topLevelCellsByName = new Map<string, Cell>();
+    // Each call gets fresh cells for its parameters and locals. Function bodies see only their own frame.
+    let cellsByName = topLevelCellsByName;
     const accesses: MemoryAccess[] = [];
     const tags: Tag[] = [];
     const lastUseStepByTag = new Map<Tag, number>();
@@ -132,6 +140,44 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                 return createReference(expression.access, expression.place, line);
             case "structure":
                 return { kind: "structure", fields: new Map(expression.fields.map((field) => [field.name, evaluate(field.value, line)])) };
+            case "call":
+                return callFunction(findFunction(expression.callee), expression.arguments.map((argument) => evaluate(argument.value, line)));
+        }
+    };
+
+    const findFunction = (name: string): FunctionDeclaration => {
+        const declaration = functionsByName.get(name);
+        if (!declaration) {
+            throw new Error(`unknown function '${name}'`);
+        }
+
+        return declaration;
+    };
+
+    const callFunction = (declaration: FunctionDeclaration, argumentValues: Value[]): Value => {
+        if (callDepth >= maxCallDepth) {
+            throw new RecursionLimit();
+        }
+        const callerCellsByName = cellsByName;
+        const frame = new Map<string, Cell>();
+        for (const [index, parameter] of declaration.parameters.entries()) {
+            frame.set(parameter.name, createCell(parameter.name, null, argumentValues[index] as Value));
+        }
+        callDepth += 1;
+        cellsByName = frame;
+        try {
+            execute(declaration.body);
+            const result: Value = declaration.result ? evaluate(declaration.result, declaration.resultLine) : { kind: "unit" };
+            const freedStep = takeStep();
+            const frameNames = [...declaration.parameters.map((parameter) => parameter.name), ...declaration.body.flatMap((inner) => (inner.kind === "declare" ? [inner.name] : []))];
+            for (const name of frameNames) {
+                freeCell(findCell(name), freedStep, declaration.endLine);
+            }
+
+            return result;
+        } finally {
+            cellsByName = callerCellsByName;
+            callDepth -= 1;
         }
     };
 
@@ -150,6 +196,9 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                     writeCellValue(target.cell, value);
                     break;
                 }
+                case "expression":
+                    evaluate(statement.value, statement.line);
+                    break;
                 case "block":
                     executeBlock(statement.body, statement.endLine);
                     break;
@@ -182,7 +231,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     try {
         execute(program.body);
     } catch (error) {
-        if (!(error instanceof UseAfterFree)) {
+        if (!(error instanceof UseAfterFree) && !(error instanceof RecursionLimit)) {
             throw error;
         }
     }
@@ -192,7 +241,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
 
     return {
         violations: violations.map(({ kind, line, message }) => ({ kind, line, message })),
-        finalValues: collectFinalValues(program, cellsByName),
+        finalValues: collectFinalValues(program, topLevelCellsByName),
     };
 }
 

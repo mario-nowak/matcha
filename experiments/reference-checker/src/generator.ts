@@ -1,9 +1,10 @@
 import fc from "fast-check";
-import { intType, isSameType, type Expression, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
+import { intType, isSameType, type Arrow, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 import { parseProgram } from "./parser.ts";
 import { formatProgram } from "./printer.ts";
 
 type Operation = { kind: number; first: number; second: number; third: number };
+type FunctionPlan = { parameterTypes: number[]; resultType: number; arrowMode: number; seed: number; operations: Operation[] };
 type Binding = { name: string; type: Type; mutable: boolean };
 // `writable`: the place can be assigned or borrowed with `&` (R2).
 type TypedPlace = { place: Place; type: Type; writable: boolean };
@@ -16,13 +17,22 @@ export type GeneratedProgram = { program: Program; source: string; choices: bool
 const maximumDepth = 3;
 
 const pointType: Type = { kind: "structure", name: "Point" };
+const pairType: Type = { kind: "structure", name: "Pair" };
+const cursorType: Type = { kind: "structure", name: "Cursor" };
+const leverType: Type = { kind: "structure", name: "Lever" };
+const readOf = (target: Type): Type => ({ kind: "reference", access: "read", target });
+const writeOf = (target: Type): Type => ({ kind: "reference", access: "write", target });
+
 const structures: StructureDeclaration[] = [
     { name: "Point", moving: false, fields: [{ name: "x", type: intType }, { name: "y", type: intType }], line: 0 },
     { name: "Line", moving: false, fields: [{ name: "from", type: pointType }, { name: "to", type: pointType }], line: 0 },
-    { name: "Pair", moving: false, fields: [{ name: "start", type: { kind: "reference", access: "read", target: pointType } }, { name: "end", type: { kind: "reference", access: "read", target: pointType } }], line: 0 },
-    { name: "Cursor", moving: false, fields: [{ name: "target", type: { kind: "reference", access: "read", target: intType } }, { name: "count", type: intType }], line: 0 },
-    { name: "Lever", moving: true, fields: [{ name: "handle", type: { kind: "reference", access: "write", target: intType } }, { name: "spare", type: intType }], line: 0 },
+    { name: "Pair", moving: false, fields: [{ name: "start", type: readOf(pointType) }, { name: "end", type: readOf(pointType) }], line: 0 },
+    { name: "Cursor", moving: false, fields: [{ name: "target", type: readOf(intType) }, { name: "count", type: intType }], line: 0 },
+    { name: "Lever", moving: true, fields: [{ name: "handle", type: writeOf(intType) }, { name: "spare", type: intType }], line: 0 },
 ];
+
+const parameterPalette: Type[] = [intType, pointType, readOf(intType), writeOf(intType), readOf(pointType), writeOf(pointType), readOf(pairType), writeOf(pairType), pairType, writeOf(cursorType), readOf(cursorType), leverType];
+const resultPalette: Type[] = [{ kind: "unit" }, intType, readOf(intType), readOf(pointType), writeOf(intType), writeOf(pointType), pairType, readOf(pairType), cursorType];
 
 function pick<T>(items: T[], index: number): T | undefined {
     return items.length === 0 ? undefined : items[index % items.length];
@@ -30,6 +40,21 @@ function pick<T>(items: T[], index: number): T | undefined {
 
 function findStructure(name: string): StructureDeclaration {
     return structures.find((structure) => structure.name === name) as StructureDeclaration;
+}
+
+function isMoving(type: Type): boolean {
+    return (type.kind === "reference" && type.access === "write") || (type.kind === "structure" && findStructure(type.name).moving);
+}
+
+function listReferencePaths(type: Type, prefix = ""): string[] {
+    if (type.kind === "reference") {
+        return [prefix];
+    }
+    if (type.kind !== "structure") {
+        return [];
+    }
+
+    return findStructure(type.name).fields.flatMap((field) => listReferencePaths(field.type, prefix === "" ? field.name : `${prefix}.${field.name}`));
 }
 
 // `writablePath`: every reference followed so far is a write reference.
@@ -45,25 +70,55 @@ function expandPlace(place: Place, type: Type, writable: boolean, writablePath: 
     }
 }
 
-function listPlacesOfBinding(binding: Binding): TypedPlace[] {
-    const places: TypedPlace[] = [];
-    expandPlace({ kind: "name", name: binding.name }, binding.type, binding.mutable, true, places);
-
-    return places;
-}
-
 function hasDereference(place: Place): boolean {
     return place.kind === "dereference" || (place.kind === "field" && hasDereference(place.of));
 }
 
-function buildProgram(operations: Operation[], choices: boolean[]): GeneratedProgram {
+// The places right behind a parameter, which arrows can name: `point.*`, `pair.start.*`, `holder.*.target.*`.
+function listArrowCandidates(parameter: Parameter): string[] {
+    const candidates: string[] = [];
+    const type = parameter.type;
+    if (type.kind === "reference") {
+        candidates.push(`${parameter.name}.*`);
+        for (const relative of listReferencePaths(type.target)) {
+            candidates.push(`${parameter.name}.*.${relative}.*`);
+        }
+    } else if (type.kind === "structure") {
+        for (const relative of listReferencePaths(type)) {
+            candidates.push(`${parameter.name}.${relative}.*`);
+        }
+    }
+
+    return candidates;
+}
+
+class NameSource {
+    private counter = 0;
+
+    createName(): string {
+        const name = `v${this.counter}`;
+        this.counter += 1;
+
+        return name;
+    }
+}
+
+function listPlacesOfBindings(bindings: Binding[]): TypedPlace[] {
+    const places: TypedPlace[] = [];
+    for (const binding of bindings) {
+        expandPlace({ kind: "name", name: binding.name }, binding.type, binding.mutable, true, places);
+    }
+
+    return places;
+}
+
+// Builds a sequence of statements from operations. Main code and function bodies use the same builder.
+function buildStatements(operations: Operation[], initialBindings: Binding[], functions: FunctionDeclaration[], nameSource: NameSource): { statements: Statement[]; bindings: Binding[] } {
     const createScope = (kind: ScopeKind, thenStatements: Statement[] = []): Scope => ({ kind, bindings: [], statements: [], thenStatements });
-    const scopes: Scope[] = [createScope("block")];
-    let nameCounter = 0;
+    const scopes: Scope[] = [{ ...createScope("block"), bindings: [...initialBindings] }];
 
     const getCurrentScope = (): Scope => scopes[scopes.length - 1] as Scope;
-    const listVisibleBindings = (): Binding[] => scopes.flatMap((scope) => scope.bindings);
-    const listPlaces = (): TypedPlace[] => listVisibleBindings().flatMap(listPlacesOfBinding);
+    const listPlaces = (): TypedPlace[] => listPlacesOfBindings(scopes.flatMap((scope) => scope.bindings));
     const listWritablePlaces = (): TypedPlace[] => listPlaces().filter((typed) => typed.writable);
     const buildLiteral = (name: string, seed: number, depth: number): Expression | undefined => {
         const fields: { name: string; value: Expression }[] = [];
@@ -85,6 +140,9 @@ function buildProgram(operations: Operation[], choices: boolean[]): GeneratedPro
 
             return values;
         }
+        if (type.kind === "unit") {
+            return values;
+        }
         if (type.kind === "structure") {
             const literal = depth < 3 ? buildLiteral(type.name, seed, depth) : undefined;
             if (literal) {
@@ -103,9 +161,29 @@ function buildProgram(operations: Operation[], choices: boolean[]): GeneratedPro
 
         return values;
     };
+    const buildCall = (operation: Operation): { call: Expression; type: Type } | undefined => {
+        const callee = pick(functions, operation.second);
+        if (!callee) {
+            return undefined;
+        }
+        const callArguments: { moved: boolean; value: Expression }[] = [];
+        for (const [index, parameter] of callee.parameters.entries()) {
+            const candidates = parameter.owned
+                ? listPlaces()
+                      .filter((typed) => isSameType(typed.type, parameter.type))
+                      .map((typed): Expression => ({ kind: "place", place: typed.place }))
+                : listValuesOfType(parameter.type, operation.third + index);
+            const value = pick(candidates, operation.third + index * 5);
+            if (!value) {
+                return undefined;
+            }
+            callArguments.push({ moved: parameter.owned, value });
+        }
+
+        return { call: { kind: "call", callee: callee.name, arguments: callArguments }, type: callee.resultType };
+    };
     const declare = (mutable: boolean, value: Expression, type: Type): void => {
-        const name = `v${nameCounter}`;
-        nameCounter += 1;
+        const name = nameSource.createName();
         getCurrentScope().statements.push({ kind: "declare", mutable, name, value, line: 0 });
         getCurrentScope().bindings.push({ name, type, mutable });
     };
@@ -152,11 +230,22 @@ function buildProgram(operations: Operation[], choices: boolean[]): GeneratedPro
                 }
                 break;
             case 4:
-            case 5:
                 if (scopes.length > 1) {
                     closeScope();
                 }
                 break;
+            case 5:
+            case 16:
+            case 17:
+            case 18: {
+                const built = buildCall(operation);
+                if (built && built.type.kind === "unit") {
+                    getCurrentScope().statements.push({ kind: "expression", value: built.call, line: 0 });
+                } else if (built) {
+                    declare(mutable, built.call, built.type);
+                }
+                break;
+            }
             case 6: {
                 const ints = listValuesOfType(intType, operation.third);
                 const value = pick(ints, operation.second) as Expression;
@@ -166,14 +255,14 @@ function buildProgram(operations: Operation[], choices: boolean[]): GeneratedPro
             case 7: {
                 const typed = pick(listPlaces(), operation.second);
                 if (typed) {
-                    declare(mutable, { kind: "borrow", access: "read", place: typed.place }, { kind: "reference", access: "read", target: typed.type });
+                    declare(mutable, { kind: "borrow", access: "read", place: typed.place }, readOf(typed.type));
                 }
                 break;
             }
             case 8: {
                 const typed = pick(listWritablePlaces(), operation.second);
                 if (typed) {
-                    declare(mutable, { kind: "borrow", access: "write", place: typed.place }, { kind: "reference", access: "write", target: typed.type });
+                    declare(mutable, { kind: "borrow", access: "write", place: typed.place }, writeOf(typed.type));
                 }
                 break;
             }
@@ -220,24 +309,90 @@ function buildProgram(operations: Operation[], choices: boolean[]): GeneratedPro
     while (scopes.length > 1) {
         closeScope();
     }
-    const source = formatProgram({ structures, body: getCurrentScope().statements });
+
+    return { statements: getCurrentScope().statements, bindings: getCurrentScope().bindings };
+}
+
+function listResultCandidates(resultType: Type, places: TypedPlace[]): Expression[] {
+    const candidates: Expression[] = places.filter((typed) => isSameType(typed.type, resultType)).map((typed) => ({ kind: "place", place: typed.place }));
+    if (resultType.kind === "reference") {
+        for (const typed of places) {
+            if (isSameType(typed.type, resultType.target) && (resultType.access === "read" || typed.writable)) {
+                candidates.push({ kind: "borrow", access: resultType.access, place: typed.place });
+            }
+        }
+    }
+    if (resultType.kind === "int") {
+        candidates.push({ kind: "literal", value: 1 });
+    }
+
+    return candidates;
+}
+
+function buildFunction(plan: FunctionPlan, index: number, functions: FunctionDeclaration[], nameSource: NameSource): FunctionDeclaration {
+    const parameters: Parameter[] = plan.parameterTypes.map((typeIndex) => {
+        const type = parameterPalette[typeIndex % parameterPalette.length] as Type;
+
+        return { name: nameSource.createName(), owned: type.kind === "structure" && isMoving(type), type, arrows: [] };
+    });
+    const candidates = parameters.flatMap(listArrowCandidates);
+    // Mode 0 to 4: all candidates, which every body fits. Mode 5 to 7: a random part, which may not fit.
+    const chooseArrowPaths = (seed: number): string[] => (plan.arrowMode < 5 ? candidates : candidates.filter((_, candidateIndex) => Math.floor(seed / 2 ** candidateIndex) % 2 === 1));
+    for (const [parameterIndex, parameter] of parameters.entries()) {
+        const type = parameter.type;
+        if (type.kind !== "reference" || type.access !== "write" || listReferencePaths(type.target).length === 0 || plan.seed % 3 === 0) {
+            continue;
+        }
+        const paths = chooseArrowPaths(plan.seed + parameterIndex);
+        // Mode 6 and 7 use field arrows, which replace what the field points at after the call.
+        parameter.arrows =
+            plan.arrowMode >= 6
+                ? listReferencePaths(type.target).flatMap((relative) => paths.slice(0, 1).map((path): Arrow => ({ field: relative.split(".")[0] as string, path })))
+                : paths.map((path): Arrow => ({ field: null, path }));
+    }
+    const bindings: Binding[] = parameters.map((parameter) => ({ name: parameter.name, type: parameter.type, mutable: false }));
+    const built = buildStatements(plan.operations, bindings, functions, nameSource);
+    let resultType = resultPalette[plan.resultType % resultPalette.length] as Type;
+    let result = resultType.kind === "unit" ? null : (pick(listResultCandidates(resultType, listPlacesOfBindings(built.bindings)), plan.seed) ?? null);
+    let resultArrows: Arrow[] = listReferencePaths(resultType).length === 0 ? [] : chooseArrowPaths(plan.seed * 3 + 1).map((path): Arrow => ({ field: null, path }));
+    if (result === null || (listReferencePaths(resultType).length > 0 && resultArrows.length === 0)) {
+        resultType = { kind: "unit" };
+        result = null;
+        resultArrows = [];
+    }
+
+    return { name: `f${index}`, parameters, resultType, resultArrows, body: built.statements, result, line: 0, resultLine: 0, endLine: 0 };
+}
+
+function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: boolean[]): GeneratedProgram {
+    const nameSource = new NameSource();
+    const functions: FunctionDeclaration[] = [];
+    for (const [index, plan] of plans.entries()) {
+        functions.push(buildFunction(plan, index, [...functions], nameSource));
+    }
+    const built = buildStatements(operations, [], functions, nameSource);
+    const source = formatProgram({ structures, functions, body: built.statements });
 
     // Parsing the printed text gives every statement its real line number.
     return { program: parseProgram(source), source, choices };
 }
 
+// Without `noBias`, fast-check prefers 0 and 1, which open scopes and leave them empty.
+const operationArbitrary = fc.record({
+    kind: fc.noBias(fc.nat({ max: 18 })),
+    first: fc.noBias(fc.nat({ max: 60 })),
+    second: fc.noBias(fc.nat({ max: 60 })),
+    third: fc.noBias(fc.nat({ max: 60 })),
+});
+
+const functionPlanArbitrary = fc.record({
+    parameterTypes: fc.array(fc.noBias(fc.nat({ max: 60 })), { minLength: 1, maxLength: 3 }),
+    resultType: fc.noBias(fc.nat({ max: 60 })),
+    arrowMode: fc.noBias(fc.nat({ max: 7 })),
+    seed: fc.noBias(fc.nat({ max: 1000 })),
+    operations: fc.array(operationArbitrary, { maxLength: 10, size: "max" }),
+});
+
 export const programArbitrary: fc.Arbitrary<GeneratedProgram> = fc
-    .tuple(
-        fc.array(
-            // Without `noBias`, fast-check prefers 0 and 1, which open scopes and leave them empty.
-            fc.record({
-                kind: fc.noBias(fc.nat({ max: 15 })),
-                first: fc.noBias(fc.nat({ max: 60 })),
-                second: fc.noBias(fc.nat({ max: 60 })),
-                third: fc.noBias(fc.nat({ max: 60 })),
-            }),
-            { minLength: 1, maxLength: 30, size: "max" },
-        ),
-        fc.array(fc.boolean(), { maxLength: 24 }),
-    )
-    .map(([operations, choices]) => buildProgram(operations, choices));
+    .tuple(fc.array(functionPlanArbitrary, { minLength: 1, maxLength: 3 }), fc.array(operationArbitrary, { minLength: 1, maxLength: 30, size: "max" }), fc.array(fc.boolean(), { maxLength: 24 }))
+    .map(([plans, operations, choices]) => buildProgram(plans, operations, choices));

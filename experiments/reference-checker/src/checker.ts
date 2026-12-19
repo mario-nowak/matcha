@@ -1,7 +1,7 @@
-import { getRootName, type Expression, type Place, type Program, type Statement, type Type } from "./ast.ts";
-import { checkTypes, getFieldType, isMovingType, type NameInfo, type Structures } from "./types.ts";
+import { getRootName, isSameType, type Expression, type FunctionDeclaration, type Place, type Program, type Statement, type Type } from "./ast.ts";
+import { checkTypes, getFieldType, isMovingType, listReferencePaths, type Functions, type NameInfo, type Structures } from "./types.ts";
 
-export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10";
+export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10" | "R21" | "R22";
 
 export type CheckResult = { accepted: true } | { accepted: false; rule: Rule; line: number; message: string };
 
@@ -15,11 +15,16 @@ type State = { holders: Map<string, Holder>; consumed: Set<string> };
 // The references inside a value, by path relative to the value. "" is the value itself.
 type Value = Map<string, Holder>;
 
-type SimpleStatement = Extract<Statement, { kind: "declare" | "assign" }>;
+type SimpleStatement = Extract<Statement, { kind: "declare" | "assign" | "expression" }>;
 type Node =
     | { kind: "statement"; statement: SimpleStatement; line: number; successors: number[] }
     | { kind: "free"; names: string[]; line: number; successors: number[] }
-    | { kind: "junction"; line: number; successors: number[] };
+    | { kind: "junction"; line: number; successors: number[] }
+    | { kind: "return"; value: Expression; line: number; successors: number[] }
+    | { kind: "parameterCheck"; line: number; successors: number[] };
+
+// What a node needs to know beyond its state. `declaration` is the function whose body is checked, if any.
+type Environment = { names: Map<string, NameInfo>; structures: Structures; functions: Functions; declaration: FunctionDeclaration | null };
 
 type Mode = "propagate" | "record" | "check";
 type ResolvedPlace = { cells: Set<string>; via: Set<string>; holders: string[] };
@@ -30,6 +35,11 @@ function isWithin(path: string, container: string): boolean {
     return path === container || path.startsWith(`${container}.`);
 }
 
+// Inside a value means reachable through fields only, without following a reference. `point.*.x` is not inside `point`.
+function isWithinInline(path: string, container: string): boolean {
+    return isWithin(path, container) && !path.slice(container.length).split(".").includes("*");
+}
+
 // R12: two places overlap if one contains the other.
 function isOverlapping(left: string, right: string): boolean {
     return isWithin(left, right) || isWithin(right, left);
@@ -37,7 +47,7 @@ function isOverlapping(left: string, right: string): boolean {
 
 // An assignment to `line.from` replaces the old values of `line.from` and everything inside it.
 function isReplacedBy(path: string, definedPath: string | null): boolean {
-    return definedPath !== null && isWithin(path, definedPath);
+    return definedPath !== null && isWithinInline(path, definedPath);
 }
 
 function getRoot(path: string): string {
@@ -69,7 +79,8 @@ class Rejection extends Error {
     }
 }
 
-function buildGraph(program: Program): { nodes: Node[]; entry: number } {
+// A function body ends with its `return`, the check of its write reference parameters, and the free of its frame.
+function buildGraph(body: Statement[], declaration: FunctionDeclaration | null): { nodes: Node[]; entry: number } {
     const nodes: Node[] = [];
     const addNode = (node: Node): number => {
         nodes.push(node);
@@ -97,6 +108,7 @@ function buildGraph(program: Program): { nodes: Node[]; entry: number } {
         switch (statement.kind) {
             case "declare":
             case "assign":
+            case "expression":
                 return addNode({ kind: "statement", statement, line: statement.line, successors: [next] });
             case "block":
                 return buildScope(statement.body, statement.endLine, next);
@@ -116,7 +128,15 @@ function buildGraph(program: Program): { nodes: Node[]; entry: number } {
         }
     };
 
-    return { nodes, entry: buildSequence(program.body, exit) };
+    if (!declaration) {
+        return { nodes, entry: buildSequence(body, exit) };
+    }
+    const frame = [...declaration.parameters.map((parameter) => parameter.name), ...body.flatMap((statement) => (statement.kind === "declare" ? [statement.name] : []))];
+    const free = addNode({ kind: "free", names: frame, line: declaration.endLine, successors: [exit] });
+    const parameterCheck = addNode({ kind: "parameterCheck", line: declaration.endLine, successors: [free] });
+    const tail = declaration.result ? addNode({ kind: "return", value: declaration.result, line: declaration.resultLine, successors: [parameterCheck] }) : parameterCheck;
+
+    return { nodes, entry: buildSequence(body, tail) };
 }
 
 function cloneHolder(holder: Holder): Holder {
@@ -170,13 +190,17 @@ function getDefinedPath(node: Node): string | null {
     if (statement.kind === "declare") {
         return statement.name;
     }
+    if (statement.kind === "expression") {
+        return null;
+    }
 
     return hasDereference(statement.target) ? null : formatPath(statement.target);
 }
 
 // Runs one node on a copy of its state. "propagate" computes the state after the node, "record" lists the values
 // the node reads in evaluation order, and "check" applies the rules.
-function executeNode(names: Map<string, NameInfo>, structures: Structures, node: Node, inState: State, mode: Mode, recordedUses: string[], context: CheckContext | null): State {
+function executeNode(environment: Environment, node: Node, inState: State, mode: Mode, recordedUses: string[], context: CheckContext | null): State {
+    const { names, structures, functions } = environment;
     const state = cloneState(inState);
     const isChecking = mode === "check";
     const line = node.line;
@@ -192,7 +216,7 @@ function executeNode(names: Map<string, NameInfo>, structures: Structures, node:
         while (changed) {
             changed = false;
             for (const [key, holder] of state.holders) {
-                if (!result.has(key) && [...result].some((path) => isWithin(key, path))) {
+                if (!result.has(key) && [...result].some((path) => isWithinInline(key, path))) {
                     result.add(key);
                     changed = true;
                 }
@@ -211,7 +235,7 @@ function executeNode(names: Map<string, NameInfo>, structures: Structures, node:
         return result;
     };
 
-    const listHoldersWithin = (path: string): string[] => [...state.holders.keys()].filter((key) => isWithin(key, path));
+    const listHoldersWithin = (path: string): string[] => [...state.holders.keys()].filter((key) => isWithinInline(key, path));
     if (isChecking) {
         inUse = computeNamesInUse();
     }
@@ -357,16 +381,42 @@ function executeNode(names: Map<string, NameInfo>, structures: Structures, node:
         for (const cell of inner.cells) {
             markUse(cell);
             accessCell(cell, accessMode, inner.via);
-            const holder = state.holders.get(cell);
-            if (!holder) {
-                throw new Error(`internal: '${cell}' holds no reference`);
-            }
-            for (const target of holder.targets) {
+            for (const target of followHolder(cell)) {
                 targets.add(target);
             }
         }
 
         return { cells: targets, via: inner.cells, holders: [...inner.holders, ...inner.cells] };
+    };
+
+    // An arrow says "points into this place", so a target can be a container of the real target.
+    // Following the reference narrows each target to the places inside it that have the referenced type.
+    const followHolder = (cell: string): Set<string> => {
+        const holder = state.holders.get(cell);
+        if (!holder) {
+            throw new Error(`internal: '${cell}' holds no reference`);
+        }
+        const referenceType = getPathType(cell);
+        const expected = referenceType.kind === "reference" ? referenceType.target : null;
+        const followed = new Set<string>();
+        for (const target of holder.targets) {
+            if (!expected) {
+                followed.add(target);
+                continue;
+            }
+            const visit = (path: string, type: Type): void => {
+                if (isSameType(type, expected)) {
+                    followed.add(path);
+                } else if (type.kind === "structure") {
+                    for (const field of (structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
+                        visit(`${path}.${field.name}`, field.type);
+                    }
+                }
+            };
+            visit(target, getPathType(target));
+        }
+
+        return followed;
     };
 
     const mergeIntoValue = (value: Value, path: string, holder: Holder): void => {
@@ -457,7 +507,216 @@ function executeNode(names: Map<string, NameInfo>, structures: Structures, node:
 
                 return new Map([["", { targets: new Set(resolved.cells), loans, parents: new Set(resolved.holders) }]]);
             }
+            case "call":
+                return evaluateCall(expression);
         }
+    };
+
+    const getPathType = (path: string): Type => {
+        const [root, ...segments] = path.split(".");
+        let type = (names.get(root as string) as NameInfo).type;
+        for (const segment of segments) {
+            type = segment === "*" ? (type as Extract<Type, { kind: "reference" }>).target : (getFieldType(type, segment, structures) as Type);
+        }
+
+        return type;
+    };
+
+    // Keeps the places inside each target that have the expected type. See `followHolder`.
+    const narrowToType = (targets: Iterable<string>, expected: Type): Set<string> => {
+        const narrowed = new Set<string>();
+        const visit = (path: string, type: Type): void => {
+            if (isSameType(type, expected)) {
+                narrowed.add(path);
+            } else if (type.kind === "structure") {
+                for (const field of (structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
+                    visit(`${path}.${field.name}`, field.type);
+                }
+            }
+        };
+        for (const target of targets) {
+            visit(target, getPathType(target));
+        }
+
+        return narrowed;
+    };
+
+    // The targets of every reference inside the cells: the meaning of `.*` on a structure at the end of an arrow.
+    const collectTargetsInside = (cells: Set<string>): Set<string> => {
+        const targets = new Set<string>();
+        for (const cell of cells) {
+            markUse(cell);
+            for (const key of listHoldersWithin(cell)) {
+                for (const target of followHolder(key)) {
+                    targets.add(target);
+                }
+            }
+        }
+
+        return targets;
+    };
+
+    // Resolves an arrow of the callee's signature in the caller: the parameter stands for the argument value.
+    const resolveArrowInCaller = (path: string, argumentValues: Map<string, Value>, parameterTypes: Map<string, Type>): Set<string> => {
+        const [root, ...segments] = path.split(".");
+        const argumentValue = argumentValues.get(root as string) as Value;
+        let type = parameterTypes.get(root as string) as Type;
+        let relative = "";
+        let cells = null as Set<string> | null;
+        for (const segment of segments) {
+            if (segment !== "*") {
+                type = getFieldType(type, segment, structures) as Type;
+                if (cells === null) {
+                    relative = relative === "" ? segment : `${relative}.${segment}`;
+                } else {
+                    cells = new Set([...cells].map((cell: string) => `${cell}.${segment}`));
+                }
+                continue;
+            }
+            if (type.kind !== "reference") {
+                // `.*` on a structure at the end: the targets of the references inside it.
+                if (cells === null) {
+                    cells = new Set<string>();
+                    for (const [key, inside] of argumentValue) {
+                        if (relative === "" || isWithinInline(key, relative)) {
+                            const insideType = getTypeAtRelative(parameterTypes.get(root as string) as Type, key);
+                            for (const target of insideType.kind === "reference" ? narrowToType(inside.targets, insideType.target) : []) {
+                                cells.add(target);
+                            }
+                        }
+                    }
+                } else {
+                    cells = collectTargetsInside(cells);
+                }
+                continue;
+            }
+            const expected = type.target;
+            if (cells === null) {
+                cells = narrowToType(argumentValue.get(relative)?.targets ?? [], expected);
+            } else {
+                const followed = new Set<string>();
+                for (const cell of cells) {
+                    markUse(cell);
+                    for (const target of state.holders.has(cell) ? followHolder(cell) : []) {
+                        followed.add(target);
+                    }
+                }
+                cells = followed;
+            }
+            type = expected;
+        }
+
+        return cells ?? new Set();
+    };
+
+    const getTypeAtRelative = (type: Type, relative: string): Type => {
+        let current = type;
+        for (const segment of relative === "" ? [] : relative.split(".")) {
+            current = getFieldType(current, segment, structures) as Type;
+        }
+
+        return current;
+    };
+
+    // The loans of an argument that are not on its own targets: the loans on the holders it was reached through.
+    const listPathLoans = (value: Value): Loan[] => [...value.values()].flatMap((holder) => holder.loans.filter((loan) => !holder.targets.has(loan.cell)));
+
+    const listParents = (value: Value): string[] => [...value.values()].flatMap((holder) => [...holder.parents]);
+
+    const getAccessAt = (type: Type, relative: string): LoanKind => {
+        let current = type;
+        for (const segment of relative === "" ? [] : relative.split(".")) {
+            current = getFieldType(current, segment, structures) as Type;
+        }
+
+        return current.kind === "reference" && current.access === "write" ? "unique" : "shared";
+    };
+
+    // R23: the callee may read every value that its arguments reach, so a call uses all of them.
+    const markReachableUses = (value: Value): void => {
+        const visited = new Set<string>();
+        const pending = [...value.values()].flatMap((holder) => [...holder.targets]);
+        while (pending.length > 0) {
+            const cell = pending.pop() as string;
+            if (visited.has(cell)) {
+                continue;
+            }
+            visited.add(cell);
+            markUse(cell);
+            for (const key of listHoldersWithin(cell)) {
+                pending.push(...followHolder(key));
+            }
+        }
+    };
+
+    // A call is checked with the callee's signature only.
+    const evaluateCall = (expression: Extract<Expression, { kind: "call" }>): Value => {
+        const callee = functions.get(expression.callee) as FunctionDeclaration;
+        const parameterTypes = new Map(callee.parameters.map((parameter) => [parameter.name, parameter.type]));
+        const argumentValues = new Map<string, Value>();
+        for (const [index, argument] of expression.arguments.entries()) {
+            const value = evaluateExpression(argument.value);
+            for (const holder of value.values()) {
+                holdTemporary(holder);
+            }
+            markReachableUses(value);
+            argumentValues.set((callee.parameters[index] as FunctionDeclaration["parameters"][number]).name, value);
+        }
+        const collectContributions = (paths: string[]): { cells: Set<string>; loans: Loan[]; parents: Set<string> } => {
+            const cells = new Set<string>();
+            const loans: Loan[] = [];
+            const parents = new Set<string>();
+            for (const path of paths) {
+                for (const cell of resolveArrowInCaller(path, argumentValues, parameterTypes)) {
+                    cells.add(cell);
+                }
+                const argumentValue = argumentValues.get(getRoot(path)) as Value;
+                loans.push(...listPathLoans(argumentValue));
+                for (const parent of listParents(argumentValue)) {
+                    parents.add(parent);
+                }
+            }
+
+            return { cells, loans, parents };
+        };
+        // R22: the place behind a write reference argument may point where the parameter's arrows say.
+        // The arrows add targets. They cannot replace the old ones, because the body may store on some paths only.
+        for (const parameter of callee.parameters) {
+            if (parameter.arrows.length === 0 || parameter.type.kind !== "reference") {
+                continue;
+            }
+            const targetType = parameter.type.target;
+            const fieldArrows = new Map<string, string[]>();
+            for (const arrow of parameter.arrows.filter((candidate) => candidate.field !== null)) {
+                fieldArrows.set(arrow.field as string, [...(fieldArrows.get(arrow.field as string) ?? []), arrow.path]);
+            }
+            const wholePaths = parameter.arrows.filter((candidate) => candidate.field === null).map((arrow) => arrow.path);
+            const behindCells = resolveArrowInCaller(`${parameter.name}.*`, argumentValues, parameterTypes);
+            for (const relative of listReferencePaths(targetType, structures)) {
+                const fieldPaths = [...fieldArrows].filter(([field]) => relative === field || relative.startsWith(`${field}.`)).flatMap(([, paths]) => paths);
+                const contribution = collectContributions([...fieldPaths, ...wholePaths]);
+                if (contribution.cells.size === 0) {
+                    continue;
+                }
+                const kind = getAccessAt(targetType, relative);
+                const added: Holder = { targets: contribution.cells, loans: [...[...contribution.cells].map((cell) => ({ kind, cell })), ...contribution.loans], parents: contribution.parents };
+                for (const cell of behindCells) {
+                    const key = relative === "" ? cell : `${cell}.${relative}`;
+                    const existing = state.holders.get(key);
+                    state.holders.set(key, existing ? mergeHolders(existing, added) : added);
+                }
+            }
+        }
+        // R21: every reference in the result points where the result's arrows say.
+        const result: Value = new Map();
+        for (const relative of listReferencePaths(callee.resultType, structures)) {
+            const paths = callee.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).map((arrow) => arrow.path);
+            const contribution = collectContributions(paths);
+            const kind = getAccessAt(callee.resultType, relative);
+            result.set(relative, { targets: contribution.cells, loans: [...[...contribution.cells].map((cell) => ({ kind, cell })), ...contribution.loans], parents: contribution.parents });
+        }
+
+        return result;
     };
 
     if (node.kind === "junction") {
@@ -470,7 +729,7 @@ function executeNode(names: Map<string, NameInfo>, structures: Structures, node:
                 if (node.names.includes(getRoot(holderKey)) || !inUse.has(holderKey)) {
                     continue;
                 }
-                const loan = holder.loans.find((candidate) => node.names.some((freedName) => isWithin(candidate.cell, freedName)));
+                const loan = holder.loans.find((candidate) => node.names.some((freedName) => isWithinInline(candidate.cell, freedName)));
                 if (loan) {
                     throw new Rejection("R10", context.findNextUseLine(holderKey), `'${holderKey}' points into '${loan.cell}', which is freed at the end of its block`);
                 }
@@ -482,10 +741,46 @@ function executeNode(names: Map<string, NameInfo>, structures: Structures, node:
 
         return state;
     }
+    if (node.kind === "return") {
+        const value = evaluateExpression(node.value);
+        const declaration = environment.declaration as FunctionDeclaration;
+        for (const [relative, holder] of value) {
+            const allowed = declaration.resultArrows
+                .filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`))
+                .flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]);
+            const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithin(candidate, place)));
+            if (target !== undefined) {
+                reject("R21", `the result may point into '${target}', which no arrow of '${declaration.name}' allows`);
+            }
+        }
+
+        return state;
+    }
+    if (node.kind === "parameterCheck") {
+        // R22: a reference behind a write reference parameter points where it pointed before, or where an arrow allows.
+        const declaration = environment.declaration as FunctionDeclaration;
+        for (const [key, holder] of state.holders) {
+            const parameter = declaration.parameters.find((candidate) => key.startsWith(`${candidate.name}.*`));
+            if (!parameter) {
+                continue;
+            }
+            const relative = key.slice(`${parameter.name}.*`.length + 1);
+            const allowed = [`${key}.*`, ...parameter.arrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)])];
+            const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithin(candidate, place)));
+            if (target !== undefined) {
+                reject("R22", `'${key}' may point into '${target}' after the call, which no arrow of '${parameter.name}' allows`);
+            }
+        }
+
+        return state;
+    }
     const statement = node.statement;
     const value = evaluateExpression(statement.value);
     for (const holder of value.values()) {
         holdTemporary(holder);
+    }
+    if (statement.kind === "expression") {
+        return state;
     }
     if (statement.kind === "declare") {
         state.consumed.delete(statement.name);
@@ -511,6 +806,47 @@ function executeNode(names: Map<string, NameInfo>, structures: Structures, node:
     return state;
 }
 
+// Resolves an arrow inside the callee: what a parameter points at is the unknown place `parameter.*`.
+// `.*` on a structure at the end means the places that its references point at: `pair.*.start.*` and so on.
+function resolveArrowInCallee(environment: Environment, path: string): Set<string> {
+    const [root, ...segments] = path.split(".");
+    let type = (environment.names.get(root as string) as NameInfo).type;
+    let current = root as string;
+    for (const segment of segments) {
+        if (segment !== "*") {
+            type = getFieldType(type, segment, environment.structures) as Type;
+            current = `${current}.${segment}`;
+        } else if (type.kind === "reference") {
+            type = type.target;
+            current = `${current}.*`;
+        } else {
+            return new Set(listReferencePaths(type, environment.structures).map((relative) => `${current}${relative === "" ? "" : `.${relative}`}.*`));
+        }
+    }
+
+    return new Set([current]);
+}
+
+// Inside a function, every reference that a parameter can reach points at an unknown place of its own.
+function createParameterState(environment: Environment, declaration: FunctionDeclaration): State {
+    const holders = new Map<string, Holder>();
+    const expand = (path: string, type: Type): void => {
+        if (type.kind === "reference") {
+            holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
+            expand(`${path}.*`, type.target);
+        } else if (type.kind === "structure") {
+            for (const field of (environment.structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
+                expand(`${path}.${field.name}`, field.type);
+            }
+        }
+    };
+    for (const parameter of declaration.parameters) {
+        expand(parameter.name, parameter.type);
+    }
+
+    return { holders, consumed: new Set() };
+}
+
 // The checker works on a graph of steps with edges for branches and loops:
 // 1. It computes the state before every step, merged over all paths, until nothing changes.
 // 2. It records which values every step reads, in evaluation order, including reads through references (R6, R7).
@@ -521,16 +857,27 @@ export function checkProgram(program: Program): CheckResult {
     if (!typeResult.ok) {
         return { accepted: false, rule: "type", line: typeResult.line, message: typeResult.message };
     }
-    const { names, structures } = typeResult;
-    const { nodes, entry } = buildGraph(program);
+    const { names, structures, functions } = typeResult;
+    for (const declaration of program.functions) {
+        const environment: Environment = { names, structures, functions, declaration };
+        const result = checkUnit(environment, buildGraph(declaration.body, declaration), createParameterState(environment, declaration));
+        if (!result.accepted) {
+            return result;
+        }
+    }
 
+    return checkUnit({ names, structures, functions, declaration: null }, buildGraph(program.body, null), { holders: new Map(), consumed: new Set() });
+}
+
+function checkUnit(environment: Environment, graph: { nodes: Node[]; entry: number }, initialState: State): CheckResult {
+    const { nodes, entry } = graph;
     const inStates: (State | undefined)[] = nodes.map(() => undefined);
-    inStates[entry] = { holders: new Map(), consumed: new Set() };
+    inStates[entry] = initialState;
     const worklist = [entry];
     while (worklist.length > 0) {
         const index = worklist.pop() as number;
         const node = nodes[index] as Node;
-        const outState = executeNode(names, structures, node, inStates[index] as State, "propagate", [], null);
+        const outState = executeNode(environment, node, inStates[index] as State, "propagate", [], null);
         for (const successor of node.successors) {
             const previous = inStates[successor];
             const merged = previous ? mergeStates(previous, outState) : cloneState(outState);
@@ -545,7 +892,7 @@ export function checkProgram(program: Program): CheckResult {
         const uses: string[] = [];
         const inState = inStates[index];
         if (inState) {
-            executeNode(names, structures, node, inState, "record", uses, null);
+            executeNode(environment, node, inState, "record", uses, null);
         }
 
         return uses;
@@ -613,7 +960,7 @@ export function checkProgram(program: Program): CheckResult {
                 pendingUses: [...(usesByNode[index] as string[])],
                 findNextUseLine: (holder) => findNextUseLine(index, holder),
             };
-            executeNode(names, structures, nodes[index] as Node, inState, "check", [], context);
+            executeNode(environment, nodes[index] as Node, inState, "check", [], context);
         }
     } catch (error) {
         if (error instanceof Rejection) {

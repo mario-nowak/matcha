@@ -27,6 +27,30 @@ describe("parser", () => {
         expect(printed).toBe(source);
     });
 
+    it("returns the same text when printing a parsed program with functions, arrows and calls", () => {
+        const source = [
+            "item Point = structure { x: int; y: int; };",
+            "item Selection = structure { target: *Point; };",
+            "item getX(point: *Point): *int -> point.*.x = {",
+            "    return *point.*.x;",
+            "};",
+            "item select(selection: &Selection { target -> point.* }, point: *Point): unit = {",
+            "    selection.*.target = point;",
+            "};",
+            "item pick(first: *Point, second: *Point): *Point -> first.*, second.* = {",
+            "    return first;",
+            "};",
+            "var cursor = Point { x = 1, y = 2 };",
+            "val x = getX(*cursor);",
+            "var chosen = Selection { target = *cursor };",
+            "select(&chosen, pick(*cursor, *cursor));",
+        ].join("\n");
+
+        const printed = formatProgram(parseProgram(source));
+
+        expect(printed).toBe(source);
+    });
+
     it("records the line of each statement when parsing a program with comments", () => {
         const source = ["// a comment", "var cursor = 1;", "", "cursor = 2; // trailing"].join("\n");
 

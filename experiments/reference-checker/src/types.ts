@@ -1,11 +1,12 @@
-import { formatType, intType, isSameType, type Expression, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
+import { formatType, intType, isSameType, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 
 export type NameInfo = { type: Type; mutable: boolean; line: number };
 
 export type Structures = Map<string, StructureDeclaration>;
+export type Functions = Map<string, FunctionDeclaration>;
 
 export type TypeResult =
-    | { ok: true; names: Map<string, NameInfo>; structures: Structures }
+    | { ok: true; names: Map<string, NameInfo>; structures: Structures; functions: Functions }
     | { ok: false; line: number; message: string };
 
 // R3, R18: a type moves instead of copying if it is a write reference or a `moving structure`.
@@ -18,6 +19,18 @@ export function isMovingType(type: Type, structures: Structures): boolean {
     }
 
     return false;
+}
+
+// The paths inside a value of this type that hold references, relative to the value. "" is the value itself.
+export function listReferencePaths(type: Type, structures: Structures, prefix = ""): string[] {
+    if (type.kind === "reference") {
+        return [prefix];
+    }
+    if (type.kind !== "structure") {
+        return [];
+    }
+
+    return (structures.get(type.name) as StructureDeclaration).fields.flatMap((field) => listReferencePaths(field.type, structures, prefix === "" ? field.name : `${prefix}.${field.name}`));
 }
 
 export function getFieldType(type: Type, field: string, structures: Structures): Type | undefined {
@@ -40,6 +53,7 @@ class TypeError extends Error {
 export function checkTypes(program: Program): TypeResult {
     const names = new Map<string, NameInfo>();
     const structures: Structures = new Map();
+    const functions: Functions = new Map();
     const scopes: Set<string>[] = [new Set()];
 
     const isVisible = (name: string): boolean => scopes.some((scope) => scope.has(name));
@@ -106,6 +120,130 @@ export function checkTypes(program: Program): TypeResult {
 
                 return { kind: "structure", name: declaration.name };
             }
+            case "call": {
+                const callee = functions.get(expression.callee);
+                if (!callee) {
+                    throw new TypeError(line, `unknown function '${expression.callee}'`);
+                }
+                if (callee.parameters.length !== expression.arguments.length) {
+                    throw new TypeError(line, `'${callee.name}' takes ${callee.parameters.length} arguments`);
+                }
+                for (const [index, argument] of expression.arguments.entries()) {
+                    const parameter = callee.parameters[index] as Parameter;
+                    if (argument.moved !== parameter.owned) {
+                        throw new TypeError(line, `argument ${index + 1} of '${callee.name}' ${parameter.owned ? "needs" : "cannot have"} '^'`);
+                    }
+                    if (argument.moved && argument.value.kind !== "place") {
+                        throw new TypeError(line, "'^' needs a place");
+                    }
+                    const argumentType = getExpressionType(argument.value, line);
+                    if (!isSameType(argumentType, parameter.type)) {
+                        throw new TypeError(line, `argument ${index + 1} of '${callee.name}' needs ${formatType(parameter.type)}, found ${formatType(argumentType)}`);
+                    }
+                }
+
+                return callee.resultType;
+            }
+        }
+    };
+
+    const declareName = (name: string, info: NameInfo): void => {
+        if (names.has(name) || functions.has(name)) {
+            throw new TypeError(info.line, `'${name}' is declared twice. The prototype needs unique names`);
+        }
+        names.set(name, info);
+        (scopes[scopes.length - 1] as Set<string>).add(name);
+    };
+
+    // An arrow path starts at a parameter and follows at least one reference: `point.*.x`.
+    // `.*` on a structure, at the end, means: wherever the references inside it point.
+    const checkArrowPath = (path: string, parameters: Parameter[], line: number): void => {
+        const [root, ...segments] = path.split(".");
+        const parameter = parameters.find((candidate) => candidate.name === root);
+        if (!parameter) {
+            throw new TypeError(line, `arrow '${path}' must start at a parameter`);
+        }
+        let type = parameter.type;
+        let followsReference = false;
+        for (const [index, segment] of segments.entries()) {
+            if (segment === "*") {
+                if (type.kind === "reference") {
+                    type = type.target;
+                } else if (type.kind !== "structure" || index !== segments.length - 1) {
+                    throw new TypeError(line, `arrow '${path}' follows a value that is not a reference`);
+                }
+                followsReference = true;
+            } else {
+                const fieldType = getFieldType(type, segment, structures);
+                if (!fieldType) {
+                    throw new TypeError(line, `arrow '${path}' names the unknown field '${segment}'`);
+                }
+                type = fieldType;
+            }
+        }
+        if (!followsReference) {
+            throw new TypeError(line, `R21: arrow '${path}' points into the parameter itself, which ends with the call`);
+        }
+    };
+
+    // R21: every reference in the result needs an arrow that says where it may point.
+    const checkResultArrows = (declaration: FunctionDeclaration): void => {
+        for (const arrow of declaration.resultArrows) {
+            checkArrowPath(arrow.path, declaration.parameters, declaration.line);
+            if (arrow.field !== null && !getFieldType(declaration.resultType, arrow.field, structures)) {
+                throw new TypeError(declaration.line, `the result has no field '${arrow.field}'`);
+            }
+        }
+        for (const relative of listReferencePaths(declaration.resultType, structures)) {
+            const isCovered = declaration.resultArrows.some((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`));
+            if (!isCovered) {
+                throw new TypeError(declaration.line, `R21: the result of '${declaration.name}' holds a reference${relative === "" ? "" : ` at '${relative}'`} without an arrow`);
+            }
+        }
+    };
+
+    // R22: an arrow on a parameter says what the place behind a write reference may point into after the call.
+    const checkParameterArrows = (declaration: FunctionDeclaration, parameter: Parameter): void => {
+        if (parameter.arrows.length === 0) {
+            return;
+        }
+        const type = parameter.type;
+        if (type.kind !== "reference" || type.access !== "write") {
+            throw new TypeError(declaration.line, `R22: only a write reference parameter can have arrows, not '${parameter.name}'`);
+        }
+        for (const arrow of parameter.arrows) {
+            checkArrowPath(arrow.path, declaration.parameters, declaration.line);
+            if (arrow.field !== null && !getFieldType(type.target, arrow.field, structures)) {
+                throw new TypeError(declaration.line, `'${parameter.name}' points at a value without the field '${arrow.field}'`);
+            }
+        }
+    };
+
+    const checkFunctions = (): void => {
+        for (const declaration of program.functions) {
+            if (functions.has(declaration.name)) {
+                throw new TypeError(declaration.line, `function '${declaration.name}' is declared twice`);
+            }
+            functions.set(declaration.name, declaration);
+        }
+        for (const declaration of program.functions) {
+            checkTypeExists(declaration.resultType, declaration.line);
+            scopes.push(new Set());
+            for (const parameter of declaration.parameters) {
+                checkTypeExists(parameter.type, declaration.line);
+                if (!parameter.owned && parameter.type.kind === "structure" && isMovingType(parameter.type, structures)) {
+                    throw new TypeError(declaration.line, `R3: the moving parameter '${parameter.name}' needs '^'`);
+                }
+                declareName(parameter.name, { type: parameter.type, mutable: false, line: declaration.line });
+                checkParameterArrows(declaration, parameter);
+            }
+            checkResultArrows(declaration);
+            visit(declaration.body);
+            const resultType = declaration.result ? getExpressionType(declaration.result, declaration.resultLine) : { kind: "unit" as const };
+            if (!isSameType(resultType, declaration.resultType)) {
+                throw new TypeError(declaration.resultLine || declaration.endLine, `'${declaration.name}' must return ${formatType(declaration.resultType)}`);
+            }
+            scopes.pop();
         }
     };
 
@@ -152,14 +290,19 @@ export function checkTypes(program: Program): TypeResult {
         for (const statement of statements) {
             switch (statement.kind) {
                 case "declare": {
-                    if (names.has(statement.name)) {
-                        throw new TypeError(statement.line, `'${statement.name}' is declared twice. Slice 1 needs unique names`);
-                    }
                     const type = getExpressionType(statement.value, statement.line);
-                    names.set(statement.name, { type, mutable: statement.mutable, line: statement.line });
-                    (scopes[scopes.length - 1] as Set<string>).add(statement.name);
+                    if (type.kind === "unit") {
+                        throw new TypeError(statement.line, "a unit value cannot be bound");
+                    }
+                    declareName(statement.name, { type, mutable: statement.mutable, line: statement.line });
                     break;
                 }
+                case "expression":
+                    if (statement.value.kind !== "call") {
+                        throw new TypeError(statement.line, "only a call can stand alone");
+                    }
+                    getExpressionType(statement.value, statement.line);
+                    break;
                 case "assign": {
                     const targetType = getPlaceType(statement.target, statement.line);
                     const valueType = getExpressionType(statement.value, statement.line);
@@ -190,6 +333,7 @@ export function checkTypes(program: Program): TypeResult {
 
     try {
         checkStructures();
+        checkFunctions();
         visit(program.body);
     } catch (error) {
         if (error instanceof TypeError) {
@@ -198,5 +342,5 @@ export function checkTypes(program: Program): TypeResult {
         throw error;
     }
 
-    return { ok: true, names, structures };
+    return { ok: true, names, structures, functions };
 }

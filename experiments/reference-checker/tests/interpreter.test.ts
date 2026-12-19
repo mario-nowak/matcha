@@ -217,4 +217,107 @@ describe("interpreter", () => {
             expect(result.finalValues).toEqual(new Map([["b", 5]]));
         });
     });
+
+    describe("functions", () => {
+        const pointItem = "item Point = structure { x: int; y: int; };";
+        const leakItem = ["item leak(source: *int): *int -> source.* = {", "    val local = source.*;", "    return *local;", "};"];
+
+        it("reports no violations when a function returns a reference into its argument's target and it is followed after the call", () => {
+            const lines = [pointItem, "item getX(point: *Point): *int -> point.*.x = {", "    return *point.*.x;", "};", "var cursor = Point { x = 1, y = 2 };", "val x = getX(*cursor);", "val b = x.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["b", 1]]));
+        });
+
+        it("reports a use after free when a function returns a reference to its own local", () => {
+            const lines = [...leakItem, "var a = 1;", "val r = leak(*a);", "val b = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 7, message: "line 7: follows a reference to 'local', which was freed at the end of the block on line 4" },
+            ]);
+        });
+
+        it("reports a use after free when a function returns a reference to its by-value parameter", () => {
+            const lines = [pointItem, "item expose(point: Point): *Point -> point.* = {", "    return *point;", "};", "var cursor = Point { x = 1, y = 2 };", "val r = expose(cursor);", "val b = r.*.x;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 7, message: "line 7: follows a reference to 'point', which was freed at the end of the block on line 4" },
+            ]);
+        });
+
+        it("reports a shared write at the write inside the function when a function writes through its write reference parameter while the caller still uses a read reborrow", () => {
+            const lines = ["item reset(^target: &int): unit = {", "    target.* = 0;", "};", "var a = 1;", "val w = &a;", "val r = *w.*;", "reset(^w);", "val b = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 2 }]);
+            expect(result.finalValues).toEqual(new Map([["a", 0], ["b", 0]]));
+        });
+
+        it.each([
+            { writtenPoint: "first", expectedViolations: [], expectedValue: 3 },
+            { writtenPoint: "second", expectedViolations: [{ kind: "shared-write", line: 11 }], expectedValue: 5 },
+        ])("follows the stored reference when a function stores its read reference argument into a field behind a write reference parameter and the caller then writes $writtenPoint", ({ writtenPoint, expectedViolations, expectedValue }) => {
+            const lines = [
+                pointItem,
+                "item Selection = structure { target: *Point; };",
+                "item select(^selection: &Selection { target -> point.* }, point: *Point): unit = {",
+                "    selection.*.target = point;",
+                "};",
+                "var first = Point { x = 1, y = 2 };",
+                "var second = Point { x = 3, y = 4 };",
+                "var chosen = Selection { target = *first };",
+                "val handle = &chosen;",
+                "select(^handle, *second);",
+                `${writtenPoint} = Point { x = 5, y = 6 };`,
+                "val b = chosen.target.*.x;",
+            ];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual(expectedViolations);
+            expect(result.finalValues).toEqual(new Map([["b", expectedValue]]));
+        });
+
+        it("reports a use after free when a reference into the local of the first of two calls to the same function is followed after both calls", () => {
+            const lines = [...leakItem, "var a = 1;", "val first = leak(*a);", "val second = leak(*a);", "val b = first.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 8 }]);
+        });
+
+        it("gives each recursive call its own cells when a function reads its parameter after the nested call returns", () => {
+            const lines = [
+                "item countDown(depth: int): int = {",
+                "    var total = depth;",
+                "    if ? {",
+                "        total = total + countDown(depth + 10);",
+                "    }",
+                "    return total + depth;",
+                "};",
+                "val result = countDown(1);",
+            ];
+
+            const result = runLines(lines, [true, true, false]);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["result", 66]]));
+        });
+
+        it("stops without a violation when calls nest deeper than 64", () => {
+            const lines = ["item recurse(depth: int): int = {", "    return recurse(depth + 1);", "};", "var a = 1;", "val b = recurse(a);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["a", 1]]));
+        });
+    });
 });

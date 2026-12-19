@@ -69,3 +69,27 @@ Status: done. 1,000,000 generated programs found no hole after the fix below.
 Field precision works as the draft describes: a reference into `line.from` leaves `line.to` free. The chain rule through fields (R7) needed no change. A reader of a structure keeps every reference inside it in use, and through them every place they point into.
 
 The new hole is not about fields as such. It is about values that exist in the middle of an expression before any name holds them. Function calls in slice 4 have the same shape: arguments are values under construction until the call starts.
+
+## Slice 4: functions with arrows (2026-12-20)
+
+Status: done. 1,000,000 generated programs found no hole after the fixes below, and 100,000 more after the last fix.
+
+### What changed
+
+1. Inside a function, what a parameter points at is an unknown place named after the path, such as `point.*` or `pair.*.start.*`. At `return`, the checker compares the result's targets with the result arrows (R21). At the end, it compares every reference behind a write reference parameter with the parameter's arrows (R22).
+2. At a call, the checker uses the signature only. It resolves each arrow against the argument values in the caller.
+
+### Holes and design problems found
+
+1. **The draft's case 7 is unsound.** The draft says that after `select(&selection, *right)`, the old target of `selection.target` is free again, because the arrow replaces what the field points at. But the arrow only says where the field *may* point after the call. A body like `if ? { selection.*.target = point; }` stores on one path only, and then the field still points at the old target. A hand-written program showed this at once: the checker accepted it, and the interpreter reported a write to the old target while the field still pointed there. The fuzzer missed it, because accepted programs with field arrows and a store on only some paths were too rare. Fix: arrows add targets, they never replace them (R22). Replacing would need a signature that promises "the body stores on every path", which the arrow syntax cannot express. The user confirmed case 7 on 2026-12-18. This finding reverses it.
+2. **Calls read through their arguments.** `f(*pair)`, where `f` reads `pair.*.start.*.x`, reads the value of `pair.start`. The caller only borrowed `pair`, so it did not count `pair.start` as used, and a write to its target in between went unnoticed. The fuzzer found this in the first 80,000 programs. Fix: R23, a call uses every value its arguments reach. This is the function version of hole 4 of slice 1.
+3. **Arrows mean "into", not "exactly".** `-> line.*` lets the result point anywhere inside `line`. The checker first stored `line` as the exact target, then followed it with the wrong type and crashed. Fix: R24, a target narrows to the places of the right type when it is followed. Locks still cover the whole place, which is coarse but sound.
+
+### Checking the test itself
+
+1. A planted bug: when the return check R21 was off, the fuzzer found a function that returns `&` to its own local after 1,799 programs.
+2. Coverage is the weak spot of this slice. In 20,000 programs, about 5% call a function from accepted main code. Field arrows with a store on some paths only are rare, which is why the fuzzer missed problem 1. A later round should generate more targeted function bodies.
+
+### Result for the design
+
+The core idea holds: a function body is checked once against its signature, and a call uses the signature only. Two parts of the draft had to change: parameter arrows add instead of replace, and a call counts as a use of everything its arguments reach. Both make the checker stricter, never looser.

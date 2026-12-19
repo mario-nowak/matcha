@@ -63,3 +63,22 @@ The rules come from `docs/feature-designs/value-semantics/learning-matcha-system
 - **R18. Moving structures.** A structure that holds a `&` reference, or another moving structure, must be declared `moving structure`. An assignment moves it (R3), and a move counts as a write (R8). A moving value cannot be moved out of a field or out of a place behind a reference.
 - **R19. Values under construction.** References inside a value that is still being built belong to no name yet. They are in use until the end of the statement. So `Lever { handle = &target, spare = target }` reads `target` while a write reference into it exists, and `lever = Lever { handle = &lever.spare, spare = 2 }` writes `lever` while a reference into it exists.
 - **R20. Frozen fields.** A field of a `val` cannot be assigned or borrowed with `&`, unless it is reached through a `&` reference.
+
+## Slice 4: functions with arrows
+
+### The language of slice 4
+
+1. `item getX(point: *Point): *int -> point.*.x = { return *point.*.x; };` declares a function. The body ends with an optional `return`.
+2. A result arrow says where the result may point: `-> first.*, second.*`, or one field at a time: `Pair { start -> first.*, end -> second.* }`.
+3. A parameter arrow says where the place behind a write reference parameter may point after the call: `selection: &Selection { target -> point.* }`, or `list: &List -> item.*`.
+4. `^lever: Lever` takes ownership of a moving value. The call writes `^place` too.
+5. A call is an expression: `getX(*cursor)`. A call whose result is `unit` can stand alone: `select(&chosen, *right);`.
+6. An arrow path is written like code, and `.*` follows a reference. `.*` on a structure at the end of a path means: wherever the references inside it point.
+
+### Rules
+
+- **R21. Result arrows.** Every reference in a function's result needs an arrow. At `return`, every reference in the result must point within a place that an arrow names. A function cannot return a reference to a local or to a by-value parameter, because no arrow can name those.
+- **R22. Parameter arrows.** After the function, every reference behind a write reference parameter must point where it pointed before, or within a place that the parameter's arrows name. At the call, the arrows add targets to the caller's place. They never replace the old targets, because the body may store on some paths only.
+- **R23. Calls read their arguments.** A call may read every value that its arguments reach, so it counts as a use of all of them (R6).
+- **R24. Arrows mean "into".** A reference may point anywhere within the place that an arrow names. When it is followed, the target narrows to the places inside it that have the referenced type.
+- **R3, for parameters.** A by-value parameter of a moving structure needs `^`. A `&` parameter takes a write reference, which the call moves (R4). To keep the write reference, pass a reborrow: `moveRight(&writer.*)`.
