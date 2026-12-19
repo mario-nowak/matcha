@@ -31,6 +31,20 @@ function formatStatements(statements: Statement[], indent: string, lines: string
                 formatStatements(statement.body, `${indent}    `, lines);
                 lines.push(`${indent}}`);
                 break;
+            case "if":
+                lines.push(`${indent}if ? {`);
+                formatStatements(statement.then, `${indent}    `, lines);
+                if (statement.otherwise) {
+                    lines.push(`${indent}} else {`);
+                    formatStatements(statement.otherwise, `${indent}    `, lines);
+                }
+                lines.push(`${indent}}`);
+                break;
+            case "while":
+                lines.push(`${indent}while ? {`);
+                formatStatements(statement.body, `${indent}    `, lines);
+                lines.push(`${indent}}`);
+                break;
         }
     }
 }

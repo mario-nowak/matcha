@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { interpret, type Violation } from "../src/interpreter.ts";
 import { parseProgram } from "../src/parser.ts";
 
-function runLines(lines: string[]) {
-    return interpret(parseProgram(lines.join("\n")));
+function runLines(lines: string[], choices?: boolean[]) {
+    return interpret(parseProgram(lines.join("\n")), choices);
 }
 
 function summarize(violations: Violation[]): { kind: Violation["kind"]; line: number }[] {
@@ -85,5 +85,69 @@ describe("interpreter", () => {
 
         expect(result.violations).toEqual([]);
         expect(result.finalValues).toEqual(new Map([["a", 2], ["b", 1]]));
+    });
+
+    it.each([
+        { choices: [true], expectedValue: 2 },
+        { choices: [false], expectedValue: 3 },
+        { choices: [], expectedValue: 3 },
+    ])("runs the branch picked by the choice when an if runs with the choices $choices", ({ choices, expectedValue }) => {
+        const lines = ["var a = 1;", "if ? {", "    a = 2;", "} else {", "    a = 3;", "}"];
+
+        const result = runLines(lines, choices);
+
+        expect(result.violations).toEqual([]);
+        expect(result.finalValues).toEqual(new Map([["a", expectedValue]]));
+    });
+
+    it("reports a use after free when a reference into a then branch local is followed after the if", () => {
+        const lines = ["var a = 1;", "var r = &a;", "if ? {", "    var b = 2;", "    r = &b;", "}", "r.* = 3;"];
+
+        const result = runLines(lines, [true]);
+
+        expect(result.violations).toEqual([
+            { kind: "use-after-free", line: 7, message: "line 7: follows a reference to 'b', which was freed at the end of the block on line 6" },
+        ]);
+    });
+
+    it("reports a use after free when a reference from the previous iteration is followed", () => {
+        const lines = ["var a = 1;", "var r = &a;", "while ? {", "    r.* = 3;", "    var b = 2;", "    r = &b;", "}"];
+
+        const result = runLines(lines, [true, true]);
+
+        expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 4 }]);
+        expect(result.finalValues).toEqual(new Map([["a", 3]]));
+    });
+
+    it("reports no violations when a loop runs once and its local is not followed afterwards", () => {
+        const lines = ["var a = 1;", "var r = &a;", "while ? {", "    r.* = 3;", "    var b = 2;", "    r = &b;", "}"];
+
+        const result = runLines(lines, [true]);
+
+        expect(result.violations).toEqual([]);
+    });
+
+    it("reports a shared write when the target is written in one iteration and read through a reference from before the loop in the next", () => {
+        const lines = ["var a = 1;", "val r = *a;", "while ? {", "    if ? {", "        a = 2;", "    } else {", "        val b = r.*;", "    }", "}"];
+
+        const result = runLines(lines, [true, true, true, false]);
+
+        expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 5 }]);
+    });
+
+    it("stops a loop after 6 iterations when the choices stay true", () => {
+        const lines = ["var n = 0;", "while ? {", "    n = n + 1;", "}"];
+
+        const result = runLines(lines, Array<boolean>(20).fill(true));
+
+        expect(result.finalValues).toEqual(new Map([["n", 6]]));
+    });
+
+    it("runs no iteration when a loop runs without choices", () => {
+        const lines = ["var n = 0;", "while ? {", "    n = n + 1;", "}"];
+
+        const result = runLines(lines);
+
+        expect(result.finalValues).toEqual(new Map([["n", 0]]));
     });
 });

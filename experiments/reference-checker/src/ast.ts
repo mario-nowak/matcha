@@ -13,7 +13,10 @@ export type Expression =
 export type Statement =
     | { kind: "declare"; mutable: boolean; name: string; value: Expression; line: number }
     | { kind: "assign"; target: Place; value: Expression; line: number }
-    | { kind: "block"; body: Statement[]; line: number; endLine: number };
+    | { kind: "block"; body: Statement[]; line: number; endLine: number }
+    // `?` is an unknown condition. Values never matter to the reference rules.
+    | { kind: "if"; then: Statement[]; otherwise: Statement[] | null; line: number; thenEndLine: number; otherwiseEndLine: number }
+    | { kind: "while"; body: Statement[]; line: number; endLine: number };
 
 export type Program = { body: Statement[] };
 

@@ -11,14 +11,14 @@ const runCount = Number(process.env.FUZZ_RUNS ?? 2000);
 describe("checker against interpreter", () => {
     it("finds no run-time violation when running any program the checker accepts", () => {
         fc.assert(
-            fc.property(programArbitrary, ({ program, source }) => {
+            fc.property(programArbitrary, ({ program, source, choices }) => {
                 const verdict = checkProgram(program);
                 if (!verdict.accepted) {
                     return;
                 }
-                const violations = interpret(program).violations;
+                const violations = interpret(program, choices).violations;
                 if (violations.length > 0) {
-                    throw new Error(`hole: the checker accepts a program that breaks at run time\n${source}\n${violations.map((violation) => violation.message).join("\n")}`);
+                    throw new Error(`hole: the checker accepts a program that breaks at run time\n${source}\nchoices: ${JSON.stringify(choices)}\n${violations.map((violation) => violation.message).join("\n")}`);
                 }
             }),
             { numRuns: runCount },

@@ -31,3 +31,19 @@ The rules come from `docs/feature-designs/value-semantics/learning-matcha-system
 - **R11. Reassignment.** An assignment to a `var` that holds a reference replaces its arrow.
 - **R12. Overlap.** Two places overlap if one is the other, or one is reached from the other with `.*`. A lock on a place also covers the places that overlap it.
 - **R13. Writing through a path.** A write through `p.*`, or `&p.*`, counts as a write to `p` too. A read through `p.*` counts as a read of `p`. Otherwise a reader of `p` could see the value behind `p` change.
+
+## Slice 2: branches and loops
+
+### The language of slice 2
+
+1. `if ? { statements } else { statements }`, where `else` is optional.
+2. `while ? { statements }`.
+3. `?` is an unknown condition. Values never matter to the reference rules, so the checker treats every path as possible.
+4. Each branch body and each loop iteration is a block for R1.
+
+### Rules
+
+- **R14. Merging paths.** After a branch, a reference may point at every target it has on any path that reaches this point. A lock applies to all of them.
+- **R15. Loops.** A loop body may run zero or more times. A value read in a later iteration is in use at the end of the current one.
+- **R16. Maybe moved.** A name that is moved on some path counts as moved afterwards (R4), until every path assigns it again. A move inside a loop body is a second move in the next iteration.
+- **R17. Loop locals.** A name declared in a loop body is freed at the end of every iteration (R1). A reference into it cannot be used after the loop or in the next iteration (R10).

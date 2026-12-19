@@ -4,7 +4,7 @@ export type Violation = { kind: "use-after-free" | "shared-write" | "unique-alia
 
 export type RunResult = { violations: Violation[]; finalValues: Map<string, number> };
 
-type Cell = { name: string; value: Value; freedStep: number | null };
+type Cell = { name: string; value: Value; freedStep: number | null; freedLine: number | null };
 
 type Tag = { id: number; kind: "shared" | "unique"; cell: Cell; parent: Tag | null; createdStep: number; line: number };
 
@@ -18,8 +18,12 @@ type StepViolation = Violation & { step: number };
 
 class UseAfterFree extends Error {}
 
-export function interpret(program: Program): RunResult {
+const maxLoopIterations = 6;
+
+// Each `if` and each loop iteration takes the next choice. Missing choices are false.
+export function interpret(program: Program, choices: boolean[] = []): RunResult {
     let stepCounter = 0;
+    let choiceIndex = 0;
     let nextTagId = 0;
     const cellsByName = new Map<string, Cell>();
     const accesses: MemoryAccess[] = [];
@@ -28,6 +32,8 @@ export function interpret(program: Program): RunResult {
     const violations: StepViolation[] = [];
 
     const takeStep = (): number => ++stepCounter;
+
+    const takeChoice = (): boolean => choices[choiceIndex++] ?? false;
 
     const recordUse = (tag: Tag, step: number): void => {
         lastUseStepByTag.set(tag, step);
@@ -62,7 +68,7 @@ export function interpret(program: Program): RunResult {
                 kind: "use-after-free",
                 line,
                 step,
-                message: `line ${line}: follows a reference to '${value.cell.name}', which was freed at step ${value.cell.freedStep}`,
+                message: `line ${line}: follows a reference to '${value.cell.name}', which was freed at the end of the block on line ${value.cell.freedLine}`,
             });
             throw new UseAfterFree();
         }
@@ -126,7 +132,7 @@ export function interpret(program: Program): RunResult {
             switch (statement.kind) {
                 case "declare": {
                     const value = evaluate(statement.value, statement.line);
-                    cellsByName.set(statement.name, { name: statement.name, value, freedStep: null });
+                    cellsByName.set(statement.name, { name: statement.name, value, freedStep: null, freedLine: null });
                     break;
                 }
                 case "assign": {
@@ -136,16 +142,33 @@ export function interpret(program: Program): RunResult {
                     target.cell.value = value;
                     break;
                 }
-                case "block": {
-                    execute(statement.body);
-                    const freedStep = takeStep();
-                    for (const inner of statement.body) {
-                        if (inner.kind === "declare") {
-                            findCell(inner.name).freedStep = freedStep;
-                        }
+                case "block":
+                    executeBlock(statement.body, statement.endLine);
+                    break;
+                case "if":
+                    if (takeChoice()) {
+                        executeBlock(statement.then, statement.thenEndLine);
+                    } else if (statement.otherwise) {
+                        executeBlock(statement.otherwise, statement.otherwiseEndLine);
                     }
                     break;
-                }
+                case "while":
+                    for (let iteration = 0; iteration < maxLoopIterations && takeChoice(); iteration++) {
+                        executeBlock(statement.body, statement.endLine);
+                    }
+                    break;
+            }
+        }
+    };
+
+    const executeBlock = (body: Statement[], endLine: number): void => {
+        execute(body);
+        const freedStep = takeStep();
+        for (const inner of body) {
+            if (inner.kind === "declare") {
+                const cell = findCell(inner.name);
+                cell.freedStep = freedStep;
+                cell.freedLine = endLine;
             }
         }
     };

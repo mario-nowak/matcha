@@ -2,8 +2,8 @@ import type { Expression, Place, Program, Statement } from "./ast.ts";
 
 type Token = { text: string; kind: "identifier" | "number" | "symbol" | "end"; line: number };
 
-const keywords = new Set(["val", "var"]);
-const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")"]);
+const keywords = new Set(["val", "var", "if", "else", "while"]);
+const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")", "?"]);
 
 function tokenize(source: string): Token[] {
     const tokens: Token[] = [];
@@ -112,22 +112,48 @@ export function parseProgram(source: string): Program {
         return expression;
     };
 
+    const isKeyword = (text: string): boolean => peek().kind === "identifier" && peek().text === text;
+
+    const parseBody = (): { body: Statement[]; endLine: number } => {
+        const start = expectSymbol("{");
+        const body: Statement[] = [];
+        while (!isSymbol("}")) {
+            if (peek().kind === "end") {
+                throw new Error(`line ${start.line}: block is not closed`);
+            }
+            body.push(parseStatement());
+        }
+
+        return { body, endLine: expectSymbol("}").line };
+    };
+
     const parseStatement = (): Statement => {
         const token = peek();
         if (isSymbol("{")) {
-            next();
-            const body: Statement[] = [];
-            while (!isSymbol("}")) {
-                if (peek().kind === "end") {
-                    throw new Error(`line ${token.line}: block is not closed`);
-                }
-                body.push(parseStatement());
-            }
-            const end = expectSymbol("}");
+            const { body, endLine } = parseBody();
 
-            return { kind: "block", body, line: token.line, endLine: end.line };
+            return { kind: "block", body, line: token.line, endLine };
         }
-        if (token.kind === "identifier" && keywords.has(token.text)) {
+        if (isKeyword("if")) {
+            next();
+            expectSymbol("?");
+            const then = parseBody();
+            if (!isKeyword("else")) {
+                return { kind: "if", then: then.body, otherwise: null, line: token.line, thenEndLine: then.endLine, otherwiseEndLine: then.endLine };
+            }
+            next();
+            const otherwise = parseBody();
+
+            return { kind: "if", then: then.body, otherwise: otherwise.body, line: token.line, thenEndLine: then.endLine, otherwiseEndLine: otherwise.endLine };
+        }
+        if (isKeyword("while")) {
+            next();
+            expectSymbol("?");
+            const { body, endLine } = parseBody();
+
+            return { kind: "while", body, line: token.line, endLine };
+        }
+        if (isKeyword("val") || isKeyword("var")) {
             next();
             const name = expectIdentifier().text;
             expectSymbol("=");

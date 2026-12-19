@@ -23,3 +23,25 @@ In a sample of 50,000 programs, 632 were rejected although nothing broke at run 
 ### Rules added during the slice
 
 - R13: a write through `p.*` counts as a write to `p`. Without it, a reader of `p` could see the value behind `p` change.
+
+## Slice 2: branches and loops (2026-12-19)
+
+Status: done. 1,000,000 generated programs found no hole.
+
+### What changed
+
+1. The checker works on a graph of steps with edges for branches and loops. It merges the targets of each reference where paths meet, until nothing changes. A backward pass then computes which values are read later on some path, including later loop iterations.
+2. The interpreter takes a list of choices for the `?` conditions, so fast-check picks the paths and shrinks them too.
+
+### Checking the test itself
+
+1. Coverage: in 50,000 programs, 54% contain a loop and 54% contain a branch.
+2. A planted bug: when the checker stopped merging states where paths meet, the fuzzer found a hole after 49,138 programs and shrank it to 10 lines. So a run of 1,000,000 has a good chance to catch errors of this kind.
+
+### Where the checker is stricter than needed
+
+The interpreter tests only the path that the choices pick. Many programs that the checker rejects break only on a path that this run did not take, for example a loop body that ran zero times. So the count of "rejected, but nothing broke" overstates how strict the checker is. The rules R14 to R17 are as strict as Rust's for these cases.
+
+### Holes found
+
+None. The slice 1 rules, applied over a graph, already covered branches and loops. The new rules R14 to R17 only state what merging and loops mean for them.

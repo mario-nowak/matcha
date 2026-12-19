@@ -112,4 +112,46 @@ describe("checker", () => {
 
         expectRejection(result, "R3", 4);
     });
+
+    it("rejects with R8 when checking a write to a target that a reference may point at after a branch", () => {
+        const result = checkSource(["var first = 1;", "var second = 2;", "var reader = *first;", "if ? {", "    reader = *second;", "}", "first = 3;", "val x = reader.*;"]);
+
+        expectRejection(result, "R8", 7);
+    });
+
+    it("accepts a write to the old target when checking a reference that both branches point elsewhere", () => {
+        const result = checkSource(["var first = 1;", "var second = 2;", "var reader = *first;", "if ? {", "    reader = *second;", "} else {", "    reader = *second;", "}", "first = 3;", "val x = reader.*;"]);
+
+        expect(result).toEqual({ accepted: true });
+    });
+
+    it("rejects with R8 when checking a write in a loop whose next iteration reads through the reference", () => {
+        const result = checkSource(["var target = 1;", "val reader = *target;", "while ? {", "    val x = reader.*;", "    target = 2;", "}"]);
+
+        expectRejection(result, "R8", 5);
+    });
+
+    it("rejects with R10 when checking a reference into a loop local that is used after the loop", () => {
+        const result = checkSource(["var target = 1;", "var reader = *target;", "while ? {", "    val inner = 2;", "    reader = *inner;", "}", "val x = reader.*;"]);
+
+        expectRejection(result, "R10", 7);
+    });
+
+    it("rejects with R10 when checking a reference into a loop local that the next iteration uses", () => {
+        const result = checkSource(["var target = 1;", "var reader = *target;", "while ? {", "    val x = reader.*;", "    val inner = 2;", "    reader = *inner;", "}"]);
+
+        expectRejection(result, "R10", 4);
+    });
+
+    it("rejects with R4 when checking a use of a write reference that one branch moved", () => {
+        const result = checkSource(["var target = 0;", "val writer = &target;", "if ? {", "    val moved = writer;", "}", "writer.* = 1;"]);
+
+        expectRejection(result, "R4", 6);
+    });
+
+    it("rejects with R4 when checking a move of a write reference inside a loop", () => {
+        const result = checkSource(["var target = 0;", "val writer = &target;", "while ? {", "    val moved = writer;", "}"]);
+
+        expectRejection(result, "R4", 4);
+    });
 });

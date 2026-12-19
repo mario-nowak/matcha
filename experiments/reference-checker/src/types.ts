@@ -79,12 +79,23 @@ export function checkTypes(program: Program): TypeResult {
                     break;
                 }
                 case "block":
-                    scopes.push(new Set());
-                    visit(statement.body);
-                    scopes.pop();
+                case "while":
+                    visitScope(statement.body);
+                    break;
+                case "if":
+                    visitScope(statement.then);
+                    if (statement.otherwise) {
+                        visitScope(statement.otherwise);
+                    }
                     break;
             }
         }
+    };
+
+    const visitScope = (statements: Statement[]): void => {
+        scopes.push(new Set());
+        visit(statements);
+        scopes.pop();
     };
 
     try {

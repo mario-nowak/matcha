@@ -6,9 +6,11 @@ import { formatProgram } from "./printer.ts";
 type Operation = { kind: number; first: number; second: number; third: number };
 type Binding = { name: string; type: Type; mutable: boolean };
 type TypedPlace = { place: Place; type: Type };
-type Scope = { bindings: Binding[]; statements: Statement[] };
+type ScopeKind = "block" | "then" | "otherwise" | "while";
+type Scope = { kind: ScopeKind; bindings: Binding[]; statements: Statement[]; thenStatements: Statement[] };
 
-export type GeneratedProgram = { program: Program; source: string };
+// `choices` decide every `?` when the interpreter runs the program.
+export type GeneratedProgram = { program: Program; source: string; choices: boolean[] };
 
 const maximumDepth = 3;
 
@@ -30,8 +32,9 @@ function listPlacesOfBinding(binding: Binding): TypedPlace[] {
     return places;
 }
 
-function buildProgram(operations: Operation[]): GeneratedProgram {
-    const scopes: Scope[] = [{ bindings: [], statements: [] }];
+function buildProgram(operations: Operation[], choices: boolean[]): GeneratedProgram {
+    const createScope = (kind: ScopeKind, thenStatements: Statement[] = []): Scope => ({ kind, bindings: [], statements: [], thenStatements });
+    const scopes: Scope[] = [createScope("block")];
     let nameCounter = 0;
 
     const getCurrentScope = (): Scope => scopes[scopes.length - 1] as Scope;
@@ -79,50 +82,80 @@ function buildProgram(operations: Operation[]): GeneratedProgram {
     };
     const closeScope = (): void => {
         const closed = scopes.pop() as Scope;
-        getCurrentScope().statements.push({ kind: "block", body: closed.statements, line: 0, endLine: 0 });
+        const parent = getCurrentScope();
+        switch (closed.kind) {
+            case "block":
+                parent.statements.push({ kind: "block", body: closed.statements, line: 0, endLine: 0 });
+                break;
+            case "then":
+                parent.statements.push({ kind: "if", then: closed.statements, otherwise: null, line: 0, thenEndLine: 0, otherwiseEndLine: 0 });
+                break;
+            case "otherwise":
+                parent.statements.push({ kind: "if", then: closed.thenStatements, otherwise: closed.statements, line: 0, thenEndLine: 0, otherwiseEndLine: 0 });
+                break;
+            case "while":
+                parent.statements.push({ kind: "while", body: closed.statements, line: 0, endLine: 0 });
+                break;
+        }
+    };
+    const openScope = (kind: ScopeKind): void => {
+        if (scopes.length <= maximumDepth) {
+            scopes.push(createScope(kind));
+        }
     };
 
     for (const operation of operations) {
         const mutable = operation.first % 2 === 0;
         switch (operation.kind) {
             case 0:
-                if (scopes.length <= maximumDepth) {
-                    scopes.push({ bindings: [], statements: [] });
-                }
+                openScope("block");
                 break;
             case 1:
+                openScope("then");
+                break;
+            case 2:
+                openScope("while");
+                break;
+            case 3:
+                if (getCurrentScope().kind === "then") {
+                    const then = scopes.pop() as Scope;
+                    scopes.push(createScope("otherwise", then.statements));
+                }
+                break;
+            case 4:
+            case 5:
                 if (scopes.length > 1) {
                     closeScope();
                 }
                 break;
-            case 2: {
+            case 6: {
                 const ints = listValuesOfType(intType);
                 const value = pick(ints, operation.second) as Expression;
                 declare(mutable, operation.third % 3 === 0 ? { kind: "add", left: value, right: { kind: "literal", value: 1 } } : value, intType);
                 break;
             }
-            case 3: {
+            case 7: {
                 const typed = pick(listPlaces(), operation.second);
                 if (typed) {
                     declare(mutable, { kind: "borrow", access: "read", place: typed.place }, { kind: "reference", access: "read", target: typed.type });
                 }
                 break;
             }
-            case 4: {
+            case 8: {
                 const typed = pick(listWritablePlaces(), operation.second);
                 if (typed) {
                     declare(mutable, { kind: "borrow", access: "write", place: typed.place }, { kind: "reference", access: "write", target: typed.type });
                 }
                 break;
             }
-            case 5: {
+            case 9: {
                 const typed = pick(listPlaces(), operation.second);
                 if (typed) {
                     declare(mutable, { kind: "place", place: typed.place }, typed.type);
                 }
                 break;
             }
-            case 6: {
+            case 10: {
                 const binding = pick(
                     listVisibleBindings().filter((candidate) => candidate.mutable),
                     operation.second,
@@ -133,7 +166,7 @@ function buildProgram(operations: Operation[]): GeneratedProgram {
                 }
                 break;
             }
-            case 7: {
+            case 11: {
                 const typed = pick(
                     listWritablePlaces().filter((candidate) => candidate.place.kind === "dereference"),
                     operation.second,
@@ -162,18 +195,21 @@ function buildProgram(operations: Operation[]): GeneratedProgram {
     const source = formatProgram({ body: getCurrentScope().statements });
 
     // Parsing the printed text gives every statement its real line number.
-    return { program: parseProgram(source), source };
+    return { program: parseProgram(source), source, choices };
 }
 
 export const programArbitrary: fc.Arbitrary<GeneratedProgram> = fc
-    .array(
-        // Without `noBias`, fast-check prefers 0 and 1, which open and close empty blocks.
-        fc.record({
-            kind: fc.noBias(fc.nat({ max: 9 })),
-            first: fc.noBias(fc.nat({ max: 60 })),
-            second: fc.noBias(fc.nat({ max: 60 })),
-            third: fc.noBias(fc.nat({ max: 60 })),
-        }),
-        { minLength: 1, maxLength: 30, size: "max" },
+    .tuple(
+        fc.array(
+            // Without `noBias`, fast-check prefers 0 and 1, which open scopes and leave them empty.
+            fc.record({
+                kind: fc.noBias(fc.nat({ max: 15 })),
+                first: fc.noBias(fc.nat({ max: 60 })),
+                second: fc.noBias(fc.nat({ max: 60 })),
+                third: fc.noBias(fc.nat({ max: 60 })),
+            }),
+            { minLength: 1, maxLength: 30, size: "max" },
+        ),
+        fc.array(fc.boolean(), { maxLength: 24 }),
     )
-    .map(buildProgram);
+    .map(([operations, choices]) => buildProgram(operations, choices));
