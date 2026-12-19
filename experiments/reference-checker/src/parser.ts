@@ -3,7 +3,7 @@ import type { Argument, Arrow, Expression, FunctionDeclaration, Parameter, Place
 type Token = { text: string; kind: "identifier" | "number" | "symbol" | "end"; line: number };
 
 const keywords = new Set(["val", "var", "if", "else", "while", "item", "structure", "moving", "return"]);
-const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")", "?", ":", ",", "^"]);
+const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")", "?", ":", ",", "^", "<", ">"]);
 
 function tokenize(source: string): Token[] {
     const tokens: Token[] = [];
@@ -105,6 +105,14 @@ export function parseProgram(source: string): Program {
             expectSymbol(")");
 
             return inner;
+        }
+        if (token.kind === "identifier" && token.text === "Box" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+            next();
+            expectSymbol("(");
+            const value = parseExpression();
+            expectSymbol(")");
+
+            return { kind: "box", value };
         }
         if (token.kind === "identifier" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
             const callee = expectIdentifier().text;
@@ -227,6 +235,13 @@ export function parseProgram(source: string): Program {
         const name = expectIdentifier().text;
         if (name === "int" || name === "unit") {
             return { kind: name };
+        }
+        if (name === "Box") {
+            expectSymbol("<");
+            const target = parseType();
+            expectSymbol(">");
+
+            return { kind: "box", target };
         }
 
         return { kind: "structure", name };

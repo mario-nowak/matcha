@@ -18,13 +18,16 @@ export function isMovingType(type: Type, structures: Structures): boolean {
         return structures.get(type.name)?.moving ?? false;
     }
 
-    return false;
+    return type.kind === "box";
 }
 
 // The paths inside a value of this type that hold references, relative to the value. "" is the value itself.
 export function listReferencePaths(type: Type, structures: Structures, prefix = ""): string[] {
     if (type.kind === "reference") {
         return [prefix];
+    }
+    if (type.kind === "box") {
+        return listReferencePaths(type.target, structures, prefix === "" ? "box" : `${prefix}.box`);
     }
     if (type.kind !== "structure") {
         return [];
@@ -76,7 +79,7 @@ export function checkTypes(program: Program): TypeResult {
 
             return fieldType;
         }
-        if (inner.kind !== "reference") {
+        if (inner.kind !== "reference" && inner.kind !== "box") {
             throw new TypeError(line, `cannot follow a value of type ${formatType(inner)}`);
         }
 
@@ -120,6 +123,8 @@ export function checkTypes(program: Program): TypeResult {
 
                 return { kind: "structure", name: declaration.name };
             }
+            case "box":
+                return { kind: "box", target: getExpressionType(expression.value, line) };
             case "call": {
                 const callee = functions.get(expression.callee);
                 if (!callee) {
@@ -166,7 +171,10 @@ export function checkTypes(program: Program): TypeResult {
         let type = parameter.type;
         let followsReference = false;
         for (const [index, segment] of segments.entries()) {
-            if (segment === "*") {
+            if (segment === "*" && type.kind === "box") {
+                // The value in a box belongs to the box. Following it does not leave the parameter.
+                type = type.target;
+            } else if (segment === "*") {
                 if (type.kind === "reference") {
                     type = type.target;
                 } else if (type.kind !== "structure" || index !== segments.length - 1) {
@@ -231,7 +239,7 @@ export function checkTypes(program: Program): TypeResult {
             scopes.push(new Set());
             for (const parameter of declaration.parameters) {
                 checkTypeExists(parameter.type, declaration.line);
-                if (!parameter.owned && parameter.type.kind === "structure" && isMovingType(parameter.type, structures)) {
+                if (!parameter.owned && parameter.type.kind !== "reference" && isMovingType(parameter.type, structures)) {
                     throw new TypeError(declaration.line, `R3: the moving parameter '${parameter.name}' needs '^'`);
                 }
                 declareName(parameter.name, { type: parameter.type, mutable: false, line: declaration.line });
@@ -248,7 +256,7 @@ export function checkTypes(program: Program): TypeResult {
     };
 
     const checkTypeExists = (type: Type, line: number): void => {
-        if (type.kind === "reference") {
+        if (type.kind === "reference" || type.kind === "box") {
             checkTypeExists(type.target, line);
         } else if (type.kind === "structure" && !structures.has(type.name)) {
             throw new TypeError(line, `unknown structure '${type.name}'`);

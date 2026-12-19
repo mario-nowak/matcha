@@ -82,3 +82,17 @@ The rules come from `docs/feature-designs/value-semantics/learning-matcha-system
 - **R23. Calls read their arguments.** A call may read every value that its arguments reach, so it counts as a use of all of them (R6).
 - **R24. Arrows mean "into".** A reference may point anywhere within the place that an arrow names. When it is followed, the target narrows to the places inside it that have the referenced type.
 - **R3, for parameters.** A by-value parameter of a moving structure needs `^`. A `&` parameter takes a write reference, which the call moves (R4). To keep the write reference, pass a reborrow: `moveRight(&writer.*)`.
+
+## Slice 5: heap values with `Box`
+
+### The language of slice 5
+
+1. `Box<T>` owns one value on the heap. In Matcha, `Box` is library code with unsafe code inside. The prototype builds it in, because the rules for its users are the same.
+2. `Box(value)` allocates. `b.*` is the value that the box owns. `*b.*` borrows it, and `b.*.x = 1` writes it.
+3. A box is moving (R3). A structure with a box field must be a `moving structure` (R18). A by-value parameter of a box type needs `^`.
+
+### Rules
+
+- **R25. The value in a box belongs to the box.** The checker treats `b.*` as an inline part of `b`, like a field. So freeing `b` frees its value (R10), and moving or assigning `b` is a write that overlaps every reference into its value (R8, R9).
+- **R26. Writable boxes.** The value in a box can be written exactly when the box can: through a `var`, or behind a write reference.
+- **R27. Assignment drops the old value.** Assigning a new box to `b` drops the old one. This needs no rule of its own: the assignment is a write to `b`, and R8 and R9 already reject it while a reference into the old value is in use.

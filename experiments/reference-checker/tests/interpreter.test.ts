@@ -320,4 +320,136 @@ describe("interpreter", () => {
             expect(result.finalValues).toEqual(new Map([["a", 1]]));
         });
     });
+
+    describe("boxes", () => {
+        const holderItem = "item Holder = moving structure { inner: Box<int>; };";
+
+        it("reports no violations when a box value is written and read through the box", () => {
+            const lines = ["item Point = structure { x: int; y: int; };", "var b = Box(Point { x = 1, y = 2 });", "b.*.x = 5;", "val c = b.*.x;", "val d = b.*.y;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["c", 5], ["d", 2]]));
+        });
+
+        it("reports a use after free when a reference into a box value is followed after the block of the box ends", () => {
+            const lines = ["var a = 1;", "var r = *a;", "{", "    val b = Box(2);", "    r = *b.*;", "}", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 7, message: "line 7: follows a reference to 'box 1 from line 4', which was freed with the box in 'b' at the end of the block on line 6" },
+            ]);
+        });
+
+        it("reports a use after free when a reference made before a box was moved is followed after the block of the new owner ends", () => {
+            const lines = ["var a = 1;", "var r = *a;", "val b = Box(2);", "r = *b.*;", "{", "    val c = b;", "}", "val d = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 8, message: "line 8: follows a reference to 'box 1 from line 3', which was freed with the box in 'c' at the end of the block on line 7" },
+            ]);
+        });
+
+        it("reports no violations when a reference made before a box was moved is followed while the new owner lives", () => {
+            const lines = ["val b = Box(2);", "val r = *b.*;", "val c = b;", "val d = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["d", 2]]));
+        });
+
+        it("reports a use after move and stops when a box is followed after it was moved", () => {
+            const lines = ["val b = Box(1);", "val c = b;", "val d = b.*;", "val e = 2;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-move", line: 3, message: "line 3: follows the box in 'b', which was moved out on line 2" }]);
+            expect(result.finalValues).toEqual(new Map());
+        });
+
+        it("reports a use after move when a box is moved again after it was moved", () => {
+            const lines = ["val b = Box(1);", "val c = b;", "val d = b;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-move", line: 3, message: "line 3: reads the box in 'b', which was moved out on line 2" }]);
+        });
+
+        it("reports a use after move when a box is followed after it was passed to a moving parameter", () => {
+            const lines = ["item consume(^owned: Box<int>): unit = {", "};", "val b = Box(1);", "consume(^b);", "val c = b.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-move", line: 5 }]);
+        });
+
+        it("reports no violations when the caller follows the box that a function returns from its moving parameter", () => {
+            const lines = ["item passOn(^owned: Box<int>): Box<int> = {", "    return owned;", "};", "val b = Box(1);", "val c = passOn(^b);", "val d = c.* + 1;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["d", 2]]));
+        });
+
+        it("reports a use after free when a reference into the old box value is followed after the box is reassigned", () => {
+            const lines = ["var b = Box(1);", "val r = *b.*;", "b = Box(2);", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 4, message: "line 4: follows a reference to 'box 1 from line 1', which was freed with the box in 'b' when 'b' was overwritten on line 3" },
+            ]);
+        });
+
+        it("reports no violations when a box is reassigned after it was moved and then followed", () => {
+            const lines = ["var b = Box(1);", "val c = b;", "b = Box(2);", "val d = b.* + c.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["d", 3]]));
+        });
+
+        it("reports a use after free when a reference into a box in a structure field is followed after the block of the structure ends", () => {
+            const lines = [holderItem, "var a = 1;", "var r = *a;", "{", "    val holder = Holder { inner = Box(3) };", "    r = *holder.inner.*;", "}", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 8, message: "line 8: follows a reference to 'box 1 from line 5', which was freed with the box in 'holder.inner' at the end of the block on line 7" },
+            ]);
+        });
+
+        it("reports no violations when a box moved out of a structure field is followed after the block of the structure ends", () => {
+            const lines = [holderItem, "var a = 1;", "var r = *a;", "var kept = Box(0);", "{", "    val holder = Holder { inner = Box(3) };", "    r = *holder.inner.*;", "    kept = holder.inner;", "}", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["a", 1], ["c", 3]]));
+        });
+
+        it("reports a use after move when a box in a structure field is followed after the whole structure was moved", () => {
+            const lines = [holderItem, "val holder = Holder { inner = Box(3) };", "val moved = holder;", "val c = holder.inner.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-move", line: 4, message: "line 4: follows the box in 'holder.inner', which was moved out on line 3" }]);
+        });
+
+        it("reports a use after free when a reference into a box inside a box is followed after the outer box is dropped", () => {
+            const lines = ["var a = 1;", "var r = *a;", "{", "    val outer = Box(Box(4));", "    r = *outer.*.*;", "}", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 7, message: "line 7: follows a reference to 'box 2 from line 4', which was freed with the box in 'box 1 from line 4' at the end of the block on line 6" },
+            ]);
+        });
+    });
 });

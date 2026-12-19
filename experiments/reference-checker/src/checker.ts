@@ -50,6 +50,18 @@ function isReplacedBy(path: string, definedPath: string | null): boolean {
     return definedPath !== null && isWithinInline(path, definedPath);
 }
 
+// The type one path segment further: `*` follows a reference, `box` enters the value a box owns, anything else is a field.
+function stepType(type: Type, segment: string, structures: Structures): Type {
+    if (segment === "*" && type.kind === "reference") {
+        return type.target;
+    }
+    if (segment === "box" && type.kind === "box") {
+        return type.target;
+    }
+
+    return getFieldType(type, segment, structures) as Type;
+}
+
 function getRoot(path: string): string {
     return path.split(".")[0] as string;
 }
@@ -336,7 +348,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         if (place.kind === "field") {
             return getFieldType(inner, place.field, structures) as Type;
         }
-        if (inner.kind !== "reference") {
+        if (inner.kind !== "reference" && inner.kind !== "box") {
             throw new Error("internal: dereference of a non-reference");
         }
 
@@ -353,16 +365,23 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             return isWritablePath(place.of);
         }
         const innerType = getPlaceType(place.of);
+        if (innerType.kind === "box") {
+            return isWritablePath(place.of);
+        }
 
         return innerType.kind === "reference" && innerType.access === "write" && isWritablePath(place.of);
     };
 
+    // The value in a box can be written exactly when the box can.
     const isWritablePlace = (place: Place): boolean => {
         if (place.kind === "name") {
             return (names.get(place.name) as NameInfo).mutable;
         }
+        if (place.kind === "field" || getPlaceType(place.of).kind === "box") {
+            return isWritablePlace(place.of);
+        }
 
-        return place.kind === "field" ? isWritablePlace(place.of) : isWritablePath(place);
+        return isWritablePath(place);
     };
 
     // R13: every reference on the path is accessed with the mode of the final operation.
@@ -377,6 +396,15 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             return { ...inner, cells: new Set([...inner.cells].map((cell) => `${cell}.${place.field}`)) };
         }
         const inner = resolvePlace(place.of, accessMode);
+        if (getPlaceType(place.of).kind === "box") {
+            // The value in a box is part of the box: following it reads the box like a field, without a holder.
+            for (const cell of inner.cells) {
+                markUse(cell);
+                accessCell(cell, accessMode, inner.via);
+            }
+
+            return { ...inner, cells: new Set([...inner.cells].map((cell) => `${cell}.box`)) };
+        }
         const targets = new Set<string>();
         for (const cell of inner.cells) {
             markUse(cell);
@@ -407,6 +435,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             const visit = (path: string, type: Type): void => {
                 if (isSameType(type, expected)) {
                     followed.add(path);
+                } else if (type.kind === "box") {
+                    visit(`${path}.box`, type.target);
                 } else if (type.kind === "structure") {
                     for (const field of (structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
                         visit(`${path}.${field.name}`, field.type);
@@ -509,6 +539,14 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             }
             case "call":
                 return evaluateCall(expression);
+            case "box": {
+                const value: Value = new Map();
+                for (const [relative, holder] of evaluateExpression(expression.value)) {
+                    value.set(relative === "" ? "box" : `box.${relative}`, holder);
+                }
+
+                return value;
+            }
         }
     };
 
@@ -516,7 +554,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const [root, ...segments] = path.split(".");
         let type = (names.get(root as string) as NameInfo).type;
         for (const segment of segments) {
-            type = segment === "*" ? (type as Extract<Type, { kind: "reference" }>).target : (getFieldType(type, segment, structures) as Type);
+            type = stepType(type, segment, structures);
         }
 
         return type;
@@ -528,6 +566,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const visit = (path: string, type: Type): void => {
             if (isSameType(type, expected)) {
                 narrowed.add(path);
+            } else if (type.kind === "box") {
+                visit(`${path}.box`, type.target);
             } else if (type.kind === "structure") {
                 for (const field of (structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
                     visit(`${path}.${field.name}`, field.type);
@@ -563,9 +603,11 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         let type = parameterTypes.get(root as string) as Type;
         let relative = "";
         let cells = null as Set<string> | null;
-        for (const segment of segments) {
+        for (const rawSegment of segments) {
+            // `.*` on a box enters the value the box owns, which stays inside the argument.
+            const segment = rawSegment === "*" && type.kind === "box" ? "box" : rawSegment;
             if (segment !== "*") {
-                type = getFieldType(type, segment, structures) as Type;
+                type = stepType(type, segment, structures);
                 if (cells === null) {
                     relative = relative === "" ? segment : `${relative}.${segment}`;
                 } else {
@@ -612,7 +654,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     const getTypeAtRelative = (type: Type, relative: string): Type => {
         let current = type;
         for (const segment of relative === "" ? [] : relative.split(".")) {
-            current = getFieldType(current, segment, structures) as Type;
+            current = stepType(current, segment, structures);
         }
 
         return current;
@@ -626,7 +668,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     const getAccessAt = (type: Type, relative: string): LoanKind => {
         let current = type;
         for (const segment of relative === "" ? [] : relative.split(".")) {
-            current = getFieldType(current, segment, structures) as Type;
+            current = stepType(current, segment, structures);
         }
 
         return current.kind === "reference" && current.access === "write" ? "unique" : "shared";
@@ -813,7 +855,10 @@ function resolveArrowInCallee(environment: Environment, path: string): Set<strin
     let type = (environment.names.get(root as string) as NameInfo).type;
     let current = root as string;
     for (const segment of segments) {
-        if (segment !== "*") {
+        if (segment === "*" && type.kind === "box") {
+            type = type.target;
+            current = `${current}.box`;
+        } else if (segment !== "*") {
             type = getFieldType(type, segment, environment.structures) as Type;
             current = `${current}.${segment}`;
         } else if (type.kind === "reference") {
@@ -834,6 +879,8 @@ function createParameterState(environment: Environment, declaration: FunctionDec
         if (type.kind === "reference") {
             holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
             expand(`${path}.*`, type.target);
+        } else if (type.kind === "box") {
+            expand(`${path}.box`, type.target);
         } else if (type.kind === "structure") {
             for (const field of (environment.structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
                 expand(`${path}.${field.name}`, field.type);

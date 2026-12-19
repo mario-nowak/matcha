@@ -93,3 +93,25 @@ Status: done. 1,000,000 generated programs found no hole after the fixes below, 
 ### Result for the design
 
 The core idea holds: a function body is checked once against its signature, and a call uses the signature only. Two parts of the draft had to change: parameter arrows add instead of replace, and a call counts as a use of everything its arguments reach. Both make the checker stricter, never looser.
+
+## Slice 5: heap values with `Box` (2026-12-20)
+
+Status: done. 1,000,000 generated programs found no hole.
+
+### What changed
+
+1. The checker treats the value of box `b` as the inline path `b.box`. Frees, liveness, moves and overlap then work as for fields, with no new mechanism.
+2. The interpreter has a run-time ownership model: a box is a pointer to a heap cell. A move marks the source as moved out, a drop frees the heap cell recursively, and it reports `use-after-move` and `double-free`.
+
+### Checking the test itself
+
+1. Coverage: in 20,000 programs, 2,724 are accepted and use a box. 625 of them borrow into a box, and 1,239 move one.
+2. A planted bug: when the use-after-move check R4 was off, the fuzzer found `f0(^v2); f0(^v2);` after 61 programs.
+
+### Where the checker is stricter than needed
+
+Moving a box while a reference into its value is in use is safe at run time, because the value stays at its heap address. The checker rejects it anyway (R8), because the new owner could drop the box while the reference is still in use. The draft chose this on purpose, as Rust does.
+
+### Holes found
+
+None. Box needed no new rule beyond "the value in a box is an inline part of the box". The slice 1 to 4 rules covered the rest.

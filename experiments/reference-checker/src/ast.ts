@@ -1,6 +1,7 @@
 export type Access = "read" | "write";
 
-export type Type = { kind: "int" } | { kind: "unit" } | { kind: "reference"; access: Access; target: Type } | { kind: "structure"; name: string };
+// `Box<T>` owns one value on the heap. `b.*` is that value. A box moves, and its value is freed with it.
+export type Type = { kind: "int" } | { kind: "unit" } | { kind: "reference"; access: Access; target: Type } | { kind: "structure"; name: string } | { kind: "box"; target: Type };
 
 export type Place = { kind: "name"; name: string } | { kind: "dereference"; of: Place } | { kind: "field"; of: Place; field: string };
 
@@ -10,7 +11,8 @@ export type Expression =
     | { kind: "place"; place: Place }
     | { kind: "borrow"; access: Access; place: Place }
     | { kind: "structure"; typeName: string; fields: { name: string; value: Expression }[] }
-    | { kind: "call"; callee: string; arguments: Argument[] };
+    | { kind: "call"; callee: string; arguments: Argument[] }
+    | { kind: "box"; value: Expression };
 
 // `^place` passes a value to a `^` parameter. For a moving value it is a move.
 export type Argument = { moved: boolean; value: Expression };
@@ -56,6 +58,9 @@ export function isSameType(left: Type, right: Type): boolean {
     if (left.kind === "structure" || right.kind === "structure") {
         return left.kind === "structure" && right.kind === "structure" && left.name === right.name;
     }
+    if (left.kind === "box" || right.kind === "box") {
+        return left.kind === "box" && right.kind === "box" && isSameType(left.target, right.target);
+    }
 
     return left.access === right.access && isSameType(left.target, right.target);
 }
@@ -66,6 +71,9 @@ export function formatType(type: Type): string {
     }
     if (type.kind === "structure") {
         return type.name;
+    }
+    if (type.kind === "box") {
+        return `Box<${formatType(type.target)}>`;
     }
 
     return (type.access === "read" ? "*" : "&") + formatType(type.target);

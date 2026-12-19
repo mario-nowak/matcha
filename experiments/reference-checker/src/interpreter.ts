@@ -1,15 +1,24 @@
 import type { Access, Expression, FunctionDeclaration, Place, Program, Statement } from "./ast.ts";
 
-export type Violation = { kind: "use-after-free" | "shared-write" | "unique-alias"; line: number; message: string };
+export type Violation = { kind: "use-after-free" | "shared-write" | "unique-alias" | "use-after-move" | "double-free"; line: number; message: string };
 
 export type RunResult = { violations: Violation[]; finalValues: Map<string, number> };
 
 // A structure cell holds one sub-cell per field. `path` names the cell, for example `line.from`.
-type Cell = { path: string; container: Cell | null; content: ScalarValue | Map<string, Cell>; freedStep: number | null; freedLine: number | null };
+// `freedReason` completes "freed ...". `movedOutLine` is set when the box in this cell was moved out.
+type Cell = {
+    path: string;
+    container: Cell | null;
+    content: ScalarValue | Map<string, Cell>;
+    freedStep: number | null;
+    freedReason: string | null;
+    movedOutLine: number | null;
+};
 
 type Tag = { id: number; kind: "shared" | "unique"; cell: Cell; parent: Tag | null; createdStep: number; line: number };
 
-type ScalarValue = { kind: "int"; value: number } | { kind: "unit" } | { kind: "reference"; cell: Cell; tag: Tag };
+// A box owns its heap cell. The heap cell has no container, so it never overlaps the cell that holds the box.
+type ScalarValue = { kind: "int"; value: number } | { kind: "unit" } | { kind: "reference"; cell: Cell; tag: Tag } | { kind: "box"; heap: Cell };
 
 type Value = ScalarValue | { kind: "structure"; fields: Map<string, Value> };
 
@@ -19,7 +28,8 @@ type ResolvedPlace = { cell: Cell; via: Tag | null };
 
 type StepViolation = Violation & { step: number };
 
-class UseAfterFree extends Error {}
+// Thrown after a use after free, a use after move or a double free. The run stops there.
+class RunStopped extends Error {}
 
 class RecursionLimit extends Error {}
 
@@ -32,6 +42,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     let stepCounter = 0;
     let choiceIndex = 0;
     let nextTagId = 0;
+    let nextBoxNumber = 1;
     let callDepth = 0;
     const functionsByName = new Map(program.functions.map((declaration) => [declaration.name, declaration]));
     const topLevelCellsByName = new Map<string, Cell>();
@@ -79,13 +90,70 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                 kind: "use-after-free",
                 line,
                 step,
-                message: `line ${line}: follows a reference to '${value.cell.path}', which was freed at the end of the block on line ${value.cell.freedLine}`,
+                message: `line ${line}: follows a reference to '${value.cell.path}', which was freed ${value.cell.freedReason}`,
             });
-            throw new UseAfterFree();
+            throw new RunStopped();
         }
         recordUse(value.tag, step);
 
         return { cell: value.cell, via: value.tag };
+    };
+
+    const stopWithViolation = (kind: Violation["kind"], line: number, message: string): never => {
+        violations.push({ kind, line, step: takeStep(), message: `line ${line}: ${message}` });
+        throw new RunStopped();
+    };
+
+    // A box has no tag, so the heap cell is reached with the tag of the place that holds the box.
+    const followBox = (holder: ResolvedPlace, box: { heap: Cell }, line: number): ResolvedPlace => {
+        if (holder.cell.movedOutLine !== null) {
+            stopWithViolation("use-after-move", line, `follows the box in '${holder.cell.path}', which was moved out on line ${holder.cell.movedOutLine}`);
+        }
+        if (box.heap.freedStep !== null) {
+            stopWithViolation("use-after-free", line, `follows the box in '${holder.cell.path}' to '${box.heap.path}', which was freed ${box.heap.freedReason}`);
+        }
+
+        return { cell: box.heap, via: holder.via };
+    };
+
+    // Reading a value for a binding, an assignment, an argument, a field or a return moves every box in it.
+    const moveCellValue = (cell: Cell, line: number): Value => {
+        if (cell.content instanceof Map) {
+            return { kind: "structure", fields: new Map([...cell.content].map(([field, subCell]) => [field, moveCellValue(subCell, line)])) };
+        }
+        if (cell.content.kind === "box") {
+            if (cell.movedOutLine !== null) {
+                stopWithViolation("use-after-move", line, `reads the box in '${cell.path}', which was moved out on line ${cell.movedOutLine}`);
+            }
+            cell.movedOutLine = line;
+        }
+
+        return cell.content;
+    };
+
+    const freeCell = (cell: Cell, step: number, line: number, reason: string): void => {
+        markFreed(cell, step, reason);
+        dropBoxesIn(cell, step, line, reason);
+    };
+
+    // Drops every box in the cell that was not moved out. A dropped heap cell drops the boxes inside it too.
+    const dropBoxesIn = (cell: Cell, step: number, line: number, reason: string): void => {
+        if (cell.content instanceof Map) {
+            for (const subCell of cell.content.values()) {
+                dropBoxesIn(subCell, step, line, reason);
+            }
+
+            return;
+        }
+        if (cell.content.kind !== "box" || cell.movedOutLine !== null) {
+            return;
+        }
+        const heap = cell.content.heap;
+        if (heap.freedStep !== null) {
+            stopWithViolation("double-free", line, `drops the box in '${cell.path}', but '${heap.path}' was already freed ${heap.freedReason}`);
+        }
+        markFreed(heap, step, `with the box in '${cell.path}' ${reason}`);
+        dropBoxesIn(heap, step, line, reason);
     };
 
     const resolvePlace = (place: Place, mode: Access, line: number): ResolvedPlace => {
@@ -97,8 +165,12 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             return { cell: findSubCell(inner.cell, place.field), via: inner.via };
         }
         recordAccess(inner, mode, line);
+        const pointer = readCellValue(inner.cell);
+        if (pointer.kind === "box") {
+            return followBox(inner, pointer, line);
+        }
 
-        return followReference(readCellValue(inner.cell), line);
+        return followReference(pointer, line);
     };
 
     const createReference = (access: Access, place: Place, line: number): Value => {
@@ -134,12 +206,14 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                 const resolved = resolvePlace(expression.place, "read", line);
                 recordAccess(resolved, "read", line);
 
-                return readCellValue(resolved.cell);
+                return moveCellValue(resolved.cell, line);
             }
             case "borrow":
                 return createReference(expression.access, expression.place, line);
             case "structure":
                 return { kind: "structure", fields: new Map(expression.fields.map((field) => [field.name, evaluate(field.value, line)])) };
+            case "box":
+                return { kind: "box", heap: createCell(`box ${nextBoxNumber++} from line ${line}`, null, evaluate(expression.value, line)) };
             case "call":
                 return callFunction(findFunction(expression.callee), expression.arguments.map((argument) => evaluate(argument.value, line)));
         }
@@ -171,7 +245,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             const freedStep = takeStep();
             const frameNames = [...declaration.parameters.map((parameter) => parameter.name), ...declaration.body.flatMap((inner) => (inner.kind === "declare" ? [inner.name] : []))];
             for (const name of frameNames) {
-                freeCell(findCell(name), freedStep, declaration.endLine);
+                freeCell(findCell(name), freedStep, declaration.endLine, `at the end of the block on line ${declaration.endLine}`);
             }
 
             return result;
@@ -193,6 +267,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                     const value = evaluate(statement.value, statement.line);
                     const target = resolvePlace(statement.target, "write", statement.line);
                     recordAccess(target, "write", statement.line);
+                    dropBoxesIn(target.cell, takeStep(), statement.line, `when '${target.cell.path}' was overwritten on line ${statement.line}`);
                     writeCellValue(target.cell, value);
                     break;
                 }
@@ -223,7 +298,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         const freedStep = takeStep();
         for (const inner of body) {
             if (inner.kind === "declare") {
-                freeCell(findCell(inner.name), freedStep, endLine);
+                freeCell(findCell(inner.name), freedStep, endLine, `at the end of the block on line ${endLine}`);
             }
         }
     };
@@ -231,7 +306,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     try {
         execute(program.body);
     } catch (error) {
-        if (!(error instanceof UseAfterFree) && !(error instanceof RecursionLimit)) {
+        if (!(error instanceof RunStopped) && !(error instanceof RecursionLimit)) {
             throw error;
         }
     }
@@ -289,7 +364,7 @@ function findIntervalViolations(tags: Tag[], lastUseStepByTag: Map<Tag, number>,
 }
 
 function createCell(path: string, container: Cell | null, value: Value): Cell {
-    const cell: Cell = { path, container, content: new Map(), freedStep: null, freedLine: null };
+    const cell: Cell = { path, container, content: new Map(), freedStep: null, freedReason: null, movedOutLine: null };
     if (value.kind === "structure") {
         for (const [field, fieldValue] of value.fields) {
             (cell.content as Map<string, Cell>).set(field, createCell(`${path}.${field}`, cell, fieldValue));
@@ -310,7 +385,7 @@ function findSubCell(cell: Cell, field: string): Cell {
     return subCell;
 }
 
-// References inside a structure are copied as pointers: same cell, same tag.
+// References inside a structure are copied as pointers: same cell, same tag. Boxes are not moved.
 function readCellValue(cell: Cell): Value {
     if (!(cell.content instanceof Map)) {
         return cell.content;
@@ -326,6 +401,7 @@ function writeCellValue(cell: Cell, value: Value): void {
             throw new Error(`cannot write a structure into '${cell.path}'`);
         }
         cell.content = value;
+        cell.movedOutLine = null;
 
         return;
     }
@@ -337,12 +413,12 @@ function writeCellValue(cell: Cell, value: Value): void {
     }
 }
 
-function freeCell(cell: Cell, step: number, line: number): void {
+function markFreed(cell: Cell, step: number, reason: string): void {
     cell.freedStep = step;
-    cell.freedLine = line;
+    cell.freedReason = reason;
     if (cell.content instanceof Map) {
         for (const subCell of cell.content.values()) {
-            freeCell(subCell, step, line);
+            markFreed(subCell, step, reason);
         }
     }
 }

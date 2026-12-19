@@ -23,6 +23,8 @@ export function formatExpression(expression: Expression): string {
             return (expression.access === "read" ? "*" : "&") + formatPlace(expression.place);
         case "structure":
             return `${expression.typeName} { ${expression.fields.map((field) => `${field.name} = ${formatExpression(field.value)}`).join(", ")} }`;
+        case "box":
+            return `Box(${formatExpression(expression.value)})`;
         case "call":
             return `${expression.callee}(${expression.arguments.map((argument) => (argument.moved ? "^" : "") + formatExpression(argument.value)).join(", ")})`;
     }
