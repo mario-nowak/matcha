@@ -1,0 +1,33 @@
+# Rules
+
+The rules come from `docs/feature-designs/value-semantics/learning-matcha-systems-draft2.mt`. Each check in the checker names the rule it applies. A later slice adds rules. It never renumbers them.
+
+## Slice 1: locals, references, and blocks
+
+### The language of slice 1
+
+1. Types: `int`, `*T` (read reference), and `&T` (write reference). `T` can be a reference type, so `**int` is valid.
+2. Statements:
+   - `val name = expression;` binds a value that never changes.
+   - `var name = expression;` binds a place that can change.
+   - `name = expression;` assigns a new value to a `var`.
+   - `place.* = expression;` writes through a `&` reference.
+   - `{ statements }` is a block.
+3. Expressions: an integer literal, `a + b`, a place, `*place`, and `&place`.
+4. Places: a name, or `place.*`.
+
+### Rules
+
+- **R1. Scope.** A local is freed at the end of the block that declares it.
+- **R2. Write capability.** `&place` needs a place that can be written: a `var`, or `reference.*` where `reference` is a `&` reference. `place.* = expression` needs `place` to hold a `&` reference. Every reference on the path must be a `&` reference, so `&p.*.*` is an error when `p` is a `*` reference.
+- **R3. Copy and move.** An assignment or binding copies an `int` and a `*` reference. It moves a `&` reference, and the source is consumed. A `&` reference cannot be moved out of a place behind a reference, such as `p.*`.
+- **R4. Use after move.** A consumed name cannot be used again, unless an assignment gives it a new value first.
+- **R5. Arrows.** `*place` and `&place` create a reference with an arrow into `place`. A copy of a reference takes over the arrow of its source. It does not point at the source.
+- **R6. In use.** A reference is in use from its creation to the last read of its value. Reads count in evaluation order, also later in the same statement, and also through references created later, as in `second.*.*` where `second = *first`.
+- **R7. Chains.** A reference in use keeps every place in use that it can reach through arrows.
+- **R8. Read lock.** While a `*` reference into a place is in use, the place cannot be written, borrowed with `&`, moved, or freed. A move counts as a write.
+- **R9. Write lock.** While a `&` reference into a place is in use, the place cannot be used through any other name: not read, written, borrowed, or freed.
+- **R10. Free.** A place cannot be freed while a reference into it is in use. The error is reported at the later use of the reference.
+- **R11. Reassignment.** An assignment to a `var` that holds a reference replaces its arrow.
+- **R12. Overlap.** Two places overlap if one is the other, or one is reached from the other with `.*`. A lock on a place also covers the places that overlap it.
+- **R13. Writing through a path.** A write through `p.*`, or `&p.*`, counts as a write to `p` too. A read through `p.*` counts as a read of `p`. Otherwise a reader of `p` could see the value behind `p` change.

@@ -1,0 +1,14 @@
+{
+  "name": "reference-checker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.1",
+    "typescript": "^7.1.2",
+    "vitest": "^4.1.12"
+  }
+}

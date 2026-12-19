@@ -1,0 +1,153 @@
+import type { Expression, Place, Program, Statement } from "./ast.ts";
+
+type Token = { text: string; kind: "identifier" | "number" | "symbol" | "end"; line: number };
+
+const keywords = new Set(["val", "var"]);
+const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")"]);
+
+function tokenize(source: string): Token[] {
+    const tokens: Token[] = [];
+    let line = 1;
+    let index = 0;
+    while (index < source.length) {
+        const character = source[index] as string;
+        if (character === "\n") {
+            line += 1;
+            index += 1;
+        } else if (/\s/.test(character)) {
+            index += 1;
+        } else if (source.startsWith("//", index)) {
+            while (index < source.length && source[index] !== "\n") {
+                index += 1;
+            }
+        } else if (/[0-9]/.test(character)) {
+            const start = index;
+            while (index < source.length && /[0-9]/.test(source[index] as string)) {
+                index += 1;
+            }
+            tokens.push({ text: source.slice(start, index), kind: "number", line });
+        } else if (/[A-Za-z_]/.test(character)) {
+            const start = index;
+            while (index < source.length && /[A-Za-z0-9_]/.test(source[index] as string)) {
+                index += 1;
+            }
+            tokens.push({ text: source.slice(start, index), kind: "identifier", line });
+        } else if (symbols.has(character)) {
+            tokens.push({ text: character, kind: "symbol", line });
+            index += 1;
+        } else {
+            throw new Error(`line ${line}: unexpected character '${character}'`);
+        }
+    }
+    tokens.push({ text: "", kind: "end", line });
+
+    return tokens;
+}
+
+export function parseProgram(source: string): Program {
+    const tokens = tokenize(source);
+    let position = 0;
+
+    const peek = (): Token => tokens[position] as Token;
+    const next = (): Token => tokens[position++] as Token;
+    const isSymbol = (text: string): boolean => peek().kind === "symbol" && peek().text === text;
+    const expectSymbol = (text: string): Token => {
+        const token = next();
+        if (token.kind !== "symbol" || token.text !== text) {
+            throw new Error(`line ${token.line}: expected '${text}', found '${token.text}'`);
+        }
+
+        return token;
+    };
+    const expectIdentifier = (): Token => {
+        const token = next();
+        if (token.kind !== "identifier" || keywords.has(token.text)) {
+            throw new Error(`line ${token.line}: expected a name, found '${token.text}'`);
+        }
+
+        return token;
+    };
+
+    const parsePlace = (): Place => {
+        let place: Place = { kind: "name", name: expectIdentifier().text };
+        while (isSymbol(".")) {
+            next();
+            expectSymbol("*");
+            place = { kind: "dereference", of: place };
+        }
+
+        return place;
+    };
+
+    const parseTerm = (): Expression => {
+        const token = peek();
+        if (token.kind === "number") {
+            next();
+
+            return { kind: "literal", value: Number(token.text) };
+        }
+        if (isSymbol("*") || isSymbol("&")) {
+            next();
+
+            return { kind: "borrow", access: token.text === "*" ? "read" : "write", place: parsePlace() };
+        }
+        if (isSymbol("(")) {
+            next();
+            const inner = parseExpression();
+            expectSymbol(")");
+
+            return inner;
+        }
+
+        return { kind: "place", place: parsePlace() };
+    };
+
+    const parseExpression = (): Expression => {
+        let expression = parseTerm();
+        while (isSymbol("+")) {
+            next();
+            expression = { kind: "add", left: expression, right: parseTerm() };
+        }
+
+        return expression;
+    };
+
+    const parseStatement = (): Statement => {
+        const token = peek();
+        if (isSymbol("{")) {
+            next();
+            const body: Statement[] = [];
+            while (!isSymbol("}")) {
+                if (peek().kind === "end") {
+                    throw new Error(`line ${token.line}: block is not closed`);
+                }
+                body.push(parseStatement());
+            }
+            const end = expectSymbol("}");
+
+            return { kind: "block", body, line: token.line, endLine: end.line };
+        }
+        if (token.kind === "identifier" && keywords.has(token.text)) {
+            next();
+            const name = expectIdentifier().text;
+            expectSymbol("=");
+            const value = parseExpression();
+            expectSymbol(";");
+
+            return { kind: "declare", mutable: token.text === "var", name, value, line: token.line };
+        }
+        const target = parsePlace();
+        expectSymbol("=");
+        const value = parseExpression();
+        expectSymbol(";");
+
+        return { kind: "assign", target, value, line: token.line };
+    };
+
+    const body: Statement[] = [];
+    while (peek().kind !== "end") {
+        body.push(parseStatement());
+    }
+
+    return { body };
+}

@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import fc from "fast-check";
+import { checkProgram } from "../src/checker.ts";
+import { interpret } from "../src/interpreter.ts";
+import { programArbitrary } from "../src/generator.ts";
+
+declare const process: { env: Record<string, string | undefined> };
+
+const runCount = Number(process.env.FUZZ_RUNS ?? 2000);
+
+describe("checker against interpreter", () => {
+    it("finds no run-time violation when running any program the checker accepts", () => {
+        fc.assert(
+            fc.property(programArbitrary, ({ program, source }) => {
+                const verdict = checkProgram(program);
+                if (!verdict.accepted) {
+                    return;
+                }
+                const violations = interpret(program).violations;
+                if (violations.length > 0) {
+                    throw new Error(`hole: the checker accepts a program that breaks at run time\n${source}\n${violations.map((violation) => violation.message).join("\n")}`);
+                }
+            }),
+            { numRuns: runCount },
+        );
+
+        expect(true).toBe(true);
+    });
+});
