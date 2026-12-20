@@ -49,7 +49,18 @@ Decided on 2026-12-20: a hybrid restart.
 - the reference checker on the MIR, ported from `experiments/reference-checker`
 - LLVM emission from the MIR, with explicit memory and no GC from the start
 
-**How the old compiler is retired.** It keeps working next to the new one until the new one passes the e2e tests that still apply. Tests that rely on identity semantics are rewritten or deleted.
+## How: a fork in the pipeline
+
+The new compiler is a second path in the same pipeline, not a separate project.
+
+1. **The fork point.** `src/compiler/pipeline.zig` gets a second path after the module loader. Both paths share the lexer, the parser, the AST and the module loader. The new path then runs new semantic analysis, then the MIR, then the checker, then new LLVM emission.
+2. **Choosing a path.** A flag such as `matcha build --next` chooses the new path. The old code stays untouched and keeps working.
+3. **New syntax in the shared front end.** The parser learns references, generics and closures. Zig switches must cover every node kind, so each old pass gets one branch per new kind that reports "not supported in the old compiler".
+4. **Tests know their path.** The same code means different things on the two paths. For example, `val alias = original` aliases on the old path and copies on the new one. So every e2e test and example program says which path it belongs to.
+5. **Name resolution.** Try to share the old resolver first. Fork it only when closures or generics need a different one.
+6. **The end.** The old path is deleted once the new path passes every e2e test that still applies. Tests that rely on identity semantics are rewritten or deleted.
+
+The language surface is still small, with about 31 node kinds, so the cost of the fork stays low.
 
 ## Stages
 
