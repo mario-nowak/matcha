@@ -20,7 +20,7 @@ A throwaway prototype that tests whether the reference rules in `docs/feature-de
 
 ## Slices
 
-Each slice goes through the whole loop before the next one starts. A slice is done when 1,000,000 generated programs find no hole. All eight are done. `FINDINGS.md` starts with a summary.
+Each slice goes through the whole loop before the next one starts. A slice is done when 1,000,000 generated programs find no hole. All thirteen are done. `FINDINGS.md` starts with a summary.
 
 1. Locals, `*`, `&`, blocks, and the lock rule
 2. Branches and loops
@@ -30,6 +30,11 @@ Each slice goes through the whole loop before the next one starts. A slice is do
 6. Slices and lists, and `[_]`
 7. Closures
 8. Generics
+9. Explicit frees, files, `defer`, `drain` and `replace`
+10. Arenas and `new` arrows
+11. Early exits, `fail`, `try` and `errdefer`
+12. Unions and `match`
+13. Recursion
 
 ## Use
 
@@ -70,6 +75,8 @@ npm run fuzz
 ```bash
 FUZZ_RUNS=20000 npm run fuzz
 ```
+
+`FUZZ_ARENAS=0` leaves out the arena operations of slice 10. `FUZZ_SLICES=11` (or 12) leaves out the later slices.
 
 A failure prints the shrunk program, the `?` choices and the interpreter's error.
 

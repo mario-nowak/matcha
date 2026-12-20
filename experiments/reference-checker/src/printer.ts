@@ -35,6 +35,20 @@ export function formatExpression(expression: Expression): string {
             return formatClosure(expression);
         case "call":
             return `${expression.callee}(${expression.arguments.map((argument) => (argument.moved ? "^" : "") + formatExpression(argument.value)).join(", ")})`;
+        case "open":
+            return "open()";
+        case "size":
+            return `size(${formatPlace(expression.place)})`;
+        case "replace":
+            return `replace(&${formatPlace(expression.place)}, ${formatExpression(expression.value)})`;
+        case "arena":
+            return "Arena()";
+        case "create":
+            return `${expression.access === "read" ? "create" : "createMutable"}(${formatPlace(expression.arena)}, ${formatExpression(expression.value)})`;
+        case "variant":
+            return `${expression.typeName}.${expression.caseName}(${formatExpression(expression.value)})`;
+        case "try":
+            return `try ${formatExpression(expression.call)}`;
     }
 }
 
@@ -88,8 +102,30 @@ function formatStatements(statements: Statement[], indent: string, lines: string
                 lines.push(`${indent}append(${formatPlace(statement.list)}, ${formatExpression(statement.value)});`);
                 break;
             case "for":
-                lines.push(`${indent}for ${statement.binding} in ${formatExpression(statement.iterable)} {`);
+                lines.push(`${indent}for ${statement.binding} in ${statement.drain ? `drain(${formatExpression(statement.iterable)})` : formatExpression(statement.iterable)} {`);
                 formatStatements(statement.body, `${indent}    `, lines);
+                lines.push(`${indent}}`);
+                break;
+            case "free":
+            case "close":
+                lines.push(`${indent}${statement.kind}(${statement.name});`);
+                break;
+            case "defer":
+                lines.push(`${indent}${statement.onError ? "errdefer" : "defer"} ${statement.statement.kind}(${statement.statement.name});`);
+                break;
+            case "return":
+                lines.push(`${indent}return${statement.value ? ` ${formatExpression(statement.value)}` : ""};`);
+                break;
+            case "fail":
+                lines.push(`${indent}fail;`);
+                break;
+            case "match":
+                lines.push(`${indent}match ${statement.access === "write" ? "&" : ""}${formatPlace(statement.place)} {`);
+                for (const arm of statement.arms) {
+                    lines.push(`${indent}    ${arm.caseName}(${arm.binding}) => {`);
+                    formatStatements(arm.body, `${indent}        `, lines);
+                    lines.push(`${indent}    }`);
+                }
                 lines.push(`${indent}}`);
                 break;
         }
@@ -100,17 +136,18 @@ export function formatArrows(arrows: Arrow[]): string {
     if (arrows.length === 0) {
         return "";
     }
+    const formatTarget = (arrow: Arrow): string => `${arrow.fresh ? "new " : ""}${arrow.path}`;
     if (arrows.every((arrow) => arrow.field === null)) {
-        return ` -> ${arrows.map((arrow) => arrow.path).join(", ")}`;
+        return ` -> ${arrows.map(formatTarget).join(", ")}`;
     }
 
-    return ` { ${arrows.map((arrow) => `${arrow.field} -> ${arrow.path}`).join(", ")} }`;
+    return ` { ${arrows.map((arrow) => `${arrow.field} -> ${formatTarget(arrow)}`).join(", ")} }`;
 }
 
 function formatFunction(declaration: FunctionDeclaration, lines: string[]): void {
     const parameters = declaration.parameters.map((parameter) => `${parameter.owned ? "^" : ""}${parameter.name}: ${formatType(parameter.type)}${formatArrows(parameter.arrows)}`);
     const typeParameters = declaration.typeParameters.length === 0 ? "" : `<${declaration.typeParameters.map((parameter) => (parameter.copyable ? `${parameter.name}: Copyable` : parameter.name)).join(", ")}>`;
-    lines.push(`item ${declaration.name}${typeParameters}(${parameters.join(", ")}): ${formatType(declaration.resultType)}${formatArrows(declaration.resultArrows)} = {`);
+    lines.push(`item ${declaration.name}${typeParameters}(${parameters.join(", ")}): ${formatType(declaration.resultType)}${formatArrows(declaration.resultArrows)}${declaration.fallible ? " !" : ""} = {`);
     formatStatements(declaration.body, "    ", lines);
     if (declaration.result) {
         lines.push(`    return ${formatExpression(declaration.result)};`);
@@ -119,10 +156,10 @@ function formatFunction(declaration: FunctionDeclaration, lines: string[]): void
 }
 
 export function formatProgram(program: Program): string {
-    const lines: string[] = [];
+    const lines: string[] = program.explicitFrees ? ["explicit frees;"] : [];
     for (const structure of program.structures) {
-        const fields = structure.fields.map((field) => `${field.name}: ${formatType(field.type)};`).join(" ");
-        lines.push(`item ${structure.name} = ${structure.moving ? "moving " : ""}structure { ${fields} };`);
+        const fields = structure.union ? structure.fields.map((field) => `${field.name}: ${formatType(field.type)}`).join(", ") : structure.fields.map((field) => `${field.name}: ${formatType(field.type)};`).join(" ");
+        lines.push(`item ${structure.name} = ${structure.moving ? "moving " : ""}${structure.union ? "union" : "structure"} { ${fields} };`);
     }
     for (const declaration of program.functions) {
         formatFunction(declaration, lines);

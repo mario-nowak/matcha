@@ -1,16 +1,19 @@
 import type { Access, Expression, FunctionDeclaration, Place, Program, Statement } from "./ast.ts";
 import { findCaptures, type CaptureMode } from "./types.ts";
 
-export type Violation = { kind: "use-after-free" | "shared-write" | "unique-alias" | "use-after-move" | "double-free"; line: number; message: string };
+// `leak`: memory or an open file loses its last owner without being freed or closed.
+export type Violation = { kind: "use-after-free" | "shared-write" | "unique-alias" | "use-after-move" | "double-free" | "leak"; line: number; message: string };
 
 export type RunResult = { violations: Violation[]; finalValues: Map<string, number> };
 
 // A structure cell holds one sub-cell per field. `path` names the cell, for example `line.from`.
+// A union cell (`isUnion`) holds one sub-cell, named after the active case: the payload.
 // `freedReason` completes "freed ...". `movedOutLine` is set when the box in this cell was moved out.
 type Cell = {
     path: string;
     container: Cell | null;
     content: ScalarValue | Map<string, Cell>;
+    isUnion: boolean;
     freedStep: number | null;
     freedReason: string | null;
     movedOutLine: number | null;
@@ -22,6 +25,8 @@ type Tag = { id: number; kind: "shared" | "unique"; cell: Cell; parent: Tag | nu
 // A list owns its buffer cell in the same way. The buffer's sub-cells are the elements.
 // A slice remembers the buffer and its element cells from when it was created. Its tag is on the buffer.
 // A closure keeps its captures from when it was created. Like a box heap, a cell it owns has no container.
+// A file owns a handle cell. Closing the file frees the handle.
+// An arena owns a region cell. The region's sub-cells are the values created in it, so freeing the region frees them all.
 type ScalarValue =
     | { kind: "int"; value: number }
     | { kind: "unit" }
@@ -29,14 +34,16 @@ type ScalarValue =
     | { kind: "box"; heap: Cell }
     | { kind: "list"; buffer: Cell }
     | { kind: "slice"; buffer: Cell; elements: Cell[]; tag: Tag }
-    | { kind: "closure"; code: ClosureExpression; captures: Capture[]; writes: boolean };
+    | { kind: "closure"; code: ClosureExpression; captures: Capture[]; writes: boolean }
+    | { kind: "file"; handle: Cell }
+    | { kind: "arena"; region: Cell };
 
 type ClosureExpression = Extract<Expression, { kind: "closure" }>;
 
 // A `read` or `write` capture has a tag on the captured cell. A `move` capture has no tag: the closure owns its cell.
 type Capture = { name: string; mode: CaptureMode; cell: Cell; tag: Tag | null };
 
-type Value = ScalarValue | { kind: "structure"; fields: Map<string, Value> };
+type Value = ScalarValue | { kind: "structure"; fields: Map<string, Value> } | { kind: "union"; caseName: string; payload: Value };
 
 type MemoryAccess = { step: number; cell: Cell; mode: Access; via: Tag | null; line: number };
 
@@ -47,10 +54,35 @@ type Binding = ResolvedPlace & { captured: boolean };
 
 type StepViolation = Violation & { step: number };
 
+type ReleaseStatement = Extract<Statement, { kind: "free" | "close" }>;
+
+type DeferredRelease = { statement: ReleaseStatement; onError: boolean };
+
+// The cells that die at the end of a block, an iteration, a call or the program, and the statements deferred to that end.
+type Scope = { cells: Cell[]; deferred: DeferredRelease[] };
+
+type MatchStatement = Extract<Statement, { kind: "match" }>;
+
 // Thrown after a use after free, a use after move or a double free. The run stops there.
 class RunStopped extends Error {}
 
 class RecursionLimit extends Error {}
+
+// Thrown by `return` and by an error (`fail;` or a failing call). Each block it leaves runs its deferred statements and ends its names.
+// A `return` stops at its function. An error goes on to the caller, and at the top level it ends the program.
+class ExitSignal {
+    readonly kind: "return" | "error";
+    readonly line: number;
+    readonly value: Value;
+
+    constructor(kind: "return" | "error", line: number, value: Value) {
+        this.kind = kind;
+        this.line = line;
+        this.value = value;
+    }
+}
+
+const unitValue: Value = { kind: "unit" };
 
 // An index out of range stops the run without a violation.
 class BoundsPanic extends Error {}
@@ -66,7 +98,12 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     let nextTagId = 0;
     let nextBoxNumber = 1;
     let nextBufferNumber = 1;
+    let nextFileNumber = 1;
+    let nextArenaNumber = 1;
     let callDepth = 0;
+    // In explicit mode, memory that loses its owner leaks. In automatic mode, it is freed.
+    const freesAutomatically = !program.explicitFrees;
+    let currentScope: Scope = { cells: [], deferred: [] };
     const functionsByName = new Map(program.functions.map((declaration) => [declaration.name, declaration]));
     const topLevelBindingsByName = new Map<string, Binding>();
     // Each call gets fresh cells for its parameters and locals. Function bodies see only their own frame.
@@ -147,8 +184,16 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
 
     // Reading a value for a binding, an assignment, an argument, a field or a return moves every box in it.
     const moveCellValue = (cell: Cell, line: number): Value => {
+        if (cell.isUnion) {
+            const [caseName, payloadCell] = findPayload(cell);
+
+            return { kind: "union", caseName, payload: moveCellValue(payloadCell, line) };
+        }
         if (cell.content instanceof Map) {
             return { kind: "structure", fields: new Map([...cell.content].map(([field, subCell]) => [field, moveCellValue(subCell, line)])) };
+        }
+        if (cell.content.kind === "file") {
+            stopIfFileClosed(cell, cell.content, "reads", line);
         }
         if (getOwnedCells(cell.content).length > 0) {
             if (cell.movedOutLine !== null) {
@@ -160,16 +205,22 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         return cell.content;
     };
 
-    const freeCell = (cell: Cell, step: number, line: number, reason: string): void => {
+    // The stack cell of a name dies with its scope in both modes. What it still owns is released.
+    const endCell = (cell: Cell, step: number, line: number, reason: string): void => {
         markFreed(cell, step, reason);
-        dropBoxesIn(cell, step, line, reason);
+        releaseOwnedCells(cell, step, line, reason, freesAutomatically);
     };
 
-    // Drops every box, list and owning closure in the cell that was not moved out. A dropped owned cell drops what it owns too.
-    const dropBoxesIn = (cell: Cell, step: number, line: number, reason: string): void => {
+    const reportLeak = (line: number, step: number, message: string): void => {
+        violations.push({ kind: "leak", line, step, message: `line ${line}: ${message}` });
+    };
+
+    // Releases every box, list, owning closure, arena and file in the cell that was not moved out.
+    // `freesMemory`: owned memory is freed, recursively. Otherwise it leaks. An open file is never closed here, so it leaks.
+    const releaseOwnedCells = (cell: Cell, step: number, line: number, reason: string, freesMemory: boolean): void => {
         if (cell.content instanceof Map) {
             for (const subCell of cell.content.values()) {
-                dropBoxesIn(subCell, step, line, reason);
+                releaseOwnedCells(subCell, step, line, reason, freesMemory);
             }
 
             return;
@@ -177,13 +228,193 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         if (cell.movedOutLine !== null) {
             return;
         }
-        for (const owned of getOwnedCells(cell.content)) {
-            if (owned.freedStep !== null) {
-                stopWithViolation("double-free", line, `drops the ${cell.content.kind} in '${cell.path}', but '${owned.path}' was already freed ${owned.freedReason}`);
+        const content = cell.content;
+        if (content.kind === "file") {
+            if (content.handle.freedStep === null) {
+                reportLeak(line, step, `the file '${content.handle.path}' in '${cell.path}' is still open ${reason}`);
             }
-            markFreed(owned, step, `with the ${cell.content.kind} in '${cell.path}' ${reason}`);
-            dropBoxesIn(owned, step, line, reason);
+
+            return;
         }
+        for (const owned of getOwnedCells(content)) {
+            if (!freesMemory) {
+                reportLeak(line, step, `'${cell.path}' still owns '${owned.path}' ${reason}`);
+                continue;
+            }
+            if (owned.freedStep !== null) {
+                stopWithViolation("double-free", line, `drops the ${content.kind} in '${cell.path}', but '${owned.path}' was already freed ${owned.freedReason}`);
+            }
+            markFreed(owned, step, `with the ${content.kind} in '${cell.path}' ${reason}`);
+            releaseOwnedCells(owned, step, line, reason, true);
+        }
+    };
+
+    // A value that no cell holds, such as the result of an expression statement, is released through a temporary cell.
+    const releaseValue = (value: Value, path: string, line: number, reason: string, freesMemory: boolean): void => {
+        releaseOwnedCells(createCell(path, null, value), takeStep(), line, reason, freesMemory);
+    };
+
+    // The deferred statements run in reverse order, then the cells die. `errdefer` statements run only when an error leaves the scope.
+    const endScope = (scope: Scope, isError: boolean, line: number, reason: string): void => {
+        for (const deferred of [...scope.deferred].reverse()) {
+            if (isError || !deferred.onError) {
+                executeRelease(deferred.statement);
+            }
+        }
+        const step = takeStep();
+        for (const cell of scope.cells) {
+            endCell(cell, step, line, reason);
+        }
+    };
+
+    // Runs a block, an iteration, a call body or the program body, then ends it.
+    // A `return` or an error that leaves the scope ends it at the line of the exit.
+    const runScope = <T>(cells: Cell[], line: number, reason: string, run: () => T): T => {
+        const outerScope = currentScope;
+        const scope: Scope = { cells: [...cells], deferred: [] };
+        currentScope = scope;
+        try {
+            let result: T;
+            try {
+                result = run();
+            } catch (error) {
+                if (error instanceof ExitSignal) {
+                    endScope(scope, error.kind === "error", error.line, describeExit(error));
+                }
+                throw error;
+            }
+            endScope(scope, false, line, reason);
+
+            return result;
+        } finally {
+            currentScope = outerScope;
+        }
+    };
+
+    const describeExit = (exit: ExitSignal): string => (exit.kind === "return" ? `at the return on line ${exit.line}` : `at the error on line ${exit.line}`);
+
+    // Values that an expression already evaluated die when a later part of it fails, before any enclosing block ends.
+    const releaseOnError = <T>(values: Value[], line: number, run: () => T): T => {
+        try {
+            return run();
+        } catch (error) {
+            if (error instanceof ExitSignal) {
+                for (const value of values) {
+                    releaseValue(value, `a temporary on line ${line}`, error.line, describeExit(error), freesAutomatically);
+                }
+            }
+            throw error;
+        }
+    };
+
+    const evaluateInOrder = (expressions: Expression[], line: number): Value[] => {
+        const values: Value[] = [];
+        for (const expression of expressions) {
+            values.push(releaseOnError(values, line, () => evaluate(expression, line)));
+        }
+
+        return values;
+    };
+
+    // A failed call fails its caller at the line of the call.
+    const callAt = (line: number, call: () => Value): Value => {
+        try {
+            return call();
+        } catch (error) {
+            if (error instanceof ExitSignal && error.kind === "error") {
+                throw new ExitSignal("error", line, unitValue);
+            }
+            throw error;
+        }
+    };
+
+    // A `return` stops at the function whose body it leaves.
+    const runFunctionBody = (run: () => Value): Value => {
+        try {
+            return run();
+        } catch (error) {
+            if (error instanceof ExitSignal && error.kind === "return") {
+                return error.value;
+            }
+            throw error;
+        }
+    };
+
+    // Using a closed file, or closing it again, is a use after free, even though closing also moved the name.
+    const stopIfFileClosed = (cell: Cell, file: Extract<ScalarValue, { kind: "file" }>, verb: string, line: number): void => {
+        if (file.handle.freedStep !== null) {
+            stopWithViolation("use-after-free", line, `${verb} the file in '${cell.path}', but '${file.handle.path}' was closed ${file.handle.freedReason}`);
+        }
+    };
+
+    const findOpenFile = (cell: Cell, verb: string, line: number): Extract<ScalarValue, { kind: "file" }> => {
+        const file = readCellValue(cell);
+        if (file.kind !== "file") {
+            throw new Error(`line ${line}: '${cell.path}' holds no file`);
+        }
+        stopIfFileClosed(cell, file, verb, line);
+        if (cell.movedOutLine !== null) {
+            stopWithViolation("use-after-move", line, `${verb} the file in '${cell.path}', which was moved out on line ${cell.movedOutLine}`);
+        }
+
+        return file;
+    };
+
+    const closeFile = (name: string, line: number): void => {
+        const holder = resolveName(name, line);
+        recordAccess(holder, "read", line);
+        const file = findOpenFile(holder.cell, "closes", line);
+        holder.cell.movedOutLine = line;
+        markFreed(file.handle, takeStep(), `on line ${line}`);
+    };
+
+    const freeName = (name: string, line: number): void => {
+        const value = evaluate({ kind: "place", place: { kind: "name", name } }, line);
+        releaseValue(value, name, line, `when '${name}' was freed on line ${line}`, true);
+    };
+
+    const executeRelease = (statement: ReleaseStatement): void => {
+        if (statement.kind === "free") {
+            freeName(statement.name, statement.line);
+        } else {
+            closeFile(statement.name, statement.line);
+        }
+    };
+
+    // Each new cell is its own sub-cell of the region, so references to two cells never overlap. No access touches the region itself.
+    const createInArena = (expression: Extract<Expression, { kind: "create" }>, line: number): Value => {
+        const value = evaluate(expression.value, line);
+        const holder = releaseOnError([value], line, () => resolvePlace(expression.arena, "read", line));
+        recordAccess(holder, "read", line);
+        const arena = readCellValue(holder.cell);
+        if (arena.kind !== "arena") {
+            throw new Error(`line ${line}: '${holder.cell.path}' holds no arena`);
+        }
+        if (holder.cell.movedOutLine !== null) {
+            stopWithViolation("use-after-move", line, `creates in the arena in '${holder.cell.path}', which was moved out on line ${holder.cell.movedOutLine}`);
+        }
+        if (arena.region.freedStep !== null) {
+            stopWithViolation("use-after-free", line, `creates in the arena in '${holder.cell.path}', but '${arena.region.path}' was freed ${arena.region.freedReason}`);
+        }
+        const region = arena.region.content as Map<string, Cell>;
+        const index = region.size;
+        const cell = createCell(`${arena.region.path}[${index}]`, arena.region, value);
+        region.set(String(index), cell);
+        const created: ResolvedPlace = { cell, via: null };
+        recordAccess(created, expression.access, line);
+
+        return { kind: "reference", cell, tag: createTag(expression.access, created, line) };
+    };
+
+    const replaceValue = (expression: Extract<Expression, { kind: "replace" }>, line: number): Value => {
+        const value = evaluate(expression.value, line);
+        const target = releaseOnError([value], line, () => resolvePlace(expression.place, "write", line));
+        recordAccess(target, "write", line);
+        const oldValue = moveCellValue(target.cell, line);
+        const step = takeStep();
+        writeCellValue(target.cell, value, (payload) => markFreed(payload, step, `when '${target.cell.path}' got another case on line ${line}`));
+
+        return oldValue;
     };
 
     // A list has no tag, so its buffer is reached with the tag of the place that holds the list.
@@ -203,7 +434,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     };
 
     const createBuffer = (line: number, values: Value[]): Cell => {
-        const buffer: Cell = { path: `buffer ${nextBufferNumber++} from line ${line}`, container: null, content: new Map(), freedStep: null, freedReason: null, movedOutLine: null };
+        const buffer: Cell = { path: `buffer ${nextBufferNumber++} from line ${line}`, container: null, content: new Map(), isUnion: false, freedStep: null, freedReason: null, movedOutLine: null };
         for (const [index, value] of values.entries()) {
             (buffer.content as Map<string, Cell>).set(String(index), createCell(`${buffer.path}[${index}]`, buffer, value));
         }
@@ -333,22 +564,44 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             }
             case "borrow":
                 return createReference(expression.access, expression.place, line);
-            case "structure":
-                return { kind: "structure", fields: new Map(expression.fields.map((field) => [field.name, evaluate(field.value, line)])) };
+            case "structure": {
+                const values = evaluateInOrder(expression.fields.map((field) => field.value), line);
+
+                return { kind: "structure", fields: new Map(expression.fields.map((field, index) => [field.name, values[index] as Value])) };
+            }
             case "box":
                 return { kind: "box", heap: createCell(`box ${nextBoxNumber++} from line ${line}`, null, evaluate(expression.value, line)) };
             case "list":
-                return { kind: "list", buffer: createBuffer(line, expression.elements.map((element) => evaluate(element, line))) };
+                return { kind: "list", buffer: createBuffer(line, evaluateInOrder(expression.elements, line)) };
             case "items":
                 return createSlice(expression.access, expression.place, line);
             case "closure":
                 return createClosure(expression, line);
             case "call": {
                 const declaration = functionsByName.get(expression.callee);
-                const argumentValues = expression.arguments.map((argument) => evaluate(argument.value, line));
+                const argumentValues = evaluateInOrder(expression.arguments.map((argument) => argument.value), line);
 
-                return declaration ? callFunction(declaration, argumentValues) : callClosure(expression.callee, argumentValues, line);
+                return callAt(line, () => (declaration ? callFunction(declaration, argumentValues) : callClosure(expression.callee, argumentValues, line)));
             }
+            case "try":
+                return evaluate(expression.call, line);
+            case "variant":
+                return { kind: "union", caseName: expression.caseName, payload: evaluate(expression.value, line) };
+            case "open":
+                return { kind: "file", handle: createCell(`file ${nextFileNumber++} from line ${line}`, null, { kind: "unit" }) };
+            case "size": {
+                const resolved = resolvePlace(expression.place, "read", line);
+                recordAccess(resolved, "read", line);
+                findOpenFile(resolved.cell, "reads", line);
+
+                return { kind: "int", value: 0 };
+            }
+            case "replace":
+                return replaceValue(expression, line);
+            case "arena":
+                return { kind: "arena", region: createCell(`arena ${nextArenaNumber++} from line ${line}`, null, { kind: "structure", fields: new Map() }) };
+            case "create":
+                return createInArena(expression, line);
         }
     };
 
@@ -408,18 +661,17 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         for (const capture of closure.captures) {
             frame.set(capture.name, { cell: capture.cell, via: capture.mode === "move" ? place.via : capture.tag, captured: true });
         }
+        const parameterCells = code.parameters.map((parameter) => findCellIn(frame, parameter.name));
         callDepth += 1;
         bindingsByName = frame;
         try {
-            execute(code.body);
-            const result: Value = code.result ? evaluate(code.result, code.endLine) : { kind: "unit" };
-            const freedStep = takeStep();
-            const frameNames = [...code.parameters.map((parameter) => parameter.name), ...code.body.flatMap((inner) => (inner.kind === "declare" ? [inner.name] : []))];
-            for (const frameName of frameNames) {
-                freeCell(findCell(frameName), freedStep, code.endLine, `at the end of the block on line ${code.endLine}`);
-            }
+            return runFunctionBody(() =>
+                runScope(parameterCells, code.endLine, `at the end of the block on line ${code.endLine}`, (): Value => {
+                    execute(code.body);
 
-            return result;
+                    return code.result ? evaluate(code.result, code.endLine) : unitValue;
+                }),
+            );
         } finally {
             bindingsByName = callerBindingsByName;
             callDepth -= 1;
@@ -435,18 +687,17 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         for (const [index, parameter] of declaration.parameters.entries()) {
             bindCell(frame, parameter.name, createCell(parameter.name, null, argumentValues[index] as Value));
         }
+        const parameterCells = declaration.parameters.map((parameter) => findCellIn(frame, parameter.name));
         callDepth += 1;
         bindingsByName = frame;
         try {
-            execute(declaration.body);
-            const result: Value = declaration.result ? evaluate(declaration.result, declaration.resultLine) : { kind: "unit" };
-            const freedStep = takeStep();
-            const frameNames = [...declaration.parameters.map((parameter) => parameter.name), ...declaration.body.flatMap((inner) => (inner.kind === "declare" ? [inner.name] : []))];
-            for (const name of frameNames) {
-                freeCell(findCell(name), freedStep, declaration.endLine, `at the end of the block on line ${declaration.endLine}`);
-            }
+            return runFunctionBody(() =>
+                runScope(parameterCells, declaration.endLine, `at the end of the block on line ${declaration.endLine}`, (): Value => {
+                    execute(declaration.body);
 
-            return result;
+                    return declaration.result ? evaluate(declaration.result, declaration.resultLine) : unitValue;
+                }),
+            );
         } finally {
             bindingsByName = callerBindingsByName;
             callDepth -= 1;
@@ -458,25 +709,48 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             switch (statement.kind) {
                 case "declare": {
                     const value = evaluate(statement.value, statement.line);
-                    bindCell(bindingsByName, statement.name, createCell(statement.name, null, value));
+                    const cell = createCell(statement.name, null, value);
+                    bindCell(bindingsByName, statement.name, cell);
+                    currentScope.cells.push(cell);
                     break;
                 }
                 case "assign": {
                     const value = evaluate(statement.value, statement.line);
-                    const target = resolvePlace(statement.target, "write", statement.line);
+                    const target = releaseOnError([value], statement.line, () => resolvePlace(statement.target, "write", statement.line));
                     recordAccess(target, "write", statement.line);
-                    dropBoxesIn(target.cell, takeStep(), statement.line, `when '${target.cell.path}' was overwritten on line ${statement.line}`);
-                    writeCellValue(target.cell, value);
+                    const step = takeStep();
+                    releaseOwnedCells(target.cell, step, statement.line, `when '${target.cell.path}' was overwritten on line ${statement.line}`, freesAutomatically);
+                    writeCellValue(target.cell, value, (payload) => markFreed(payload, step, `when '${target.cell.path}' got another case on line ${statement.line}`));
                     break;
                 }
-                case "expression":
-                    evaluate(statement.value, statement.line);
+                case "expression": {
+                    const value = evaluate(statement.value, statement.line);
+                    releaseValue(value, `the result on line ${statement.line}`, statement.line, `when it was dropped on line ${statement.line}`, freesAutomatically);
+                    break;
+                }
+                case "free":
+                case "close":
+                    executeRelease(statement);
+                    break;
+                case "defer":
+                    currentScope.deferred.push({ statement: statement.statement, onError: statement.onError });
+                    break;
+                case "return":
+                    throw new ExitSignal("return", statement.line, statement.value ? evaluate(statement.value, statement.line) : unitValue);
+                case "fail":
+                    throw new ExitSignal("error", statement.line, unitValue);
+                case "match":
+                    executeMatch(statement);
                     break;
                 case "append":
                     appendToList(statement.list, statement.value, statement.line);
                     break;
                 case "for":
-                    executeFor(statement.binding, statement.iterable, statement.body, statement.line, statement.endLine);
+                    if (statement.drain) {
+                        executeDrain(statement.binding, statement.iterable, statement.body, statement.line, statement.endLine);
+                    } else {
+                        executeFor(statement.binding, statement.iterable, statement.body, statement.line, statement.endLine);
+                    }
                     break;
                 case "block":
                     executeBlock(statement.body, statement.endLine);
@@ -500,7 +774,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     // Every append reallocates: the elements move to a fresh buffer and the old buffer is freed.
     const appendToList = (place: Place, valueExpression: Expression, line: number): void => {
         const value = evaluate(valueExpression, line);
-        const holder = resolvePlace(place, "write", line);
+        const holder = releaseOnError([value], line, () => resolvePlace(place, "write", line));
         recordAccess(holder, "write", line);
         const oldBuffer = followList(holder, line).cell;
         const newBuffer = createBuffer(line, []);
@@ -524,32 +798,72 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             followSlice(slice, line);
             const element: ResolvedPlace = { cell: findElementCell(slice, index, line), via: slice.tag };
             recordAccess(element, access, line);
-            bindCell(bindingsByName, binding, createCell(binding, null, { kind: "reference", cell: element.cell, tag: createTag(access, element, line) }));
-            execute(body);
-            const freedStep = takeStep();
-            freeCell(findCell(binding), freedStep, endLine, `at the end of the iteration on line ${endLine}`);
-            for (const inner of body) {
-                if (inner.kind === "declare") {
-                    freeCell(findCell(inner.name), freedStep, endLine, `at the end of the iteration on line ${endLine}`);
-                }
-            }
+            const bindingCell = createCell(binding, null, { kind: "reference", cell: element.cell, tag: createTag(access, element, line) });
+            bindCell(bindingsByName, binding, bindingCell);
+            runScope([bindingCell], endLine, `at the end of the iteration on line ${endLine}`, () => execute(body));
         }
+    };
+
+    // Moves the list out of the name, then moves each element into the binding. The emptied buffer is freed in both modes.
+    const executeDrain = (binding: string, iterable: Expression, body: Statement[], line: number, endLine: number): void => {
+        if (iterable.kind !== "place" || iterable.place.kind !== "name") {
+            throw new Error(`line ${line}: drain needs a name`);
+        }
+        const holder = resolveName(iterable.place.name, line);
+        recordAccess(holder, "read", line);
+        const list = moveCellValue(holder.cell, line);
+        if (list.kind !== "list") {
+            throw new Error(`line ${line}: drain needs a list`);
+        }
+        if (list.buffer.freedStep !== null) {
+            stopWithViolation("use-after-free", line, `drains the list in '${holder.cell.path}', but '${list.buffer.path}' was freed ${list.buffer.freedReason}`);
+        }
+        try {
+            for (const element of getElementCells(list.buffer)) {
+                recordAccess({ cell: element, via: holder.via }, "read", line);
+                const bindingCell = createCell(binding, null, moveCellValue(element, line));
+                bindCell(bindingsByName, binding, bindingCell);
+                runScope([bindingCell], endLine, `at the end of the iteration on line ${endLine}`, () => execute(body));
+            }
+        } catch (error) {
+            // The elements that were not drained yet lose their owner like the names of a block.
+            if (error instanceof ExitSignal) {
+                const step = takeStep();
+                releaseOwnedCells(list.buffer, step, error.line, describeExit(error), freesAutomatically);
+                markFreed(list.buffer, step, describeExit(error));
+            }
+            throw error;
+        }
+        const step = takeStep();
+        const reason = `when the drain on line ${line} ended`;
+        markFreed(list.buffer, step, reason);
+        releaseOwnedCells(list.buffer, step, line, reason, true);
+    };
+
+    // The binding is a reference to the payload of the active case, like `*place.Case` or `&place.Case`.
+    const executeMatch = (statement: MatchStatement): void => {
+        const union = resolvePlace(statement.place, statement.access, statement.line);
+        const [caseName, payloadCell] = findPayload(union.cell);
+        const arm = statement.arms.find((candidate) => candidate.caseName === caseName);
+        if (!arm) {
+            throw new Error(`line ${statement.line}: no arm for the case '${caseName}'`);
+        }
+        const payload: ResolvedPlace = { cell: payloadCell, via: union.via };
+        recordAccess(payload, statement.access, statement.line);
+        const bindingCell = createCell(arm.binding, null, { kind: "reference", cell: payloadCell, tag: createTag(statement.access, payload, statement.line) });
+        bindCell(bindingsByName, arm.binding, bindingCell);
+        runScope([bindingCell], arm.endLine, `at the end of the block on line ${arm.endLine}`, () => execute(arm.body));
     };
 
     const executeBlock = (body: Statement[], endLine: number): void => {
-        execute(body);
-        const freedStep = takeStep();
-        for (const inner of body) {
-            if (inner.kind === "declare") {
-                freeCell(findCell(inner.name), freedStep, endLine, `at the end of the block on line ${endLine}`);
-            }
-        }
+        runScope([], endLine, `at the end of the block on line ${endLine}`, () => execute(body));
     };
 
+    const programEndLine = findLastLine(program.body);
     try {
-        execute(program.body);
+        runScope([], programEndLine, `at the end of the program on line ${programEndLine}`, () => execute(program.body));
     } catch (error) {
-        if (!(error instanceof RunStopped) && !(error instanceof RecursionLimit) && !(error instanceof BoundsPanic)) {
+        if (!(error instanceof RunStopped) && !(error instanceof RecursionLimit) && !(error instanceof BoundsPanic) && !(error instanceof ExitSignal)) {
             throw error;
         }
     }
@@ -606,9 +920,39 @@ function findIntervalViolations(tags: Tag[], lastUseStepByTag: Map<Tag, number>,
     return violations;
 }
 
+function findLastLine(statements: Statement[]): number {
+    const last = statements[statements.length - 1];
+    if (!last) {
+        return 0;
+    }
+    switch (last.kind) {
+        case "block":
+        case "while":
+        case "for":
+        case "match":
+            return last.endLine;
+        case "if":
+            return last.otherwise ? last.otherwiseEndLine : last.thenEndLine;
+        default:
+            return last.line;
+    }
+}
+
+function findCellIn(frame: Map<string, Binding>, name: string): Cell {
+    const binding = frame.get(name);
+    if (!binding) {
+        throw new Error(`unknown name '${name}'`);
+    }
+
+    return binding.cell;
+}
+
 function createCell(path: string, container: Cell | null, value: Value): Cell {
-    const cell: Cell = { path, container, content: new Map(), freedStep: null, freedReason: null, movedOutLine: null };
-    if (value.kind === "structure") {
+    const cell: Cell = { path, container, content: new Map(), isUnion: false, freedStep: null, freedReason: null, movedOutLine: null };
+    if (value.kind === "union") {
+        cell.isUnion = true;
+        (cell.content as Map<string, Cell>).set(value.caseName, createCell(`${path}.${value.caseName}`, cell, value.payload));
+    } else if (value.kind === "structure") {
         for (const [field, fieldValue] of value.fields) {
             (cell.content as Map<string, Cell>).set(field, createCell(`${path}.${field}`, cell, fieldValue));
         }
@@ -621,7 +965,7 @@ function createCell(path: string, container: Cell | null, value: Value): Cell {
 
 // The copy keeps the contents and the moved-out marks. Boxes and lists in it now belong to the copy.
 function copyCell(source: Cell, path: string, container: Cell | null): Cell {
-    const copy: Cell = { path, container, content: new Map(), freedStep: null, freedReason: null, movedOutLine: source.movedOutLine };
+    const copy: Cell = { path, container, content: new Map(), isUnion: source.isUnion, freedStep: null, freedReason: null, movedOutLine: source.movedOutLine };
     if (source.content instanceof Map) {
         for (const [field, subCell] of source.content) {
             (copy.content as Map<string, Cell>).set(field, copyCell(subCell, `${path}.${field}`, copy));
@@ -643,6 +987,12 @@ function getOwnedCells(content: ScalarValue): Cell[] {
     if (content.kind === "closure") {
         return content.captures.flatMap((capture) => (capture.mode === "move" ? [capture.cell] : []));
     }
+    if (content.kind === "file") {
+        return [content.handle];
+    }
+    if (content.kind === "arena") {
+        return [content.region];
+    }
 
     return [];
 }
@@ -661,12 +1011,42 @@ function readCellValue(cell: Cell): Value {
     if (!(cell.content instanceof Map)) {
         return cell.content;
     }
+    if (cell.isUnion) {
+        const [caseName, payloadCell] = findPayload(cell);
+
+        return { kind: "union", caseName, payload: readCellValue(payloadCell) };
+    }
 
     return { kind: "structure", fields: new Map([...cell.content].map(([field, subCell]) => [field, readCellValue(subCell)])) };
 }
 
+function findPayload(union: Cell): [string, Cell] {
+    const entry = union.content instanceof Map ? [...union.content][0] : undefined;
+    if (!entry) {
+        throw new Error(`'${union.path}' holds no union`);
+    }
+
+    return entry;
+}
+
 // Sub-cells keep their identity, so references into them see the new contents.
-function writeCellValue(cell: Cell, value: Value): void {
+// A union that keeps its case writes the payload in place. Another case drops the old payload cell and creates a new one.
+function writeCellValue(cell: Cell, value: Value, dropPayload: (payload: Cell) => void): void {
+    if (value.kind === "union") {
+        if (!cell.isUnion) {
+            throw new Error(`cannot write a union into '${cell.path}'`);
+        }
+        const [caseName, payloadCell] = findPayload(cell);
+        if (caseName === value.caseName) {
+            writeCellValue(payloadCell, value.payload, dropPayload);
+
+            return;
+        }
+        dropPayload(payloadCell);
+        cell.content = new Map([[value.caseName, createCell(`${cell.path}.${value.caseName}`, cell, value.payload)]]);
+
+        return;
+    }
     if (!(cell.content instanceof Map)) {
         if (value.kind === "structure") {
             throw new Error(`cannot write a structure into '${cell.path}'`);
@@ -680,7 +1060,7 @@ function writeCellValue(cell: Cell, value: Value): void {
         throw new Error(`cannot write a ${value.kind} into the structure '${cell.path}'`);
     }
     for (const [field, fieldValue] of value.fields) {
-        writeCellValue(findSubCell(cell, field), fieldValue);
+        writeCellValue(findSubCell(cell, field), fieldValue, dropPayload);
     }
 }
 

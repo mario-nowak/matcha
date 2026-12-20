@@ -1,49 +1,101 @@
 import fc from "fast-check";
-import { intType, isSameType, substituteType, type Arrow, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
+import { getRootName, intType, isSameType, substituteType, type Access, type Argument, type Arrow, type Expression, type FunctionDeclaration, type MatchArm, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 import { parseProgram } from "./parser.ts";
 import { findCaptures } from "./types.ts";
-import { formatProgram } from "./printer.ts";
+import { formatPlace, formatProgram } from "./printer.ts";
 
-type Operation = { kind: number; first: number; second: number; third: number };
-type FunctionPlan = { parameterTypes: number[]; resultType: number; arrowMode: number; seed: number; operations: Operation[] };
-type Binding = { name: string; type: Type; mutable: boolean };
+declare const process: { env: Record<string, string | undefined> };
+
+// Slice 10 is on unless `FUZZ_ARENAS=0`, so slice 9 can be fuzzed alone.
+const arenasEnabled = process.env.FUZZ_ARENAS !== "0";
+// The last slice whose operations appear. Slice 11 adds early exits and errors, 12 unions, 13 recursion.
+const sliceLimit = Number(process.env.FUZZ_SLICES ?? 13);
+
+// `extra` picks an operation of slices 9 to 13 in a program that uses those features. Otherwise `kind` picks an older operation.
+type Operation = { kind: number; first: number; second: number; third: number; extra: number };
+// `flavor` 0 gives the function a file parameter, 1 an arena parameter, and 2 makes it recursive, if the program uses those features.
+// `failMode` 0 and 1 make the function fallible in a program with errors.
+type FunctionPlan = { parameterTypes: number[]; resultType: number; arrowMode: number; seed: number; flavor: number; failMode: number; operations: Operation[] };
+// `depth`: the number of open scopes at the declaration. `consumed`: moved, freed or closed. `deferred`: a `defer` releases it.
+// `errorDeferred`: an `errdefer` releases it on an exit through an error. It must stay unconsumed until its scope ends,
+// or the `errdefer` would release it twice.
+// `external`: an outer name seen from a closure body, which must not consume it. `arena`: the arena place a `create` result points into.
+// `hidden`: a value declared only to be moved into one call, which later operations do not use.
+type Binding = { name: string; type: Type; mutable: boolean; depth: number; consumed: boolean; deferred: boolean; errorDeferred: boolean; external: boolean; hidden?: boolean; arena?: string };
 // `writable`: the place can be assigned or borrowed with `&` (R2).
 type TypedPlace = { place: Place; type: Type; writable: boolean };
-type ScopeKind = "block" | "then" | "otherwise" | "while" | "for";
-// A `for` scope remembers its binding and the slice it iterates.
-type Scope = { kind: ScopeKind; bindings: Binding[]; statements: Statement[]; thenStatements: Statement[]; loop?: { binding: string; iterable: Expression } };
+type ScopeKind = "block" | "then" | "otherwise" | "while" | "for" | "arm";
+// `holder`: an outer name that the arm of case `caseIndex` points at the payload, to test that the union stays locked.
+type MatchState = { access: Access; place: Place; union: StructureDeclaration; arms: MatchArm[]; hold: { holder: string; caseIndex: number } | null };
+// A `for` scope remembers its binding and what it iterates. An `arm` scope is one arm of `match`.
+// `exited`: the scope ends with `return` or `fail;`, so its names need no release at its end.
+type Scope = { kind: ScopeKind; bindings: Binding[]; statements: Statement[]; thenStatements: Statement[]; exited: boolean; loop?: { binding: string; iterable: Expression; drain: boolean }; match?: MatchState };
+// `resources`: slice 9 operations. `arenas`: slice 10. `errors`: slice 11. `unions`: slice 12. `recursion`: slice 13.
+type Features = { explicitFrees: boolean; resources: boolean; arenas: boolean; errors: boolean; unions: boolean; recursion: boolean };
+type Context = { functions: FunctionDeclaration[]; arenaFunctions: FunctionDeclaration[]; recursiveFunctions: FunctionDeclaration[]; nameSource: NameSource; features: Features };
+// Only a function body can `return`, and only a fallible body can `fail;` or `try`. `self` is a recursive function's own declaration.
+// `parameters`: the parameters that are not owned. An early `return` builds its value from them, because the locals are released first.
+type Body = { kind: "program" | "function" | "closure"; fallible: boolean; self: FunctionDeclaration | null; parameters: Set<string> };
+// The value a body returns. With `arena`, the result is a `create` in that arena.
+type ResultRequest = { type: Type; arena: Place | null; seed: number };
+type FeatureSeeds = { explicit: number; resources: number; arenas: number; errors: number; unions: number; recursion: number };
 
 // `choices` decide every `?` when the interpreter runs the program.
 export type GeneratedProgram = { program: Program; source: string; choices: boolean[] };
 
 const maximumDepth = 3;
+// Percentages for owners in explicit mode and for files: a `defer` right after the declaration, a forgotten release, and a release too early.
+const deferPercent = 40;
+const forgetPercent = 4;
+const earlyPercent = 5;
+const mistakePercent = 3;
+// Percentages for slices 11 and 12: an `errdefer` right after the declaration of an owner, and a `match` that holds its binding.
+const errorDeferPercent = 30;
+const holdPercent = 30;
 
 const pointType: Type = { kind: "structure", name: "Point" };
 const pairType: Type = { kind: "structure", name: "Pair" };
+const treeType: Type = { kind: "structure", name: "Tree" };
 const cursorType: Type = { kind: "structure", name: "Cursor" };
 const leverType: Type = { kind: "structure", name: "Lever" };
 const holderType: Type = { kind: "structure", name: "Holder" };
+const fileType: Type = { kind: "file" };
+const arenaType: Type = { kind: "arena" };
 const boxOf = (target: Type): Type => ({ kind: "box", target });
 const listOf = (element: Type): Type => ({ kind: "list", element });
 const sliceOf = (access: "read" | "write", element: Type): Type => ({ kind: "slice", access, element });
 const readOf = (target: Type): Type => ({ kind: "reference", access: "read", target });
 const writeOf = (target: Type): Type => ({ kind: "reference", access: "write", target });
+const nameOf = (name: string): Place => ({ kind: "name", name });
 
-const structures: StructureDeclaration[] = [
-    { name: "Point", moving: false, fields: [{ name: "x", type: intType }, { name: "y", type: intType }], line: 0 },
-    { name: "Line", moving: false, fields: [{ name: "from", type: pointType }, { name: "to", type: pointType }], line: 0 },
-    { name: "Pair", moving: false, fields: [{ name: "start", type: readOf(pointType) }, { name: "end", type: readOf(pointType) }], line: 0 },
-    { name: "Cursor", moving: false, fields: [{ name: "target", type: readOf(intType) }, { name: "count", type: intType }], line: 0 },
-    { name: "Lever", moving: true, fields: [{ name: "handle", type: writeOf(intType) }, { name: "spare", type: intType }], line: 0 },
-    { name: "Holder", moving: true, fields: [{ name: "inner", type: boxOf(intType) }], line: 0 },
+const literalStructures: StructureDeclaration[] = [
+    { name: "Point", moving: false, union: false, fields: [{ name: "x", type: intType }, { name: "y", type: intType }], line: 0 },
+    { name: "Line", moving: false, union: false, fields: [{ name: "from", type: pointType }, { name: "to", type: pointType }], line: 0 },
+    { name: "Pair", moving: false, union: false, fields: [{ name: "start", type: readOf(pointType) }, { name: "end", type: readOf(pointType) }], line: 0 },
+    { name: "Cursor", moving: false, union: false, fields: [{ name: "target", type: readOf(intType) }, { name: "count", type: intType }], line: 0 },
+    { name: "Lever", moving: true, union: false, fields: [{ name: "handle", type: writeOf(intType) }, { name: "spare", type: intType }], line: 0 },
+    { name: "Holder", moving: true, union: false, fields: [{ name: "inner", type: boxOf(intType) }], line: 0 },
 ];
+// A node of a tree in an arena. Only programs with arenas declare it.
+const treeStructure: StructureDeclaration = { name: "Tree", moving: false, union: false, fields: [{ name: "left", type: readOf(pairType) }, { name: "right", type: readOf(pairType) }], line: 0 };
+// Only programs with unions declare them. `Slot` owns memory in its `Boxed` case.
+const unionStructures: StructureDeclaration[] = [
+    { name: "Shape", moving: false, union: true, fields: [{ name: "Circle", type: intType }, { name: "Spot", type: readOf(pointType) }], line: 0 },
+    { name: "Slot", moving: true, union: true, fields: [{ name: "Count", type: intType }, { name: "Boxed", type: boxOf(intType) }, { name: "Spot", type: readOf(pointType) }], line: 0 },
+];
+const structures: StructureDeclaration[] = [...literalStructures, treeStructure, ...unionStructures];
 
 const typeArgumentPalette: Type[] = [intType, pointType, readOf(pointType), pairType, boxOf(intType), readOf(intType), boxOf(readOf(intType)), writeOf(intType)];
-const readCallType: Type = { kind: "function", parameters: [intType], result: intType, writes: false, owns: false };
-const writeCallType: Type = { kind: "function", parameters: [intType], result: { kind: "unit" }, writes: false, owns: false };
+// The parser reads a written function type as owning, so a closure behind such a parameter cannot be copied out.
+const readCallType: Type = { kind: "function", parameters: [intType], result: intType, writes: false, owns: true };
+const writeCallType: Type = { kind: "function", parameters: [intType], result: { kind: "unit" }, writes: false, owns: true };
 const parameterPalette: Type[] = [readOf(readCallType), writeOf(writeCallType), intType, pointType, readOf(intType), writeOf(intType), readOf(pointType), writeOf(pointType), readOf(pairType), writeOf(pairType), pairType, writeOf(cursorType), readOf(cursorType), leverType, boxOf(intType), readOf(boxOf(pointType)), writeOf(boxOf(intType)), holderType, sliceOf("read", pointType), sliceOf("write", intType), writeOf(listOf(intType)), sliceOf("read", readOf(intType))];
 const listElementPalette: Type[] = [intType, pointType, readOf(intType), readOf(pointType)];
 const resultPalette: Type[] = [{ kind: "unit" }, intType, readOf(intType), readOf(pointType), writeOf(intType), writeOf(pointType), pairType, readOf(pairType), cursorType, boxOf(intType), readOf(intType)];
+const fileParameterPalette: Type[] = [fileType, readOf(fileType), writeOf(fileType), sliceOf("read", fileType)];
+const arenaResultPalette: Type[] = [readOf(pointType), writeOf(pointType), readOf(intType), readOf(pairType)];
+// Type arguments for generic arena functions. A value in an arena must own nothing (R43).
+const arenaTypeArgumentPalette: Type[] = [intType, pointType, readOf(pointType), pairType];
 
 // Generic functions, written once. Two of them break their arrows on purpose, to test R21 and R22.
 const genericSource = [
@@ -58,9 +110,39 @@ const genericSource = [
 ].join("\n");
 const brokenGenerics = new Set(["g6", "g7"]);
 
+// Functions with an arena parameter. `an6` and `an7` wrongly return an existing value under a `new` arrow, to test R44.
+const arenaSource = [
+    "item an0(an0a: *Arena, an0b: int): *Point -> new an0a.* = { return create(an0a.*, Point { x = an0b, y = 1 }); };",
+    "item an1(an1a: &Arena): &Point -> new an1a.* = { return createMutable(an1a.*, Point { x = 0, y = 0 }); };",
+    "item an2(an2a: &Arena -> an2b.*, an2c.*, an2b: *Point, an2c: *Point): *Pair -> new an2a.* = { return create(an2a.*, Pair { start = an2b, end = an2c }); };",
+    "item an3(an3a: *Arena, an3b: int): *int -> an3a.* = { val an3c = create(an3a.*, an3b); return an3c; };",
+    "item an4<T: Copyable>(an4a: &Arena -> an4b.*, an4b: T): *T -> new an4a.* = { return create(an4a.*, an4b); };",
+    "item an5<T: Copyable>(an5a: &Arena -> an5b.*, an5b: T): &T -> an5a.* = { return createMutable(an5a.*, an5b); };",
+    "item an6(an6a: *Arena, an6b: *Point): *Point -> new an6a.* = { return an6b; };",
+    "item an7(an7a: &Arena, an7b: &Point): &Point -> new an7a.* = { return an7b; };",
+].join("\n");
+const brokenArenaFunctions = new Set(["an6", "an7"]);
+
+// Recursive functions. Each recursive call sits behind a `?`, so a run without choices left ends.
+// `r0`, `r1` and `r6` build a chain in an arena. `r2` to `r6` take and free a box. `r5` frees its box twice when its recursive call fails,
+// because its `errdefer` still runs after the box was moved into the call, to test R46 and R48.
+const recursiveSource = [
+    "item r0(r0a: *Arena, r0b: int): *Point -> new r0a.* = { if ? { return create(r0a.*, Point { x = r0b, y = 0 }); } if ? { val r0c = r0(r0a, r0b + 1); return create(r0a.*, Point { x = r0c.*.x, y = r0b }); } return create(r0a.*, Point { x = 0, y = r0b }); };",
+    "item r1(r1a: *Arena): *Pair -> new r1a.* = { val r1b = create(r1a.*, Point { x = 1, y = 2 }); if ? { return create(r1a.*, Pair { start = r1b, end = r1b }); } if ? { val r1c = r1(r1a); return create(r1a.*, Pair { start = r1c.*.end, end = r1b }); } return create(r1a.*, Pair { start = r1b, end = r1b }); };",
+    "item r2(^r2a: Box<int>, r2b: int): int ! = { if ? { free(r2a); fail; } if ? { val r2c = r2a.* + r2b; free(r2a); return r2c; } if ? { return try r2(^r2a, r2b + 1); } free(r2a); return r2b; };",
+    "item r3(^r3a: Box<int>, r3b: int): int ! = { errdefer free(r3a); if ? { fail; } val r3c = r3a.*; if ? { free(r3a); return r3c; } if ? { val r3d = Box(r3c + 1); val r3e = try r3(^r3d, r3b); free(r3a); return r3e; } free(r3a); return r3b; };",
+    "item r4(^r4a: Box<int>, r4b: int): int = { if ? { val r4c = r4a.* + r4b; free(r4a); return r4c; } if ? { return r4(^r4a, r4b + 1); } free(r4a); return r4b; };",
+    "item r5(^r5a: Box<int>): int ! = { errdefer free(r5a); if ? { fail; } if ? { val r5b = r5a.*; free(r5a); return r5b; } if ? { return try r5(^r5a); } free(r5a); return 0; };",
+    "item r6(^r6a: Box<int>, r6b: *Arena): *Point -> new r6b.* ! = { if ? { free(r6a); fail; } val r6c = r6a.*; if ? { free(r6a); return create(r6b.*, Point { x = r6c, y = 2 }); } if ? { val r6d = try r6(^r6a, r6b); return create(r6b.*, Point { x = r6d.*.x, y = r6c }); } free(r6a); return create(r6b.*, Point { x = r6c, y = 0 }); };",
+].join("\n");
+const brokenRecursiveFunctions = new Set(["r5"]);
+
 // The type parameter `T` of each template, as the type pass would resolve it.
 function resolveGeneric(declaration: FunctionDeclaration): FunctionDeclaration {
-    const parameter = declaration.typeParameters[0] as { name: string; copyable: boolean };
+    const parameter = declaration.typeParameters[0];
+    if (!parameter) {
+        return declaration;
+    }
     const resolve = (type: Type): Type => {
         if (type.kind === "structure" && type.name === parameter.name) {
             return { kind: "parameter", name: parameter.name, copyable: parameter.copyable };
@@ -81,11 +163,50 @@ function resolveGeneric(declaration: FunctionDeclaration): FunctionDeclaration {
 }
 
 let genericTemplates: FunctionDeclaration[] | null = null;
+let arenaTemplates: FunctionDeclaration[] | null = null;
+let recursiveTemplates: FunctionDeclaration[] | null = null;
 
 function listGenericTemplates(): FunctionDeclaration[] {
     genericTemplates ??= parseProgram(genericSource).functions.map(resolveGeneric);
 
     return genericTemplates;
+}
+
+function listArenaTemplates(): FunctionDeclaration[] {
+    arenaTemplates ??= parseProgram(arenaSource).functions.map(resolveGeneric);
+
+    return arenaTemplates;
+}
+
+function listRecursiveTemplates(): FunctionDeclaration[] {
+    recursiveTemplates ??= parseProgram(recursiveSource).functions;
+
+    return recursiveTemplates;
+}
+
+function mentionsArena(declaration: FunctionDeclaration): boolean {
+    return declaration.parameters.some((parameter) => parameter.type.kind === "reference" && parameter.type.target.kind === "arena");
+}
+
+function listRootNames(expression: Expression): string[] {
+    switch (expression.kind) {
+        case "place":
+        case "borrow":
+        case "items":
+        case "size":
+            return [getRootName(expression.place)];
+        case "add":
+            return [...listRootNames(expression.left), ...listRootNames(expression.right)];
+        case "structure":
+            return expression.fields.flatMap((field) => listRootNames(field.value));
+        case "box":
+        case "variant":
+            return listRootNames(expression.value);
+        case "list":
+            return expression.elements.flatMap(listRootNames);
+        default:
+            return [];
+    }
 }
 
 function pick<T>(items: T[], index: number): T | undefined {
@@ -94,6 +215,19 @@ function pick<T>(items: T[], index: number): T | undefined {
 
 function findStructure(name: string): StructureDeclaration {
     return structures.find((structure) => structure.name === name) as StructureDeclaration;
+}
+
+// A name of a closure type that neither writes nor owns cannot take a closure that does.
+function isClosureAssignable(expected: Type, actual: Type): boolean {
+    if (expected.kind !== "function" || actual.kind !== "function") {
+        return true;
+    }
+
+    return (expected.owns || !actual.owns) && (expected.writes || !actual.writes);
+}
+
+function isUnion(type: Type): boolean {
+    return type.kind === "structure" && findStructure(type.name).union;
 }
 
 function isMoving(type: Type): boolean {
@@ -106,8 +240,50 @@ function isMoving(type: Type): boolean {
         (type.kind === "slice" && type.access === "write") ||
         type.kind === "box" ||
         type.kind === "list" ||
+        type.kind === "file" ||
+        type.kind === "arena" ||
         (type.kind === "structure" && findStructure(type.name).moving)
     );
+}
+
+function containsFile(type: Type): boolean {
+    return type.kind === "file" || (type.kind === "list" && containsFile(type.element));
+}
+
+// Also through references and slices: `*File`, `[]File`.
+function mentionsFile(type: Type): boolean {
+    if (type.kind === "reference" || type.kind === "box") {
+        return mentionsFile(type.target);
+    }
+    if (type.kind === "list" || type.kind === "slice") {
+        return mentionsFile(type.element);
+    }
+
+    return type.kind === "file";
+}
+
+// R37: an owner must be consumed before its scope ends. Files are owners in both modes, memory owners only with `explicit frees;`.
+function isOwner(type: Type, explicitFrees: boolean): boolean {
+    if (containsFile(type)) {
+        return true;
+    }
+    if (!explicitFrees) {
+        return false;
+    }
+    switch (type.kind) {
+        case "box":
+        case "list":
+        case "arena":
+            return true;
+        case "function":
+            return type.owns;
+        case "parameter":
+            return !type.copyable;
+        case "structure":
+            return findStructure(type.name).fields.some((field) => isOwner(field.type, true));
+        default:
+            return false;
+    }
 }
 
 function listReferencePaths(type: Type, prefix = ""): string[] {
@@ -133,7 +309,8 @@ function listReferencePaths(type: Type, prefix = ""): string[] {
 // `writablePath`: every reference followed so far is a write reference.
 function expandPlace(place: Place, type: Type, writable: boolean, writablePath: boolean, places: TypedPlace[]): void {
     places.push({ place, type, writable });
-    if (type.kind === "structure") {
+    // Source code cannot name the payload of a union case (R49), only `match` reaches it.
+    if (type.kind === "structure" && !isUnion(type)) {
         for (const field of findStructure(type.name).fields) {
             expandPlace({ kind: "field", of: place, field: field.name }, field.type, writable, writablePath, places);
         }
@@ -196,23 +373,150 @@ class NameSource {
     }
 }
 
+function createBinding(name: string, type: Type, mutable: boolean, depth: number): Binding {
+    return { name, type, mutable, depth, consumed: false, deferred: false, errorDeferred: false, external: false };
+}
+
 function listPlacesOfBindings(bindings: Binding[]): TypedPlace[] {
     const places: TypedPlace[] = [];
     for (const binding of bindings) {
-        expandPlace({ kind: "name", name: binding.name }, binding.type, binding.mutable, true, places);
+        expandPlace(nameOf(binding.name), binding.type, binding.mutable, true, places);
     }
 
     return places;
 }
 
-// Builds a sequence of statements from operations. Main code and function bodies use the same builder.
-function buildStatements(operations: Operation[], initialBindings: Binding[], functions: FunctionDeclaration[], nameSource: NameSource, closureDepth = 0): { statements: Statement[]; bindings: Binding[] } {
-    const createScope = (kind: ScopeKind, thenStatements: Statement[] = []): Scope => ({ kind, bindings: [], statements: [], thenStatements });
+// `canMove`: a place of this type may be used as a value, which moves an owner.
+function listResultCandidates(resultType: Type, places: TypedPlace[], canMove: (typed: TypedPlace) => boolean): Expression[] {
+    const candidates: Expression[] = places.filter((typed) => isSameType(typed.type, resultType) && canMove(typed)).map((typed) => ({ kind: "place", place: typed.place }));
+    if (resultType.kind === "reference") {
+        for (const typed of places) {
+            if (isSameType(typed.type, resultType.target) && (resultType.access === "read" || typed.writable)) {
+                candidates.push({ kind: "borrow", access: resultType.access, place: typed.place });
+            }
+        }
+    }
+    if (resultType.kind === "int") {
+        candidates.push({ kind: "literal", value: 1 });
+    }
+    if (resultType.kind === "file") {
+        candidates.push({ kind: "open" });
+    }
+
+    return candidates;
+}
+
+// Builds a sequence of statements from operations. Main code, function bodies and closure bodies use the same builder.
+// `seed` starts the dice that decide releases. They also mix in every operation, so fast-check still controls them.
+function buildStatements(
+    operations: Operation[],
+    initialBindings: Binding[],
+    context: Context,
+    seed: number,
+    closureDepth: number,
+    resultRequest: ResultRequest | null,
+    body: Body,
+): { statements: Statement[]; bindings: Binding[]; result: Expression | null; exitValues: Expression[] } {
+    const { nameSource, features } = context;
+    // A fallible function needs `try`, which only a fallible body can use (R47).
+    const canCall = (callee: FunctionDeclaration): boolean => !callee.fallible || body.fallible;
+    const functions = context.functions.filter(canCall);
+    const createScope = (kind: ScopeKind, thenStatements: Statement[] = []): Scope => ({ kind, bindings: [], statements: [], thenStatements, exited: false });
     const scopes: Scope[] = [{ ...createScope("block"), bindings: [...initialBindings] }];
 
+    let diceState = (seed % 2147483646) + 1;
+    const roll = (percent: number): boolean => {
+        diceState = (diceState * 48271) % 2147483647;
+
+        return diceState % 100 < percent;
+    };
+    const mixIn = (operation: Operation): void => {
+        diceState = ((diceState + operation.first * 7 + operation.second * 61 + operation.third * 3001 + operation.extra * 50021) % 2147483646) + 1;
+    };
+
     const getCurrentScope = (): Scope => scopes[scopes.length - 1] as Scope;
-    const listPlaces = (): TypedPlace[] => listPlacesOfBindings(scopes.flatMap((scope) => scope.bindings));
+    const listBindings = (): Binding[] => scopes.flatMap((scope) => scope.bindings);
+    const findBinding = (name: string): Binding | undefined => {
+        for (let index = scopes.length - 1; index >= 0; index -= 1) {
+            const binding = (scopes[index] as Scope).bindings.find((candidate) => candidate.name === name);
+            if (binding) {
+                return binding;
+            }
+        }
+
+        return undefined;
+    };
+    const isOwnerType = (type: Type): boolean => isOwner(type, features.explicitFrees);
+    // A list of files is released with `drain`, which `defer` cannot run.
+    const canDeferType = (type: Type): boolean => isOwnerType(type) && !(type.kind === "list" && containsFile(type));
+    // An owner can be moved, freed or closed only in the scope that declares it. Otherwise it would be consumed on some paths only.
+    const canConsume = (binding: Binding | undefined): boolean =>
+        !!binding && !binding.consumed && !binding.deferred && !binding.errorDeferred && !binding.external && binding.depth === scopes.length;
+    const canMove = (typed: TypedPlace): boolean => !isOwnerType(typed.type) || (typed.place.kind === "name" && canConsume(findBinding(typed.place.name)));
+    // A consumed owner leaves no places to use.
+    const isLive = (typed: TypedPlace): boolean => {
+        const binding = findBinding(getRootName(typed.place));
+
+        return !(binding && ((binding.consumed && isOwnerType(binding.type)) || binding.hidden));
+    };
+    // While an early `return` builds its value, only places behind the parameters that are not owned can be used,
+    // because the locals are already released. A borrow must go through a reference, so it points outside the function.
+    let isBuildingExitValue = false;
+    const canBorrow = (typed: TypedPlace): boolean => !isBuildingExitValue || hasDereference(typed.place);
+    const listPlaces = (): TypedPlace[] => listPlacesOfBindings(listBindings().filter((binding) => !isBuildingExitValue || body.parameters.has(binding.name))).filter(isLive);
     const listWritablePlaces = (): TypedPlace[] => listPlaces().filter((typed) => typed.writable);
+    const isArenaCell = (typed: TypedPlace): boolean => findBinding(getRootName(typed.place))?.arena !== undefined;
+
+    const markMoves = (expression: Expression): void => {
+        switch (expression.kind) {
+            case "place": {
+                const binding = expression.place.kind === "name" ? findBinding(expression.place.name) : undefined;
+                if (binding && isMoving(binding.type)) {
+                    binding.consumed = true;
+                }
+                return;
+            }
+            case "add":
+                markMoves(expression.left);
+                markMoves(expression.right);
+                return;
+            case "structure":
+                expression.fields.forEach((field) => markMoves(field.value));
+                return;
+            case "box":
+            case "replace":
+            case "create":
+            case "variant":
+                markMoves(expression.value);
+                return;
+            case "try":
+                markMoves(expression.call);
+                return;
+            case "list":
+                expression.elements.forEach(markMoves);
+                return;
+            case "call":
+                expression.arguments.forEach((argument) => markMoves(argument.value));
+                return;
+            case "closure":
+                for (const name of expression.moves) {
+                    const binding = findBinding(name);
+                    if (binding) {
+                        binding.consumed = true;
+                    }
+                }
+                return;
+            default:
+                return;
+        }
+    };
+    const pushStatement = (statement: Statement): void => {
+        if (statement.kind === "declare" || statement.kind === "assign" || statement.kind === "append" || statement.kind === "expression") {
+            markMoves(statement.value);
+        }
+        getCurrentScope().statements.push(statement);
+    };
+
     const buildLiteral = (name: string, seed: number, depth: number): Expression | undefined => {
         const fields: { name: string; value: Expression }[] = [];
         for (const [index, field] of findStructure(name).fields.entries()) {
@@ -225,15 +529,45 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
 
         return { kind: "structure", typeName: name, fields };
     };
+    // A value of one case of the union, trying the cases in turn from `seed`.
+    const buildVariant = (union: StructureDeclaration, seed: number, depth: number): Expression | undefined => {
+        for (let offset = 0; offset < union.fields.length; offset += 1) {
+            const field = union.fields[(seed + offset) % union.fields.length] as { name: string; type: Type };
+            const value = pick(listValuesOfType(field.type, seed + 1, depth + 1), seed);
+            if (value) {
+                return { kind: "variant", typeName: union.name, caseName: field.name, value };
+            }
+        }
+
+        return undefined;
+    };
     const listValuesOfType = (type: Type, seed: number, depth = 0): Expression[] => {
         const places = listPlaces();
-        const values: Expression[] = places.filter((typed) => isSameType(typed.type, type)).map((typed) => ({ kind: "place", place: typed.place }));
+        const values: Expression[] = places.filter((typed) => isSameType(typed.type, type) && canMove(typed) && isClosureAssignable(type, typed.type)).map((typed) => ({ kind: "place", place: typed.place }));
         if (type.kind === "int") {
             values.push({ kind: "literal", value: values.length % 10 });
 
             return values;
         }
-        if (type.kind === "unit") {
+        if (type.kind === "unit" || type.kind === "function" || type.kind === "parameter") {
+            return values;
+        }
+        if (type.kind === "file") {
+            values.push({ kind: "open" });
+
+            return values;
+        }
+        if (type.kind === "arena") {
+            values.push({ kind: "arena" });
+
+            return values;
+        }
+        if (type.kind === "structure" && isUnion(type)) {
+            const variant = depth < 3 ? buildVariant(findStructure(type.name), seed, depth) : undefined;
+            if (variant) {
+                values.push(variant);
+            }
+
             return values;
         }
         if (type.kind === "structure") {
@@ -265,53 +599,189 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
         if (type.kind === "slice") {
             const sources = type.access === "write" ? listWritablePlaces() : places;
             for (const typed of sources) {
-                if (typed.type.kind === "list" && isSameType(typed.type.element, type.element)) {
+                if (typed.type.kind === "list" && isSameType(typed.type.element, type.element) && canBorrow(typed)) {
                     values.push({ kind: "items", access: type.access, place: typed.place });
                 }
             }
 
             return values;
         }
-        if (type.kind === "function" || type.kind === "parameter") {
-            return values;
-        }
         const target = type.target;
         const sources = type.access === "write" ? listWritablePlaces() : places;
         for (const typed of sources) {
-            if (isSameType(typed.type, target)) {
+            // R32: a `*` reference to a function type cannot take a closure that writes its captures.
+            if (isSameType(typed.type, target) && canBorrow(typed) && (type.access === "write" || isClosureAssignable(target, typed.type))) {
                 values.push({ kind: "borrow", access: type.access, place: typed.place });
             }
         }
 
         return values;
     };
-    const buildCall = (operation: Operation): { call: Expression; type: Type } | undefined => {
-        const callee = pick(functions, operation.second);
-        if (!callee) {
-            return undefined;
-        }
-        const callArguments: { moved: boolean; value: Expression }[] = [];
-        for (const [index, parameter] of callee.parameters.entries()) {
+    const buildArguments = (parameters: Parameter[], typeArguments: Map<string, Type>, seed: number): Argument[] | undefined => {
+        const callArguments: Argument[] = [];
+        for (const [index, parameter] of parameters.entries()) {
+            const parameterType = substituteType(parameter.type, typeArguments);
             const candidates = parameter.owned
                 ? listPlaces()
-                      .filter((typed) => isSameType(typed.type, parameter.type))
+                      .filter((typed) => isSameType(typed.type, parameterType) && canMove(typed))
                       .map((typed): Expression => ({ kind: "place", place: typed.place }))
-                : listValuesOfType(parameter.type, operation.third + index);
-            const value = pick(candidates, operation.third + index * 5);
+                : listValuesOfType(parameterType, seed + index);
+            const value = pick(candidates, seed + index * 5);
             if (!value) {
                 return undefined;
             }
             callArguments.push({ moved: parameter.owned, value });
         }
 
-        return { call: { kind: "call", callee: callee.name, arguments: callArguments }, type: callee.resultType };
+        return callArguments;
     };
-    const declare = (mutable: boolean, value: Expression, type: Type): void => {
+    // An owned parameter takes an unconsumed name of the current scope. If there is none, a new value, such as `Box(1)`,
+    // is declared for the call and hidden afterwards.
+    const buildArgumentsDeclaringOwned = (parameters: Parameter[], seed: number): Argument[] | undefined => {
+        const callArguments: Argument[] = [];
+        for (const [index, parameter] of parameters.entries()) {
+            if (!parameter.owned) {
+                const value = pick(listValuesOfType(parameter.type, seed + index), seed + index * 5);
+                if (!value) {
+                    return undefined;
+                }
+                callArguments.push({ moved: false, value });
+                continue;
+            }
+            let chosen = pick(
+                listBindings().filter((binding) => isSameType(binding.type, parameter.type) && canConsume(binding)),
+                seed + index,
+            );
+            if (!chosen) {
+                const fresh = pick(
+                    listValuesOfType(parameter.type, seed + index).filter((value) => value.kind !== "place"),
+                    seed,
+                );
+                if (!fresh) {
+                    return undefined;
+                }
+                chosen = declare(false, fresh, parameter.type, undefined, false);
+                chosen.hidden = true;
+            }
+            callArguments.push({ moved: true, value: { kind: "place", place: nameOf(chosen.name) } });
+        }
+        // An argument cannot read a name that an earlier argument moved (R4).
+        const movedNames = new Set(callArguments.flatMap((argument) => (argument.moved && argument.value.kind === "place" ? [getRootName(argument.value.place)] : [])));
+        const readsMovedName = callArguments.some((argument) => !argument.moved && listRootNames(argument.value).some((name) => movedNames.has(name)));
+
+        return readsMovedName ? undefined : callArguments;
+    };
+    const registerErrorDefer = (binding: Binding): void => {
+        getCurrentScope().statements.push({ kind: "defer", statement: { kind: binding.type.kind === "file" ? "close" : "free", name: binding.name, line: 0 }, line: 0, onError: true });
+        binding.errorDeferred = true;
+        // A mistake: the `errdefer` stands where a `defer` was needed, so the owner leaks on every other exit.
+        if (roll(mistakePercent)) {
+            binding.deferred = true;
+        }
+    };
+    const declare = (mutable: boolean, value: Expression, type: Type, arena?: string, canBeDeferred = true): Binding => {
         const name = nameSource.createName();
-        getCurrentScope().statements.push({ kind: "declare", mutable, name, value, line: 0 });
-        getCurrentScope().bindings.push({ name, type, mutable });
+        pushStatement({ kind: "declare", mutable, name, value, line: 0 });
+        const binding: Binding = { ...createBinding(name, type, mutable, scopes.length), arena };
+        getCurrentScope().bindings.push(binding);
+        const canDefer = canBeDeferred && canDeferType(type);
+        if (canDefer && roll(deferPercent)) {
+            pushStatement({ kind: "defer", statement: { kind: type.kind === "file" ? "close" : "free", name, line: 0 }, line: 0, onError: false });
+            binding.deferred = true;
+        } else if (canDefer && body.fallible && roll(errorDeferPercent)) {
+            registerErrorDefer(binding);
+        }
+
+        return binding;
+    };
+    const pushCallResult = (call: Expression, type: Type, mutable: boolean, arena?: string): void => {
+        if (type.kind === "unit") {
+            pushStatement({ kind: "expression", value: call, line: 0 });
+        } else {
+            declare(mutable, call, type, arena);
+        }
+    };
+
+    // Owners that the body still holds on this path, from the outer scope to the inner one.
+    const listHeldOwners = (): Binding[] => listBindings().filter((binding) => isOwnerType(binding.type) && !binding.consumed && !binding.external);
+    // R45: an error leaves every enclosing block. Every owner must be covered by `defer` or `errdefer` before a `try`.
+    // An owner of the current scope gets an `errdefer` now. Rarely, the `errdefer` is left out by mistake.
+    // An uncovered owner of an outer scope skips the `try`, except rarely by mistake.
+    const prepareErrorExit = (movedNames: Set<string>): boolean => {
+        for (const binding of listHeldOwners()) {
+            if (binding.deferred || binding.errorDeferred || movedNames.has(binding.name)) {
+                continue;
+            }
+            if (binding.depth === scopes.length && canDeferType(binding.type) && !roll(mistakePercent)) {
+                registerErrorDefer(binding);
+            } else if (!roll(mistakePercent)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    // Calls of a fallible function need `try`.
+    let failingExitCount = 0;
+    const pushFunctionCall = (callee: FunctionDeclaration, callArguments: Argument[], type: Type, mutable: boolean, arena?: string): void => {
+        const call: Extract<Expression, { kind: "call" }> = { kind: "call", callee: callee.name, arguments: callArguments, id: 0 };
+        if (!callee.fallible) {
+            pushCallResult(call, type, mutable, arena);
+            return;
+        }
+        const movedNames = new Set(callArguments.flatMap((argument) => (argument.value.kind === "place" && argument.value.place.kind === "name" ? [argument.value.place.name] : [])));
+        if (!prepareErrorExit(movedNames)) {
+            return;
+        }
+        failingExitCount += 1;
+        pushCallResult({ kind: "try", call }, type, mutable, arena);
+    };
+    const buildCall = (operation: Operation, pool: FunctionDeclaration[], mutable: boolean): void => {
+        const callee = pick(pool.filter(canCall), operation.second);
+        const callArguments = callee ? buildArguments(callee.parameters, new Map(), operation.third) : undefined;
+        if (callee && callArguments) {
+            pushFunctionCall(callee, callArguments, callee.resultType, mutable);
+        }
+    };
+
+    // The statements that consume an owner: `close`, a `drain` loop that closes every file, or `free`.
+    const createRelease = (binding: Binding): Statement[] => {
+        if (binding.type.kind === "file") {
+            return [{ kind: "close", name: binding.name, line: 0 }];
+        }
+        if (containsFile(binding.type)) {
+            const element = nameSource.createName();
+            const body: Statement[] = roll(forgetPercent) ? [] : [{ kind: "close", name: element, line: 0 }];
+
+            return [{ kind: "for", binding: element, iterable: { kind: "place", place: nameOf(binding.name) }, body, line: 0, endLine: 0, id: 0, drain: true }];
+        }
+
+        return [{ kind: "free", name: binding.name, line: 0 }];
+    };
+    const releaseNow = (binding: Binding): void => {
+        binding.consumed = true;
+        getCurrentScope().statements.push(...createRelease(binding));
+    };
+    // R37: consumes every owner that the scope still holds. Some releases are forgotten, and some land too early.
+    const releaseScope = (scope: Scope): void => {
+        for (const binding of [...scope.bindings].reverse()) {
+            if (!isOwnerType(binding.type) || binding.consumed || binding.deferred || binding.external) {
+                continue;
+            }
+            binding.consumed = true;
+            if (roll(forgetPercent)) {
+                continue;
+            }
+            const release = createRelease(binding);
+            const declaration = scope.statements.findIndex((statement) => statement.kind === "declare" && statement.name === binding.name);
+            const position = roll(earlyPercent) ? declaration + 1 + (diceState % (scope.statements.length - declaration)) : scope.statements.length;
+            scope.statements.splice(position, 0, ...release);
+        }
     };
     const closeScope = (): void => {
+        if (!getCurrentScope().exited) {
+            releaseScope(getCurrentScope());
+        }
         const closed = scopes.pop() as Scope;
         const parent = getCurrentScope();
         switch (closed.kind) {
@@ -328,24 +798,525 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                 parent.statements.push({ kind: "while", body: closed.statements, line: 0, endLine: 0 });
                 break;
             case "for": {
-                const loop = closed.loop as { binding: string; iterable: Expression };
-                parent.statements.push({ kind: "for", binding: loop.binding, iterable: loop.iterable, body: closed.statements, line: 0, endLine: 0, id: 0 });
+                const loop = closed.loop as { binding: string; iterable: Expression; drain: boolean };
+                parent.statements.push({ kind: "for", binding: loop.binding, iterable: loop.iterable, body: closed.statements, line: 0, endLine: 0, id: 0, drain: loop.drain });
+                break;
+            }
+            case "arm": {
+                // Each case needs one arm (R50). The arms that the operations did not reach get a short body.
+                const match = closed.match as MatchState;
+                recordArm(match, closed);
+                while (match.arms.length < match.union.fields.length) {
+                    openArm(match);
+                    releaseScope(getCurrentScope());
+                    recordArm(match, scopes.pop() as Scope);
+                }
+                parent.statements.push({ kind: "match", access: match.access, place: match.place, arms: match.arms, line: 0, endLine: 0 });
+                finishHold(match);
                 break;
             }
         }
     };
+    const recordArm = (match: MatchState, scope: Scope): void => {
+        const field = match.union.fields[match.arms.length] as { name: string };
+        match.arms.push({ caseName: field.name, binding: (scope.bindings[0] as Binding).name, body: scope.statements, line: 0, endLine: 0 });
+    };
+    // Starts the arm of the next case. Its body starts by reading or writing through the binding, or by storing it in the holder.
+    const openArm = (match: MatchState): void => {
+        const field = match.union.fields[match.arms.length] as { name: string; type: Type };
+        const binding = createBinding(nameSource.createName(), { kind: "reference", access: match.access, target: field.type }, false, scopes.length + 1);
+        scopes.push({ ...createScope("arm"), bindings: [binding], match });
+        if (match.hold && match.hold.caseIndex === match.arms.length) {
+            pushStatement({ kind: "assign", target: nameOf(match.hold.holder), value: { kind: "place", place: nameOf(binding.name) }, line: 0 });
+            return;
+        }
+        if (!roll(70)) {
+            return;
+        }
+        const places: TypedPlace[] = [];
+        expandPlace(nameOf(binding.name), binding.type, false, true, places);
+        if (match.access === "write") {
+            const target = pick(
+                places.filter((typed) => typed.writable && !isOwnerType(typed.type)),
+                diceState,
+            );
+            const value = target ? pick(listValuesOfType(target.type, diceState), diceState) : undefined;
+            if (target && value) {
+                pushStatement({ kind: "assign", target: target.place, value, line: 0 });
+            }
+            return;
+        }
+        const read = pick(
+            places.filter((typed) => hasDereference(typed.place) && !isMoving(typed.type)),
+            diceState,
+        );
+        if (read) {
+            declare(false, { kind: "place", place: read.place }, read.type);
+        }
+    };
+    // `match` on a union, as the start of its first arm. Rarely, an outer name holds the binding of one arm past the `match`.
+    const openMatch = (access: Access, operation: Operation): void => {
+        if (scopes.length > maximumDepth) {
+            return;
+        }
+        const sources = (access === "write" ? listWritablePlaces() : listPlaces()).filter((typed) => isUnion(typed.type));
+        let matched = pick(sources, operation.second);
+        if (!matched) {
+            const declared = declareUnion(operation, true);
+            if (!declared) {
+                return;
+            }
+            matched = { place: nameOf(declared.name), type: declared.type, writable: true };
+        }
+        const union = findStructure((matched.type as { name: string }).name);
+        const match: MatchState = { access, place: matched.place, union, arms: [], hold: null };
+        if (access === "read" && matched.place.kind === "name" && roll(holdPercent)) {
+            const caseIndex = diceState % union.fields.length;
+            const holderType = readOf((union.fields[caseIndex] as { type: Type }).type);
+            const value = pick(listValuesOfType(holderType, operation.third), operation.third);
+            if (value) {
+                match.hold = { holder: declare(true, value, holderType).name, caseIndex };
+            }
+        }
+        openArm(match);
+    };
+    // After a `match` that stored a binding in a holder: sometimes reassigns or frees the union, then reads through the holder.
+    const finishHold = (match: MatchState): void => {
+        if (!match.hold) {
+            return;
+        }
+        const holder = findBinding(match.hold.holder) as Binding;
+        const target = match.place.kind === "name" ? findBinding(match.place.name) : undefined;
+        if (target && roll(50)) {
+            if (isOwnerType(target.type)) {
+                if (canConsume(target)) {
+                    releaseNow(target);
+                }
+            } else if (target.mutable) {
+                const value = buildVariant(match.union, diceState, 0);
+                if (value) {
+                    pushStatement({ kind: "assign", target: match.place, value, line: 0 });
+                }
+            }
+        }
+        const places: TypedPlace[] = [];
+        expandPlace(nameOf(holder.name), holder.type, false, true, places);
+        const read = pick(
+            places.filter((typed) => typed.type.kind === "int"),
+            diceState,
+        );
+        if (read) {
+            declare(false, { kind: "place", place: read.place }, intType);
+        }
+    };
+    const declareUnion = (operation: Operation, mutable: boolean): Binding | undefined => {
+        const union = pick(unionStructures, operation.second) as StructureDeclaration;
+        const value = buildVariant(union, operation.third, 0);
+
+        return value ? declare(mutable, value, { kind: "structure", name: union.name }) : undefined;
+    };
+    // R45: an exit leaves every enclosing block. Releases every owner that no `defer` releases on this exit, from the inner block out.
+    // Rarely, one is forgotten.
+    const releaseForExit = (isError: boolean): void => {
+        for (const binding of listHeldOwners().reverse()) {
+            if (binding.deferred || (isError && binding.errorDeferred) || roll(forgetPercent)) {
+                continue;
+            }
+            getCurrentScope().statements.push(...createRelease(binding));
+        }
+    };
+    // The value of an early `return`. The locals are released before it, so it reads only the parameters that are not owned.
+    const exitValues: Expression[] = [];
+    const buildExitValue = (seed: number): Expression | undefined => {
+        const request = resultRequest as ResultRequest;
+        isBuildingExitValue = true;
+        try {
+            if (request.arena && request.type.kind === "reference") {
+                const target = request.type.target;
+                const value = target.kind === "structure" ? buildLiteral(target.name, seed, 0) : pick(listValuesOfType(target, seed), seed);
+
+                return value ? { kind: "create", access: request.type.access, arena: request.arena, value, id: 0 } : undefined;
+            }
+            // A moving value can be moved out of a name only (R3, R18).
+            const candidates = listResultCandidates(request.type, listPlaces(), canMove).filter(
+                (candidate) => (candidate.kind !== "borrow" || hasDereference(candidate.place)) && (candidate.kind !== "place" || candidate.place.kind === "name" || !isMoving(request.type)),
+            );
+            if (request.type.kind === "box") {
+                candidates.push(...listValuesOfType(request.type, seed).filter((value) => value.kind === "box"));
+            }
+
+            return pick(candidates, seed);
+        } finally {
+            isBuildingExitValue = false;
+        }
+    };
+    // `return` or `fail;`, after the releases that the exit needs. Wrapped in `if ? { }`, or at the end of the current scope, which it closes.
+    const emitExit = (kind: "return" | "fail", isWrapped: boolean, seed: number): boolean => {
+        if ((kind === "return" && body.kind !== "function") || (kind === "fail" && !body.fallible)) {
+            return false;
+        }
+        let value: Expression | null = null;
+        if (kind === "return" && resultRequest) {
+            value = buildExitValue(seed) ?? null;
+            if (!value) {
+                return false;
+            }
+            exitValues.push(value);
+        }
+        // An exit at the end of a plain block would make the code after the block unreachable.
+        if (isWrapped || scopes.length === 1 || getCurrentScope().kind === "block") {
+            scopes.push(createScope("then"));
+        }
+        releaseForExit(kind === "fail");
+        getCurrentScope().statements.push(kind === "return" ? { kind: "return", value, line: 0 } : { kind: "fail", line: 0 });
+        getCurrentScope().exited = true;
+        closeScope();
+        if (kind === "fail") {
+            failingExitCount += 1;
+        }
+
+        return true;
+    };
+
     const openScope = (kind: ScopeKind): void => {
         if (scopes.length <= maximumDepth) {
             scopes.push(createScope(kind));
         }
     };
+    const openLoop = (binding: string, type: Type, iterable: Expression, drain: boolean): void => {
+        if (scopes.length <= maximumDepth) {
+            scopes.push({ ...createScope("for"), bindings: [createBinding(binding, type, false, scopes.length + 1)], loop: { binding, iterable, drain } });
+        }
+    };
 
+    const applyResourceOperation = (operation: Operation, mutable: boolean): void => {
+        switch (operation.extra % 8) {
+            case 0:
+                declare(mutable, { kind: "open" }, fileType);
+                break;
+            case 1: {
+                // Releases an owner now. If a reference into it is used later, this is a release too early.
+                const chosen = pick(
+                    listBindings().filter((binding) => isOwnerType(binding.type) && canConsume(binding)),
+                    operation.second,
+                );
+                if (chosen) {
+                    releaseNow(chosen);
+                }
+                break;
+            }
+            case 2: {
+                const first = pick(listValuesOfType(fileType, operation.third), operation.second) as Expression;
+                const elements: Expression[] = operation.third % 2 === 0 ? [first] : [first, { kind: "open" }];
+                declare(mutable, { kind: "list", elements }, listOf(fileType));
+                break;
+            }
+            case 3: {
+                const list = pick(
+                    listWritablePlaces().filter((typed) => isSameType(typed.type, listOf(fileType))),
+                    operation.second,
+                );
+                if (list) {
+                    pushStatement({ kind: "append", list: list.place, value: pick(listValuesOfType(fileType, operation.third), operation.third) as Expression, line: 0 });
+                }
+                break;
+            }
+            case 4: {
+                const lists = listBindings().filter((binding) => binding.type.kind === "list" && canConsume(binding));
+                const fileLists = lists.filter((binding) => containsFile(binding.type));
+                const chosen = pick(operation.first % 3 === 0 || fileLists.length === 0 ? lists : fileLists, operation.second);
+                if (chosen && chosen.type.kind === "list" && scopes.length <= maximumDepth) {
+                    chosen.consumed = true;
+                    openLoop(nameSource.createName(), chosen.type.element, { kind: "place", place: nameOf(chosen.name) }, true);
+                }
+                break;
+            }
+            case 5: {
+                // `replace` is the way to overwrite an owner (R38). Sometimes its result is dropped, which leaks an owner (R37).
+                const targets = listWritablePlaces().filter((typed) => typed.type.kind !== "function" && typed.type.kind !== "parameter");
+                const owners = targets.filter((typed) => isOwnerType(typed.type));
+                const target = pick(owners.length > 0 && operation.first % 3 !== 0 ? owners : targets, operation.second);
+                const value = target
+                    ? pick(
+                          listValuesOfType(target.type, operation.third).filter((candidate) => candidate.kind !== "place" || formatPlace(candidate.place) !== formatPlace(target.place)),
+                          operation.third,
+                      )
+                    : undefined;
+                if (!target || !value) {
+                    break;
+                }
+                const replace: Expression = { kind: "replace", place: target.place, value };
+                if (roll(10)) {
+                    pushStatement({ kind: "expression", value: replace, line: 0 });
+                } else {
+                    declare(mutable, replace, target.type);
+                }
+                break;
+            }
+            case 6: {
+                const file = pick(
+                    listPlaces().filter((typed) => typed.type.kind === "file"),
+                    operation.second,
+                );
+                if (file) {
+                    const size: Expression = { kind: "size", place: file.place };
+                    declare(mutable, operation.third % 3 === 0 ? { kind: "add", left: size, right: { kind: "literal", value: 1 } } : size, intType);
+                }
+                break;
+            }
+            default: {
+                const pool = functions.filter((candidate) => candidate.typeParameters.length === 0 && (mentionsFile(candidate.resultType) || candidate.parameters.some((parameter) => mentionsFile(parameter.type))));
+                buildCall(operation, pool, mutable);
+                break;
+            }
+        }
+    };
+
+    const findOrDeclareArena = (operation: Operation): TypedPlace => {
+        const arena = pick(
+            listPlaces().filter((typed) => typed.type.kind === "arena"),
+            operation.second,
+        );
+        if (arena) {
+            return arena;
+        }
+        const binding = declare(true, { kind: "arena" }, arenaType);
+
+        return { place: nameOf(binding.name), type: arenaType, writable: true };
+    };
+    // Creates one to three leaves in an arena, then maybe a `Pair` over two of them, then maybe a `Tree` over two pairs.
+    const buildArenaTree = (operation: Operation, mutable: boolean): void => {
+        const arena = findOrDeclareArena(operation);
+        const arenaPath = formatPlace(arena.place);
+        const leaves: Expression[] = [];
+        for (let index = 0; index < 1 + (operation.first % 3); index += 1) {
+            const access = (operation.second + index) % 3 === 0 ? "write" : "read";
+            const isInt = (operation.third + index) % 5 === 0;
+            const value = isInt ? pick(listValuesOfType(intType, operation.third + index), operation.third + index) : buildLiteral("Point", operation.third + index, 0);
+            if (!value) {
+                continue;
+            }
+            const leaf = declare(mutable, { kind: "create", access, arena: arena.place, value, id: 0 }, { kind: "reference", access, target: isInt ? intType : pointType }, arenaPath);
+            if (!isInt) {
+                leaves.push(access === "read" ? { kind: "place", place: nameOf(leaf.name) } : { kind: "borrow", access: "read", place: { kind: "dereference", of: nameOf(leaf.name) } });
+            }
+        }
+        const [start, end] = leaves;
+        if (!start || !end || operation.first % 2 !== 0) {
+            return;
+        }
+        const pairs = listPlaces().filter((typed) => typed.place.kind === "name" && isSameType(typed.type, readOf(pairType)) && findBinding(typed.place.name)?.arena === arenaPath);
+        const pair = declare(false, { kind: "create", access: "read", arena: arena.place, value: { kind: "structure", typeName: "Pair", fields: [{ name: "start", value: start }, { name: "end", value: end }] }, id: 0 }, readOf(pairType), arenaPath);
+        const other = pick(pairs, operation.third)?.place ?? nameOf(pair.name);
+        if (operation.third % 2 === 0) {
+            const fields = [
+                { name: "left", value: { kind: "place", place: other } as Expression },
+                { name: "right", value: { kind: "place", place: nameOf(pair.name) } as Expression },
+            ];
+            declare(false, { kind: "create", access: operation.second % 4 === 0 ? "write" : "read", arena: arena.place, value: { kind: "structure", typeName: "Tree", fields }, id: 0 }, operation.second % 4 === 0 ? writeOf(treeType) : readOf(treeType), arenaPath);
+        }
+    };
+    const applyArenaOperation = (operation: Operation, mutable: boolean): void => {
+        const arenaBindings = (): Binding[] => listBindings().filter((binding) => binding.type.kind === "arena" && canConsume(binding));
+        switch (operation.extra % 6) {
+            case 0:
+                declare(mutable, { kind: "arena" }, arenaType);
+                break;
+            case 1:
+                buildArenaTree(operation, mutable);
+                break;
+            case 2: {
+                // Holds several values of the arena at once: reads two, or writes one through a `createMutable` result.
+                if (operation.first % 2 === 0) {
+                    const ints = listPlaces().filter((typed) => typed.type.kind === "int" && isArenaCell(typed));
+                    const left = pick(ints, operation.second);
+                    const right = pick(ints, operation.third);
+                    if (left && right) {
+                        declare(mutable, { kind: "add", left: { kind: "place", place: left.place }, right: { kind: "place", place: right.place } }, intType);
+                    }
+                } else {
+                    const target = pick(
+                        listWritablePlaces().filter((typed) => typed.type.kind === "int" && isArenaCell(typed)),
+                        operation.second,
+                    );
+                    if (target) {
+                        pushStatement({ kind: "assign", target: target.place, value: pick(listValuesOfType(intType, operation.third), operation.third) as Expression, line: 0 });
+                    }
+                }
+                break;
+            }
+            case 3: {
+                // Frees an arena. A later read of one of its values is a use after free.
+                const arena = pick(arenaBindings(), operation.second);
+                if (!arena) {
+                    break;
+                }
+                releaseNow(arena);
+                const cell = pick(
+                    listPlaces().filter((typed) => typed.type.kind === "int" && findBinding(getRootName(typed.place))?.arena === arena.name),
+                    operation.third,
+                );
+                if (cell && roll(30)) {
+                    declare(mutable, { kind: "place", place: cell.place }, intType);
+                }
+                break;
+            }
+            case 4: {
+                const arena = pick(arenaBindings(), operation.second);
+                if (arena) {
+                    declare(mutable, { kind: "place", place: nameOf(arena.name) }, arenaType);
+                }
+                break;
+            }
+            default: {
+                const pool = [...context.arenaFunctions, ...functions.filter(mentionsArena)];
+                const broken = context.arenaFunctions.find((candidate) => brokenArenaFunctions.has(candidate.name));
+                const callee = broken && operation.first % 4 === 0 ? broken : pick(pool, operation.second);
+                if (!callee) {
+                    break;
+                }
+                findOrDeclareArena(operation);
+                const typeParameter = callee.typeParameters[0];
+                const typeArguments = typeParameter ? new Map([[typeParameter.name, pick(arenaTypeArgumentPalette, operation.first) as Type]]) : new Map<string, Type>();
+                const callArguments = buildArguments(callee.parameters, typeArguments, operation.third);
+                if (callArguments) {
+                    pushFunctionCall(callee, callArguments, substituteType(callee.resultType, typeArguments), mutable, "call");
+                }
+                break;
+            }
+        }
+    };
+
+    const applyExitOperation = (operation: Operation, mutable: boolean): void => {
+        const isWrapped = operation.first % 3 !== 0;
+        switch (operation.kind % 6) {
+            case 0:
+            case 1:
+                if (!emitExit("return", isWrapped, operation.third)) {
+                    emitExit("fail", isWrapped, operation.third);
+                }
+                break;
+            case 2:
+                emitExit("fail", isWrapped, operation.third);
+                break;
+            case 3:
+            case 4: {
+                const pool = [...functions, ...context.recursiveFunctions].filter((candidate) => candidate.fallible && canCall(candidate));
+                const callee = pick(pool, operation.second);
+                const callArguments = callee ? buildArgumentsDeclaringOwned(callee.parameters, operation.third) : undefined;
+                if (callee && callArguments) {
+                    pushFunctionCall(callee, callArguments, callee.resultType, mutable);
+                } else {
+                    emitExit("return", isWrapped, operation.third);
+                }
+                break;
+            }
+            default: {
+                const chosen = pick(
+                    listBindings().filter((binding) => canConsume(binding) && canDeferType(binding.type)),
+                    operation.second,
+                );
+                if (chosen && body.fallible) {
+                    registerErrorDefer(chosen);
+                }
+                break;
+            }
+        }
+    };
+    const applyUnionOperation = (operation: Operation, mutable: boolean): void => {
+        switch (operation.kind % 6) {
+            case 0:
+                declareUnion(operation, mutable);
+                break;
+            case 1: {
+                // Another case replaces the whole value. An owner is overwritten only by mistake (R38).
+                const allowMistake = roll(mistakePercent);
+                const target = pick(
+                    listWritablePlaces().filter((typed) => isUnion(typed.type) && (allowMistake || !isOwnerType(typed.type))),
+                    operation.second,
+                );
+                const value = target ? buildVariant(findStructure((target.type as { name: string }).name), operation.third, 0) : undefined;
+                if (target && value) {
+                    pushStatement({ kind: "assign", target: target.place, value, line: 0 });
+                }
+                break;
+            }
+            case 5: {
+                const chosen = pick(
+                    listBindings().filter((binding) => isUnion(binding.type) && isOwnerType(binding.type) && canConsume(binding)),
+                    operation.second,
+                );
+                if (chosen) {
+                    releaseNow(chosen);
+                } else {
+                    declareUnion(operation, mutable);
+                }
+                break;
+            }
+            default:
+                openMatch(operation.first % 2 === 0 ? "read" : "write", operation);
+                break;
+        }
+    };
+    // A call of a recursive function. A body calls itself behind `if ? { }`, so a run without choices left ends.
+    const pushSelfCall = (self: FunctionDeclaration, seed: number, mutable: boolean): void => {
+        scopes.push(createScope("then"));
+        const callArguments = buildArgumentsDeclaringOwned(self.parameters, seed);
+        if (callArguments) {
+            pushFunctionCall(self, callArguments, self.resultType, mutable);
+        }
+        closeScope();
+    };
+    const applyRecursionOperation = (operation: Operation, mutable: boolean): void => {
+        if (body.self && operation.first % 2 === 0) {
+            pushSelfCall(body.self, operation.third, mutable);
+            return;
+        }
+        const callee = pick(context.recursiveFunctions.filter(canCall), operation.second);
+        if (!callee) {
+            return;
+        }
+        if (mentionsArena(callee)) {
+            findOrDeclareArena(operation);
+        }
+        const callArguments = buildArgumentsDeclaringOwned(callee.parameters, operation.third);
+        if (callArguments) {
+            pushFunctionCall(callee, callArguments, callee.resultType, mutable, callee.resultArrows.some((arrow) => arrow.fresh) ? "call" : undefined);
+        }
+    };
+
+    // A recursive function starts with its base case, then calls itself.
+    if (body.self) {
+        emitExit("return", true, seed);
+        pushSelfCall(body.self, seed, false);
+    }
     // A closure takes the operations that follow it as its body, so the loop walks an index.
     let operationIndex = 0;
     while (operationIndex < operations.length) {
         const operation = operations[operationIndex] as Operation;
         operationIndex += 1;
+        mixIn(operation);
         const mutable = operation.first % 2 === 0;
+        if (closureDepth === 0 && features.resources && operation.extra < 22) {
+            applyResourceOperation(operation, mutable);
+            continue;
+        }
+        if (closureDepth === 0 && features.arenas && operation.extra >= 78) {
+            applyArenaOperation(operation, mutable);
+            continue;
+        }
+        if (closureDepth === 0 && features.errors && operation.extra >= 22 && operation.extra < 34) {
+            applyExitOperation(operation, mutable);
+            continue;
+        }
+        if (closureDepth === 0 && features.unions && operation.extra >= 34 && operation.extra < 46) {
+            applyUnionOperation(operation, mutable);
+            continue;
+        }
+        if (closureDepth === 0 && features.recursion && operation.extra >= 46 && operation.extra < 56) {
+            applyRecursionOperation(operation, mutable);
+            continue;
+        }
         switch (operation.kind) {
             case 24: {
                 if (closureDepth >= 1) {
@@ -354,21 +1325,26 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                 const bodyLength = operation.first % 4;
                 const bodyOperations = operations.slice(operationIndex, operationIndex + bodyLength);
                 operationIndex += bodyLength;
-                const outerBindings = scopes.flatMap((scope) => scope.bindings);
+                const outerBindings = listBindings();
                 const parameters = operation.second % 2 === 0 ? [{ name: nameSource.createName(), type: intType }] : [];
-                const built = buildStatements(bodyOperations, [...outerBindings, ...parameters.map((parameter) => ({ ...parameter, mutable: false }))], functions, nameSource, closureDepth + 1);
-                const innerPlaces = listPlacesOfBindings(built.bindings);
                 const resultKind = operation.third % 3;
                 const resultType: Type = resultKind === 0 ? { kind: "unit" } : resultKind === 1 ? intType : readOf(intType);
-                const result = resultKind === 0 ? null : (pick(listResultCandidates(resultType, innerPlaces), operation.third) ?? null);
-                const movable = outerBindings.filter((binding) => binding.type.kind === "box" || binding.type.kind === "list");
+                const innerBindings = [...outerBindings.map((binding) => ({ ...binding, external: true })), ...parameters.map((parameter) => createBinding(parameter.name, parameter.type, false, 1))];
+                const built = buildStatements(bodyOperations, innerBindings, context, operation.third + 1, closureDepth + 1, resultKind === 0 ? null : { type: resultType, arena: null, seed: operation.third }, {
+                    kind: "closure",
+                    fallible: false,
+                    self: null,
+                    parameters: new Set(),
+                });
+                // R40: a file cannot be captured with `^`.
+                const movable = outerBindings.filter((binding) => (binding.type.kind === "box" || binding.type.kind === "list") && !containsFile(binding.type) && !binding.hidden && (!isOwnerType(binding.type) || canConsume(binding)));
                 const moved = operation.third % 5 === 0 ? pick(movable, operation.second) : undefined;
                 const closure: Extract<Expression, { kind: "closure" }> = {
                     kind: "closure",
                     moves: moved ? [moved.name] : [],
                     parameters,
                     body: built.statements,
-                    result,
+                    result: built.result,
                     line: 0,
                     endLine: 0,
                 };
@@ -383,7 +1359,7 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                     },
                 );
                 const writes = [...captures.values()].some((mode) => mode === "write");
-                declare(true, closure, { kind: "function", parameters: parameters.map((parameter) => parameter.type), result: result ? resultType : { kind: "unit" }, writes, owns: closure.moves.length > 0 });
+                declare(true, closure, { kind: "function", parameters: parameters.map((parameter) => parameter.type), result: built.result ? resultType : { kind: "unit" }, writes, owns: closure.moves.length > 0 });
                 break;
             }
             case 27:
@@ -403,29 +1379,9 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                     break;
                 }
                 const typeArguments = new Map([[typeParameter.name, typeArgument]]);
-                const callArguments: { moved: boolean; value: Expression }[] = [];
-                for (const [index, parameter] of callee.parameters.entries()) {
-                    const parameterType = substituteType(parameter.type, typeArguments);
-                    const candidates = parameter.owned
-                        ? listPlaces()
-                              .filter((typed) => isSameType(typed.type, parameterType))
-                              .map((typed): Expression => ({ kind: "place", place: typed.place }))
-                        : listValuesOfType(parameterType, operation.third + index);
-                    const value = pick(candidates, operation.third + index * 5);
-                    if (!value) {
-                        break;
-                    }
-                    callArguments.push({ moved: parameter.owned, value });
-                }
-                if (callArguments.length !== callee.parameters.length) {
-                    break;
-                }
-                const call: Expression = { kind: "call", callee: callee.name, arguments: callArguments };
-                const resultType = substituteType(callee.resultType, typeArguments);
-                if (resultType.kind === "unit") {
-                    getCurrentScope().statements.push({ kind: "expression", value: call, line: 0 });
-                } else {
-                    declare(mutable, call, resultType);
+                const callArguments = buildArguments(callee.parameters, typeArguments, operation.third);
+                if (callArguments) {
+                    pushCallResult({ kind: "call", callee: callee.name, arguments: callArguments, id: 0 }, substituteType(callee.resultType, typeArguments), mutable);
                 }
                 break;
             }
@@ -436,7 +1392,7 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                     break;
                 }
                 const closureType = (chosen.type.kind === "reference" ? chosen.type.target : chosen.type) as Extract<Type, { kind: "function" }>;
-                const callArguments: { moved: boolean; value: Expression }[] = [];
+                const callArguments: Argument[] = [];
                 for (const [index, parameterType] of closureType.parameters.entries()) {
                     const value = pick(listValuesOfType(parameterType, operation.third + index), operation.third + index);
                     if (!value) {
@@ -447,12 +1403,7 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                 if (callArguments.length !== closureType.parameters.length) {
                     break;
                 }
-                const call: Expression = { kind: "call", callee: chosen.place.name, arguments: callArguments };
-                if (closureType.result.kind === "unit") {
-                    getCurrentScope().statements.push({ kind: "expression", value: call, line: 0 });
-                } else {
-                    declare(mutable, call, closureType.result);
-                }
+                pushCallResult({ kind: "call", callee: chosen.place.name, arguments: callArguments, id: 0 }, closureType.result, mutable);
                 break;
             }
             case 0:
@@ -464,12 +1415,19 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
             case 2:
                 openScope("while");
                 break;
-            case 3:
-                if (getCurrentScope().kind === "then") {
+            case 3: {
+                const current = getCurrentScope();
+                if (current.kind === "then") {
+                    releaseScope(current);
                     const then = scopes.pop() as Scope;
                     scopes.push(createScope("otherwise", then.statements));
+                } else if (current.kind === "arm" && current.match && current.match.arms.length + 1 < current.match.union.fields.length) {
+                    releaseScope(current);
+                    recordArm(current.match, scopes.pop() as Scope);
+                    openArm(current.match);
                 }
                 break;
+            }
             case 4:
                 if (scopes.length > 1) {
                     closeScope();
@@ -490,7 +1448,7 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                 );
                 const value = list && list.type.kind === "list" ? pick(listValuesOfType(list.type.element, operation.third), operation.third) : undefined;
                 if (list && value) {
-                    getCurrentScope().statements.push({ kind: "append", list: list.place, value, line: 0 });
+                    pushStatement({ kind: "append", list: list.place, value, line: 0 });
                 }
                 break;
             }
@@ -509,9 +1467,8 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                 }
                 if (operation.kind === 22) {
                     declare(mutable, iterable, sliceOf(access, element));
-                } else if (scopes.length <= maximumDepth) {
-                    const binding = nameSource.createName();
-                    scopes.push({ ...createScope("for"), bindings: [{ name: binding, type: { kind: "reference", access, target: element }, mutable: false }], loop: { binding, iterable } });
+                } else {
+                    openLoop(nameSource.createName(), { kind: "reference", access, target: element }, iterable, false);
                 }
                 break;
             }
@@ -526,15 +1483,9 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
             case 5:
             case 16:
             case 17:
-            case 18: {
-                const built = buildCall(operation);
-                if (built && built.type.kind === "unit") {
-                    getCurrentScope().statements.push({ kind: "expression", value: built.call, line: 0 });
-                } else if (built) {
-                    declare(mutable, built.call, built.type);
-                }
+            case 18:
+                buildCall(operation, functions, mutable);
                 break;
-            }
             case 6: {
                 const ints = listValuesOfType(intType, operation.third);
                 const value = pick(ints, operation.second) as Expression;
@@ -556,7 +1507,7 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                 break;
             }
             case 9: {
-                const typed = pick(listPlaces(), operation.second);
+                const typed = pick(listPlaces().filter(canMove), operation.second);
                 if (typed) {
                     declare(mutable, { kind: "place", place: typed.place }, typed.type);
                 }
@@ -564,19 +1515,30 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
             }
             case 10:
             case 11: {
+                // R38: an owner is overwritten only after it was consumed in the same scope, or rarely by mistake.
                 const isThroughReference = operation.kind === 11;
+                const allowMistake = roll(mistakePercent);
+                const consumedOwners = isThroughReference
+                    ? []
+                    : listBindings()
+                          .filter((binding) => binding.mutable && binding.consumed && !binding.deferred && !binding.external && binding.depth === scopes.length && isOwnerType(binding.type))
+                          .map((binding): TypedPlace => ({ place: nameOf(binding.name), type: binding.type, writable: true }));
                 const typed = pick(
-                    listWritablePlaces().filter((candidate) => hasDereference(candidate.place) === isThroughReference),
+                    [...listWritablePlaces().filter((candidate) => hasDereference(candidate.place) === isThroughReference && (allowMistake || !isOwnerType(candidate.type))), ...consumedOwners],
                     operation.second,
                 );
                 const value = typed ? pick(listValuesOfType(typed.type, operation.third), operation.third) : undefined;
                 if (typed && value) {
-                    getCurrentScope().statements.push({ kind: "assign", target: typed.place, value, line: 0 });
+                    pushStatement({ kind: "assign", target: typed.place, value, line: 0 });
+                    const binding = typed.place.kind === "name" ? findBinding(typed.place.name) : undefined;
+                    if (binding && binding.depth === scopes.length) {
+                        binding.consumed = false;
+                    }
                 }
                 break;
             }
             case 12: {
-                const structure = pick(structures, operation.second) as StructureDeclaration;
+                const structure = pick(literalStructures, operation.second) as StructureDeclaration;
                 const literal = buildLiteral(structure.name, operation.third, 0);
                 if (literal) {
                     declare(mutable, literal, { kind: "structure", name: structure.name });
@@ -598,35 +1560,59 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
     while (scopes.length > 1) {
         closeScope();
     }
+    // A fallible function fails on some path.
+    if (body.kind === "function" && body.fallible && failingExitCount === 0) {
+        emitExit("fail", true, seed);
+    }
 
-    return { statements: getCurrentScope().statements, bindings: getCurrentScope().bindings };
-}
-
-function listResultCandidates(resultType: Type, places: TypedPlace[]): Expression[] {
-    const candidates: Expression[] = places.filter((typed) => isSameType(typed.type, resultType)).map((typed) => ({ kind: "place", place: typed.place }));
-    if (resultType.kind === "reference") {
-        for (const typed of places) {
-            if (isSameType(typed.type, resultType.target) && (resultType.access === "read" || typed.writable)) {
-                candidates.push({ kind: "borrow", access: resultType.access, place: typed.place });
-            }
+    const root = getCurrentScope();
+    let result: Expression | null = null;
+    if (resultRequest && resultRequest.arena && resultRequest.type.kind === "reference") {
+        const arenaPath = formatPlace(resultRequest.arena);
+        const made = root.bindings.filter((binding) => binding.arena === arenaPath && !binding.consumed && isSameType(binding.type, resultRequest.type));
+        const chosen = pick(made, resultRequest.seed);
+        const target = resultRequest.type.target;
+        const value = chosen ? undefined : target.kind === "structure" ? buildLiteral(target.name, resultRequest.seed, 0) : pick(listValuesOfType(target, resultRequest.seed), resultRequest.seed);
+        if (chosen) {
+            result = { kind: "place", place: nameOf(chosen.name) };
+        } else if (value) {
+            result = { kind: "create", access: resultRequest.type.access, arena: resultRequest.arena, value, id: 0 };
         }
+    } else if (resultRequest) {
+        result = pick(listResultCandidates(resultRequest.type, listPlacesOfBindings(root.bindings).filter(isLive), canMove), resultRequest.seed) ?? null;
     }
-    if (resultType.kind === "int") {
-        candidates.push({ kind: "literal", value: 1 });
+    if (result) {
+        markMoves(result);
     }
+    releaseScope(root);
 
-    return candidates;
+    return { statements: root.statements, bindings: root.bindings, result, exitValues };
 }
 
-function buildFunction(plan: FunctionPlan, index: number, functions: FunctionDeclaration[], nameSource: NameSource): FunctionDeclaration {
+function buildFunction(plan: FunctionPlan, index: number, context: Context): FunctionDeclaration {
+    const { nameSource, features } = context;
     const parameters: Parameter[] = plan.parameterTypes.map((typeIndex) => {
         const type = parameterPalette[typeIndex % parameterPalette.length] as Type;
 
         return { name: nameSource.createName(), owned: type.kind !== "reference" && type.kind !== "slice" && isMoving(type), type, arrows: [] };
     });
+    const isFileFunction = plan.flavor === 0 && features.resources;
+    const isArenaFunction = plan.flavor === 1 && features.arenas;
+    if (isFileFunction) {
+        const type = pick(fileParameterPalette, plan.seed) as Type;
+        parameters.splice(plan.seed % (parameters.length + 1), 0, { name: nameSource.createName(), owned: type.kind === "file", type, arrows: [] });
+    }
+    const arenaParameter: Parameter | null = isArenaFunction ? { name: nameSource.createName(), owned: false, type: plan.seed % 2 === 0 ? readOf(arenaType) : writeOf(arenaType), arrows: [] } : null;
+    if (arenaParameter) {
+        parameters.unshift(arenaParameter);
+    }
     const candidates = parameters.flatMap(listArrowCandidates);
     // Mode 0 to 4: all candidates, which every body fits. Mode 5 to 7: a random part, which may not fit.
     const chooseArrowPaths = (seed: number): string[] => (plan.arrowMode < 5 ? candidates : candidates.filter((_, candidateIndex) => Math.floor(seed / 2 ** candidateIndex) % 2 === 1));
+    // Values created in the arena may hold references to other parameters (R22). Only a write reference can have arrows.
+    if (arenaParameter && arenaParameter.type.kind === "reference" && arenaParameter.type.access === "write") {
+        arenaParameter.arrows = chooseArrowPaths(plan.seed).filter((path) => path !== `${arenaParameter.name}.*`).map((path): Arrow => ({ field: null, path, fresh: false }));
+    }
     for (const [parameterIndex, parameter] of parameters.entries()) {
         const type = parameter.type;
         if (type.kind !== "reference" || type.access !== "write" || listReferencePaths(type.target).length === 0 || plan.seed % 3 === 0) {
@@ -636,35 +1622,101 @@ function buildFunction(plan: FunctionPlan, index: number, functions: FunctionDec
         // Mode 6 and 7 use field arrows, which replace what the field points at after the call.
         parameter.arrows =
             plan.arrowMode >= 6
-                ? listReferencePaths(type.target).flatMap((relative) => paths.slice(0, 1).map((path): Arrow => ({ field: relative.split(".")[0] as string, path })))
-                : paths.map((path): Arrow => ({ field: null, path }));
+                ? listReferencePaths(type.target).flatMap((relative) => paths.slice(0, 1).map((path): Arrow => ({ field: relative.split(".")[0] as string, path, fresh: false })))
+                : paths.map((path): Arrow => ({ field: null, path, fresh: false }));
     }
-    const bindings: Binding[] = parameters.map((parameter) => ({ name: parameter.name, type: parameter.type, mutable: false }));
-    const built = buildStatements(plan.operations, bindings, functions, nameSource);
+    const bindings: Binding[] = parameters.map((parameter) => createBinding(parameter.name, parameter.type, false, 1));
+
     let resultType = resultPalette[plan.resultType % resultPalette.length] as Type;
-    let result = resultType.kind === "unit" ? null : (pick(listResultCandidates(resultType, listPlacesOfBindings(built.bindings)), plan.seed) ?? null);
-    let resultArrows: Arrow[] = listReferencePaths(resultType).length === 0 ? [] : chooseArrowPaths(plan.seed * 3 + 1).map((path): Arrow => ({ field: null, path }));
-    if (result === null || (listReferencePaths(resultType).length > 0 && resultArrows.length === 0)) {
+    let resultArrows: Arrow[] = listReferencePaths(resultType).length === 0 ? [] : chooseArrowPaths(plan.seed * 3 + 1).map((path): Arrow => ({ field: null, path, fresh: false }));
+    let resultRequest: ResultRequest | null = { type: resultType, arena: null, seed: plan.seed };
+    if (arenaParameter) {
+        // A result in the arena, with a plain arrow or a `new` arrow (R44).
+        resultType = arenaResultPalette[plan.resultType % arenaResultPalette.length] as Type;
+        resultArrows = [{ field: null, path: `${arenaParameter.name}.*`, fresh: plan.arrowMode % 2 === 0 }];
+        resultRequest = { type: resultType, arena: { kind: "dereference", of: nameOf(arenaParameter.name) }, seed: plan.seed };
+    } else if (isFileFunction && plan.resultType % 3 === 0) {
+        resultType = fileType;
+        resultArrows = [];
+        resultRequest = { type: resultType, arena: null, seed: plan.seed };
+    }
+    const fallible = features.errors && plan.failMode < 2;
+    const isRecursive = features.recursion && plan.flavor === 2;
+    if (isRecursive) {
+        resultType = intType;
+        resultArrows = [];
+        resultRequest = { type: resultType, arena: null, seed: plan.seed };
+    }
+    if (resultType.kind === "unit" || (listReferencePaths(resultType).length > 0 && resultArrows.length === 0)) {
+        resultRequest = null;
+    }
+    const name = `f${index}`;
+    const self: FunctionDeclaration | null = isRecursive ? { name, typeParameters: [], parameters, resultType, resultArrows, body: [], result: null, fallible, line: 0, resultLine: 0, endLine: 0 } : null;
+    const unownedParameters = new Set(parameters.filter((parameter) => !parameter.owned).map((parameter) => parameter.name));
+    const built = buildStatements(plan.operations, bindings, context, plan.seed, 0, resultRequest, { kind: "function", fallible, self, parameters: unownedParameters });
+    // Early returns already give the result type. If no final result was found, the value of one of them can stand at the end too.
+    built.result ??= built.exitValues[0] ?? null;
+    if (!built.result) {
         resultType = { kind: "unit" };
-        result = null;
         resultArrows = [];
     }
+    // A file behind a reference parameter is read once, so `size` through a reference appears in every such function.
+    for (const parameter of parameters) {
+        if (parameter.type.kind === "reference" && parameter.type.target.kind === "file") {
+            built.statements.unshift({ kind: "declare", mutable: false, name: nameSource.createName(), value: { kind: "size", place: { kind: "dereference", of: nameOf(parameter.name) } }, line: 0 });
+        }
+    }
 
-    return { name: `f${index}`, typeParameters: [], parameters, resultType, resultArrows, body: built.statements, result, line: 0, resultLine: 0, endLine: 0 };
+    return { name, typeParameters: [], parameters, resultType, resultArrows, body: built.statements, result: built.result, fallible, line: 0, resultLine: 0, endLine: 0 };
 }
 
-function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: boolean[]): GeneratedProgram {
+type ProgramOptions = { arenas: boolean; slices: number };
+
+function chooseFeatures(seeds: FeatureSeeds, options: ProgramOptions): Features {
+    return {
+        explicitFrees: options.slices >= 9 && seeds.explicit % 2 === 0,
+        resources: options.slices >= 9 && seeds.resources < 30,
+        arenas: options.arenas && options.slices >= 10 && seeds.arenas < 30,
+        errors: options.slices >= 11 && seeds.errors < 25,
+        unions: options.slices >= 12 && seeds.unions < 25,
+        recursion: options.slices >= 13 && seeds.recursion < 25,
+    };
+}
+
+function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: boolean[], seeds: FeatureSeeds, options: ProgramOptions): GeneratedProgram {
     const nameSource = new NameSource();
+    const features = chooseFeatures(seeds, options);
     // Most programs get every working generic function. Some also get one that breaks its arrows.
     const generics = listGenericTemplates().filter((template) => !brokenGenerics.has(template.name) || (choices.length % 9 === 1 && template.name === (choices.length % 2 === 0 ? "g6" : "g7")));
+    // Some programs with arenas also get one arena function that breaks its `new` arrow.
+    const brokenArenaFunction = seeds.arenas % 16 === 3 ? (seeds.arenas === 3 ? "an6" : "an7") : null;
+    const arenaFunctions = features.arenas ? listArenaTemplates().filter((template) => !brokenArenaFunctions.has(template.name) || template.name === brokenArenaFunction) : [];
+    // Some programs with recursion and errors also get the recursive function that frees its box twice.
+    const brokenRecursiveFunction = features.errors && seeds.recursion % 8 === 1 ? "r5" : null;
+    const allowsArenas = options.arenas && options.slices >= 10;
+    const recursiveFunctions = features.recursion
+        ? listRecursiveTemplates().filter(
+              (template) => (!template.fallible || features.errors) && (allowsArenas || !mentionsArena(template)) && (!brokenRecursiveFunctions.has(template.name) || template.name === brokenRecursiveFunction),
+          )
+        : [];
     const functions: FunctionDeclaration[] = [...generics];
     for (const [index, plan] of plans.entries()) {
-        functions.push(buildFunction(plan, index, [...functions], nameSource));
+        functions.push(buildFunction(plan, index, { functions: [...functions], arenaFunctions, recursiveFunctions, nameSource, features }));
     }
-    const built = buildStatements(operations, [], functions, nameSource);
-    const source = formatProgram({ structures, functions, body: built.statements });
+    const built = buildStatements(operations, [], { functions, arenaFunctions, recursiveFunctions, nameSource, features }, choices.length + operations.length, 0, null, {
+        kind: "program",
+        fallible: features.errors,
+        self: null,
+        parameters: new Set(),
+    });
+    const source = formatProgram({
+        explicitFrees: features.explicitFrees,
+        structures: [...literalStructures, ...(features.arenas ? [treeStructure] : []), ...(features.unions ? unionStructures : [])],
+        functions: [...generics, ...arenaFunctions, ...recursiveFunctions, ...functions.slice(generics.length)],
+        body: built.statements,
+    });
 
-    // Parsing the printed text gives every statement its real line number.
+    // Parsing the printed text gives every statement its real line number and every call its id.
     try {
         return { program: parseProgram(source), source, choices };
     } catch (error) {
@@ -678,6 +1730,7 @@ const operationArbitrary = fc.record({
     first: fc.noBias(fc.nat({ max: 60 })),
     second: fc.noBias(fc.nat({ max: 60 })),
     third: fc.noBias(fc.nat({ max: 60 })),
+    extra: fc.noBias(fc.nat({ max: 99 })),
 });
 
 const functionPlanArbitrary = fc.record({
@@ -685,9 +1738,27 @@ const functionPlanArbitrary = fc.record({
     resultType: fc.noBias(fc.nat({ max: 60 })),
     arrowMode: fc.noBias(fc.nat({ max: 7 })),
     seed: fc.noBias(fc.nat({ max: 1000 })),
+    flavor: fc.noBias(fc.nat({ max: 5 })),
+    failMode: fc.noBias(fc.nat({ max: 3 })),
     operations: fc.array(operationArbitrary, { maxLength: 10, size: "max" }),
 });
 
-export const programArbitrary: fc.Arbitrary<GeneratedProgram> = fc
-    .tuple(fc.array(functionPlanArbitrary, { minLength: 1, maxLength: 3 }), fc.array(operationArbitrary, { minLength: 1, maxLength: 30, size: "max" }), fc.array(fc.boolean(), { maxLength: 24 }))
-    .map(([plans, operations, choices]) => buildProgram(plans, operations, choices));
+const featureSeedsArbitrary = fc.record({
+    explicit: fc.noBias(fc.nat({ max: 1 })),
+    resources: fc.noBias(fc.nat({ max: 99 })),
+    arenas: fc.noBias(fc.nat({ max: 99 })),
+    errors: fc.noBias(fc.nat({ max: 99 })),
+    unions: fc.noBias(fc.nat({ max: 99 })),
+    recursion: fc.noBias(fc.nat({ max: 99 })),
+});
+
+// `arenas: false` leaves out every slice 10 feature. `slices` leaves out the features of every later slice.
+export function createProgramArbitrary(options: { arenas: boolean; slices?: number }): fc.Arbitrary<GeneratedProgram> {
+    const programOptions: ProgramOptions = { arenas: options.arenas, slices: options.slices ?? sliceLimit };
+
+    return fc
+        .tuple(fc.array(functionPlanArbitrary, { minLength: 1, maxLength: 3 }), fc.array(operationArbitrary, { minLength: 1, maxLength: 30, size: "max" }), fc.array(fc.boolean(), { maxLength: 24 }), featureSeedsArbitrary)
+        .map(([plans, operations, choices, seeds]) => buildProgram(plans, operations, choices, seeds, programOptions));
+}
+
+export const programArbitrary: fc.Arbitrary<GeneratedProgram> = createProgramArbitrary({ arenas: arenasEnabled });

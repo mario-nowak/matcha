@@ -2,7 +2,7 @@
 
 ## Summary (2026-12-20)
 
-All eight slices are done. Each one ended with 1,000,000 generated programs, checked by the static checker and run by an independent interpreter, without a hole. Each one also caught a bug planted on purpose, which shows the test can find errors of that kind.
+All thirteen slices are done. Slices 9 to 13 were added on 2026-12-20: explicit frees and files, arenas, early exits and errors, unions, and recursion. Each slice ended with 1,000,000 generated programs, checked by the static checker and run by an independent interpreter, without a hole. Each one also caught a bug planted on purpose, which shows the test can find errors of that kind.
 
 ### Holes the fuzzer found, now fixed
 
@@ -18,6 +18,11 @@ All eight slices are done. Each one ended with 1,000,000 generated programs, che
 | 4 | An arrow means "into", not "exactly". | R24 |
 | 7 | A closure body could move a captured value out. | R33 |
 | 7 | A moved closure could still be called. | R4 |
+| 6 | A store into one list element dropped the references of the others. Found by hand while writing slice 9. | weak update |
+| 9 | A closure body could overwrite a box it owns without freeing it. | R38 |
+| 7, 9 | A function could copy a closure out of a reference, even when the closure owns moved values. | written function types own |
+| 7, 9 | An owning or writing closure could be assigned to a name whose closure type does neither. | closure types must fit |
+| 11 | An `errdefer` could free a value that was already passed on with `^` to the failing call. Found by hand in a sample program. | R4, R48 |
 
 ### Changes to the design
 
@@ -25,6 +30,9 @@ All eight slices are done. Each one ended with 1,000,000 generated programs, che
 2. **"In use" means every real read of a value.** That includes reads later in the same statement, reads through references created later, and reads inside a called function. The draft's "until its last use" was right, but "use" needed this meaning.
 3. **A call uses everything its arguments reach (R23).** A signature says where references may point after a call, but not what the body reads.
 4. **Closures leave out two features.** Arrows in function types and closures that can be called once are left out. The prototype uses a stricter rule instead (R33).
+5. **A closure type must say what the closure may own and write.** A written function type such as `(int) => unit` stands for any closure. So a closure behind a reference can be called, but not copied out. A value can only go where its closure type fits.
+6. **Explicit frees and arenas are sound in this model (slices 9 and 10).** Every owner must be consumed on every path. Values from an arena are borrows. `-> new a.*` gives each call its own place.
+7. **Early exits, errors and unions are sound too (slices 11 and 12).** Each `return`, `fail` and failing `try` leaves every block, runs its `defer` (and `errdefer` on errors), and ends its names. A `match` binding keeps the union in use.
 
 ### What held up without change
 
@@ -226,4 +234,99 @@ Status: done. 1,000,000 generated programs found no hole in generics. The same r
 ### Result for the design
 
 The central claim from the generics discussion holds: one signature such as `first<T: Copyable>(items: []T): T -> items[_].*` is sound for `int`, `Point`, `*Point`, a structure with references, and a box with a reference. The only subtle point was the meaning of `.*`. It has to come from the declared signature (on `T`: wherever its references point), not from the type at the call, or a box would be entered instead of followed.
+
+## Slices 9 and 10: explicit frees, files and arenas (2026-12-20)
+
+Status: done. 1,000,000 programs without arenas, then 1,000,000 programs with arenas, found no hole.
+
+### How the work was split
+
+1. I wrote the syntax, the AST, the parser, the printer and two specs: what the features do at run time, and the rules R37 to R44.
+2. Three subagents worked in parallel:
+   - one on the type pass, the checker, the rules and the tests
+   - one on the interpreter, from the run-time spec only, without seeing the rules or the checker
+   - one on the generator
+3. I fuzzed, fixed the holes and planted the bugs.
+
+### Holes, now fixed
+
+1. **A store into one list element dropped the references of the others.** The checker subagent found this by hand. After `s[0] = *y`, the checker forgot where `s[1]` pointed. This hole was older than slice 9 (slice 6). Fix: a store into a place that stands for several values merges with what is there.
+2. **A closure body could overwrite a box it owns.** `[^boxed] () => { boxed = Box(2); }` dropped the old box. Found after a few thousand programs. Fix: R38 treats a capture like a place behind a reference. The body cannot know whether the capture still owns its value.
+3. **A function could copy an owning closure out of a reference parameter.** `item f(action: &(int) => unit) = { var copy = action.*; };` made two owners of the same captured box. Found after 223,759 programs. This hole is older than slice 9 (slice 7), but only leaks showed it. Fix: a written function type stands for any closure, so it counts as owning, and nothing can copy it out of a reference.
+4. **A closure type could hide what a closure owns or writes.** After `var plain = () => 1;`, the assignment `plain = owning;` hid the box that `owning` holds. Found after 435,507 programs. The same gap existed for closures that write. Fix: a value goes into a place only if the place's closure type allows at least what the value's closure does.
+5. **The checker crashed on a replaced arena.** `replace(&arena, Arena())` while values from it were in use is rejected correctly. But the first passes run past rejected statements and lost a reference there. Fix: the first passes skip a lost reference, and only the check pass treats it as an error.
+
+### Checking the test itself
+
+| Planted bug | Found after |
+|---|---|
+| `free` only reads its value instead of writing it | 6,758 programs |
+| Values from an arena hold no loan, so freeing the arena ignores them | 922 programs |
+| The `new` check is off, so a function can return a parameter under `new` | 88,258 programs |
+| The `new` check also allows the whole arena | not found in 1,000,000 |
+
+The last one is not a weakness of the test. In a callee, an old value in the arena can never show up under the arena's own name, so the planted case cannot happen. I kept it in the table to be honest about the attempt.
+
+### Coverage
+
+- In 20,000 programs: 10,004 use explicit frees, 4,521 open files, 3,085 drain a list, and 5,276 use an arena.
+- 7,145 of the 20,000 are accepted. Of those, 1,311 use an arena, and 218 call a function with a `new` arrow.
+
+### Results for the design
+
+1. **Explicit frees with files are sound.** "Consume every owner on every path" works with `defer`, drain loops, `replace`, closures and generics. The holes it found were about closure types, which hide ownership. They were not about the rule itself.
+2. **Arenas work as borrows.** Two write references from one arena at the same time are accepted. Freeing the arena while a value is in use is rejected.
+3. **`-> new a.*` is sound in this model.** Each call gets its own place, and the callee can only return places it created. This is the idea from the request handler discussion, and it held.
+4. **One site in a loop is one place.** Values made by the same `create` in different iterations conflict. That is stricter than needed, but sound.
+
+### Left out and weak spots
+
+1. **No early exits.** There is no `return` in the middle of a body and no `try`, so `errdefer` is untested. `defer` only runs at the end of a block.
+2. **No arrows on `*Arena` parameters.** A function that gets `*Arena` cannot store a reference to a place outside the arena into it, because R22 allows arrows only on write references.
+3. **A plain arrow `-> a.*` stands for the whole arena.** Two results of such a function conflict with each other.
+4. **Borrowing the whole arena twice fails.** `make(*arena)` twice is rejected while the first result is in use. You must borrow once and pass the reference on.
+5. **A program that prints a broken function is always rejected,** even when it never calls it. So the broken arena templates test the body check, not the call site.
+
+## Slices 11, 12 and 13: early exits, errors, unions and recursion (2026-12-20)
+
+Status: done. 1,000,000 programs up to slice 11, 1,000,000 up to slice 12, and 1,000,000 with all thirteen slices found no hole.
+
+The work was split as for slices 9 and 10. I wrote the syntax and two specs. Three subagents then built the checker, an independent interpreter, and the generator in parallel.
+
+### Findings
+
+1. **An `errdefer` must not free a value that a failing call already owns.** In `errdefer free(b); ... try step(^b, a);`, the failing call owns `b` and frees it on its own path. Then the caller's `errdefer` frees it a second time. The checker rejects this with R4, and the interpreter reports it too. Zig has the same trap, without a check. In Matcha, an `errdefer` only fits values that stay in the function.
+2. **An error leaves a statement in the middle.** In `take(try f(), ^b)`, `b` is not moved yet when `f` fails. The checker builds the error edge right after the failing call, not after the statement, so a leak there is found.
+3. **A reference copied out of a case that never is active points nowhere.** Two crashes of the checker came from `match` arms of a case that no path makes active. Such an arm never runs with this value. The checker now treats a reference without a holder as pointing nowhere. If that ever hid a real access, the interpreter would report it, so the fuzzer would see it.
+4. **Leaving a `drain` loop early is rejected** when the remaining elements own something. Nothing consumes them. The interpreter frees them, so the rule is only stricter than needed.
+5. **A `File` cannot be a payload of a union.** `match` gives only references, so nothing could ever close it.
+6. **Recursion needed no rule.** The checker uses only the callee's signature at a call. A call site that runs many times gets one fresh place under a `new` arrow, which is stricter than needed, but sound.
+
+### Checking the test itself
+
+| Planted bug | Found after |
+|---|---|
+| `errdefer` also runs on a normal exit | 3,309 programs |
+| A `match` binding holds no loan, so the union can be reassigned while it is in use | 166 programs |
+| A plain arena arrow `-> a.*` counts as `new` at the call | not found in 1,000,000 |
+
+The last one is not reachable with the generated programs. The only arena functions with plain arrows really return new values, so treating their results as new places is not wrong for any of them. Recursion has no code of its own in the checker, so there was no recursion-specific bug to plant. Slice 13 is therefore checked only by the million programs, and not by a planted bug.
+
+### Coverage
+
+In 2,000 generated programs:
+- 349 declare a function that can fail.
+- 110 use `try`.
+- 299 have an early `return`.
+- 80 use `errdefer`.
+- 264 use `match`, and 247 use `match &`.
+- 52 hold a binding after the `match` and then reassign the union.
+- 137 call a function from itself.
+
+### Left out and weak spots
+
+1. Closures never contain exits, `match` or `try`.
+2. Payloads are only `int`, `Box<int>` and `*Point`. There is no `&` payload and no union inside a structure or list.
+3. An assignment of the same case keeps payload references valid in the interpreter, but the checker treats every assignment as a write to the whole union. That is stricter, not a hole.
+4. The generator never writes a function that returns an existing arena value under a plain arrow. So that part of R44 is tested only by hand-written tests.
 

@@ -6,7 +6,8 @@ export type Structures = Map<string, StructureDeclaration>;
 export type Functions = Map<string, FunctionDeclaration>;
 
 export type TypeResult =
-    | { ok: true; names: Map<string, NameInfo>; structures: Structures; functions: Functions }
+    // `arenaSites`: the type of the new place in an arena for each `create` site (`#<id>`) and each call with a `new` arrow (`#c<id>`).
+    | { ok: true; names: Map<string, NameInfo>; structures: Structures; functions: Functions; arenaSites: Map<string, Type> }
     | { ok: false; line: number; message: string };
 
 // R3, R18: a type moves instead of copying if it is a write reference or a `moving structure`.
@@ -27,7 +28,46 @@ export function isMovingType(type: Type, structures: Structures): boolean {
         return !type.copyable;
     }
 
-    return type.kind === "box" || type.kind === "list" || (type.kind === "slice" && type.access === "write");
+    return type.kind === "box" || type.kind === "list" || type.kind === "file" || type.kind === "arena" || (type.kind === "slice" && type.access === "write");
+}
+
+// R40: a file sits only in a local, a parameter, a result or a list. References to it do not contain it.
+export function containsFile(type: Type, structures: Structures): boolean {
+    switch (type.kind) {
+        case "file":
+            return true;
+        case "list":
+            return containsFile(type.element, structures);
+        case "box":
+            return containsFile(type.target, structures);
+        case "structure":
+            return (structures.get(type.name)?.fields ?? []).some((field) => containsFile(field.type, structures));
+        default:
+            return false;
+    }
+}
+
+// R37: a value owns memory if freeing it frees heap memory. A value of an unmarked type parameter may be such a value.
+export function ownsMemory(type: Type, structures: Structures): boolean {
+    switch (type.kind) {
+        case "box":
+        case "list":
+        case "arena":
+            return true;
+        case "function":
+            return type.owns;
+        case "parameter":
+            return !type.copyable;
+        case "structure":
+            return (structures.get(type.name)?.fields ?? []).some((field) => ownsMemory(field.type, structures));
+        default:
+            return false;
+    }
+}
+
+// R37: an owner must be consumed before its scope ends. Files always, memory only with `explicit frees;`.
+export function mustConsume(type: Type, structures: Structures, explicitFrees: boolean): boolean {
+    return containsFile(type, structures) || (explicitFrees && ownsMemory(type, structures));
 }
 
 export type CaptureMode = "read" | "write" | "move";
@@ -98,7 +138,31 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
                     note(name, mode === "read" ? "read" : "write");
                 }
                 return;
+            case "open":
+            case "arena":
+                return;
+            case "size":
+                visitPlace(expression.place, "read");
+                return;
+            case "replace":
+                visitExpression(expression.value);
+                visitPlace(expression.place, "write");
+                return;
+            case "create":
+                visitExpression(expression.value);
+                visitPlace(expression.arena, "read");
+                return;
+            case "variant":
+                visitExpression(expression.value);
+                return;
+            case "try":
+                visitExpression(expression.call);
+                return;
         }
+    };
+    // `free`, `close` and `drain` move the name. A closure body cannot move a captured value out, so the checker rejects it.
+    const visitRelease = (statement: Extract<Statement, { kind: "free" | "close" }>): void => {
+        note(statement.name, "write");
     };
     const visitStatements = (statements: Statement[]): void => {
         for (const statement of statements) {
@@ -116,7 +180,11 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
                     visitPlace(statement.list, "write");
                     break;
                 case "for":
-                    visitExpression(statement.iterable);
+                    if (statement.drain && statement.iterable.kind === "place") {
+                        visitPlace(statement.iterable.place, "write");
+                    } else {
+                        visitExpression(statement.iterable);
+                    }
                     visitStatements(statement.body);
                     break;
                 case "block":
@@ -126,6 +194,22 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
                 case "if":
                     visitStatements(statement.then);
                     visitStatements(statement.otherwise ?? []);
+                    break;
+                case "free":
+                case "close":
+                    visitRelease(statement);
+                    break;
+                case "defer":
+                    visitRelease(statement.statement);
+                    break;
+                case "return":
+                    if (statement.value) {
+                        visitExpression(statement.value);
+                    }
+                    break;
+                case "match":
+                    visitPlace(statement.place, statement.access);
+                    statement.arms.forEach((arm) => visitStatements(arm.body));
                     break;
             }
         }
@@ -172,6 +256,32 @@ export function getFieldType(type: Type, field: string, structures: Structures):
     return structures.get(type.name)?.fields.find((candidate) => candidate.name === field)?.type;
 }
 
+// A closure type says whether a closure writes its captures and whether it owns moved values. A value can go into a
+// place only if the place's type allows at least what the value does, or the place's type would hide it (R32, R37).
+function isAssignable(expected: Type, actual: Type): boolean {
+    if (!isSameType(expected, actual)) {
+        return false;
+    }
+    if (expected.kind === "function" && actual.kind === "function") {
+        return (expected.owns || !actual.owns) && (expected.writes || !actual.writes);
+    }
+    if ((expected.kind === "list" && actual.kind === "list") || (expected.kind === "slice" && actual.kind === "slice")) {
+        return isAssignable(expected.element, actual.element);
+    }
+    if (expected.kind === "box" && actual.kind === "box") {
+        return isAssignable(expected.target, actual.target);
+    }
+
+    return true;
+}
+
+// The body that the type pass is in. `returns` collects the `return` statements before the final one (R45).
+type Body = { kind: "program" | "function" | "closure"; name: string; fallible: boolean; returns: { type: Type; line: number }[] };
+
+export function isUnion(type: Type, structures: Structures): boolean {
+    return type.kind === "structure" && (structures.get(type.name)?.union ?? false);
+}
+
 class TypeError extends Error {
     readonly line: number;
 
@@ -185,7 +295,35 @@ export function checkTypes(program: Program): TypeResult {
     const names = new Map<string, NameInfo>();
     const structures: Structures = new Map();
     const functions: Functions = new Map();
+    const arenaSites = new Map<string, Type>();
     const scopes: Set<string>[] = [new Set()];
+    const bodies: Body[] = [{ kind: "program", name: "the program", fallible: true, returns: [] }];
+    // R47: the calls that stand directly under a `try`.
+    const triedCalls = new Set<Expression>();
+    // The checker models an error exit only in expressions that a statement evaluates, not inside an index of a place.
+    let indexDepth = 0;
+
+    const getBody = (): Body => bodies[bodies.length - 1] as Body;
+
+    // R47: `fail;` and `try` need a function declared with `!`, or the top level of the program.
+    const checkCanFail = (what: string, line: number): void => {
+        const body = getBody();
+        if (body.kind === "closure") {
+            throw new TypeError(line, `R47: a closure cannot fail, so it cannot use '${what}'`);
+        }
+        if (!body.fallible) {
+            throw new TypeError(line, `R47: '${what}' needs a function declared with '!', but '${body.name}' is not`);
+        }
+    };
+
+    // R45: every `return` before the final one gives the result type too.
+    const checkReturns = (body: Body, resultType: Type): void => {
+        for (const returned of body.returns) {
+            if (!isSameType(returned.type, resultType)) {
+                throw new TypeError(returned.line, `'${body.name}' must return ${formatType(resultType)}, found ${formatType(returned.type)}`);
+            }
+        }
+    };
 
     const isVisible = (name: string): boolean => scopes.some((scope) => scope.has(name));
 
@@ -203,13 +341,19 @@ export function checkTypes(program: Program): TypeResult {
             if (inner.kind !== "slice") {
                 throw new TypeError(line, `cannot index a value of type ${formatType(inner)}. Take a slice with items() first`);
             }
-            if (getExpressionType(place.index, line).kind !== "int") {
+            indexDepth += 1;
+            const indexType = getExpressionType(place.index, line);
+            indexDepth -= 1;
+            if (indexType.kind !== "int") {
                 throw new TypeError(line, "an index must be an int");
             }
 
             return inner.element;
         }
         if (place.kind === "field") {
+            if (isUnion(inner, structures)) {
+                throw new TypeError(line, `R49: the case '${place.field}' of ${formatType(inner)} can only be reached through match`);
+            }
             const fieldType = getFieldType(inner, place.field, structures);
             if (!fieldType) {
                 throw new TypeError(line, `${formatType(inner)} has no field '${place.field}'`);
@@ -246,6 +390,9 @@ export function checkTypes(program: Program): TypeResult {
                 if (!declaration) {
                     throw new TypeError(line, `unknown structure '${expression.typeName}'`);
                 }
+                if (declaration.union) {
+                    throw new TypeError(line, `R49: a ${declaration.name} value is built with '${declaration.name}.Case(value)'`);
+                }
                 const given = expression.fields.map((field) => field.name);
                 const expected = declaration.fields.map((field) => field.name);
                 if (given.length !== expected.length || expected.some((name) => !given.includes(name))) {
@@ -254,15 +401,21 @@ export function checkTypes(program: Program): TypeResult {
                 for (const field of expression.fields) {
                     const fieldType = declaration.fields.find((candidate) => candidate.name === field.name)?.type as Type;
                     const valueType = getExpressionType(field.value, line);
-                    if (!isSameType(fieldType, valueType)) {
+                    if (!isAssignable(fieldType, valueType)) {
                         throw new TypeError(line, `field '${field.name}' needs ${formatType(fieldType)}, found ${formatType(valueType)}`);
                     }
                 }
 
                 return { kind: "structure", name: declaration.name };
             }
-            case "box":
-                return { kind: "box", target: getExpressionType(expression.value, line) };
+            case "box": {
+                const target = getExpressionType(expression.value, line);
+                if (containsFile(target, structures)) {
+                    throw new TypeError(line, "R40: a File cannot sit inside a Box");
+                }
+
+                return { kind: "box", target };
+            }
             case "list": {
                 const first = expression.elements[0];
                 if (!first) {
@@ -270,7 +423,7 @@ export function checkTypes(program: Program): TypeResult {
                 }
                 const element = getExpressionType(first, line);
                 for (const other of expression.elements.slice(1)) {
-                    if (!isSameType(getExpressionType(other, line), element)) {
+                    if (!isAssignable(element, getExpressionType(other, line))) {
                         throw new TypeError(line, "all elements of a list literal need the same type");
                     }
                 }
@@ -296,9 +449,16 @@ export function checkTypes(program: Program): TypeResult {
                     if (!outerNames.has(moved)) {
                         throw new TypeError(line, `'^${moved}' needs an outer name`);
                     }
+                    if (containsFile((names.get(moved) as NameInfo).type, structures)) {
+                        throw new TypeError(line, `R40: the closure cannot capture the File '${moved}' with '^'`);
+                    }
                 }
+                const body: Body = { kind: "closure", name: `the closure on line ${line}`, fallible: false, returns: [] };
+                bodies.push(body);
                 visit(expression.body);
                 const result = expression.result ? getExpressionType(expression.result, line) : ({ kind: "unit" } as Type);
+                checkReturns(body, result);
+                bodies.pop();
                 scopes.pop();
                 const captures = findCaptures(expression, (name) => outerNames.has(name), (name) => {
                     const type = names.get(name)?.type;
@@ -311,6 +471,9 @@ export function checkTypes(program: Program): TypeResult {
             }
             case "call": {
                 const declared = functions.get(expression.callee);
+                if (declared?.fallible && !triedCalls.has(expression)) {
+                    throw new TypeError(line, `R47: '${declared.name}' can fail, so its call needs 'try'`);
+                }
                 if (declared && declared.typeParameters.length > 0) {
                     return getGenericCallType(expression, declared, line);
                 }
@@ -329,7 +492,7 @@ export function checkTypes(program: Program): TypeResult {
                         throw new TypeError(line, "'^' needs a place");
                     }
                     const argumentType = getExpressionType(argument.value, line);
-                    if (!isSameType(argumentType, parameter.type)) {
+                    if (!isAssignable(parameter.type, argumentType)) {
                         throw new TypeError(line, `argument ${index + 1} of '${calleeName}' needs ${formatType(parameter.type)}, found ${formatType(argumentType)}`);
                     }
                     // R32: a `*` parameter of a function type may only call closures that just read.
@@ -338,8 +501,81 @@ export function checkTypes(program: Program): TypeResult {
                     }
                 }
 
+                if (declared) {
+                    noteFreshCallSite(expression, declared, declared.resultType);
+                }
+
                 return declared ? declared.resultType : (calleeType as Extract<Type, { kind: "function" }>).result;
             }
+            case "open":
+                return { kind: "file" };
+            case "arena":
+                return { kind: "arena" };
+            case "size": {
+                const fileType = getPlaceType(expression.place, line);
+                if (fileType.kind !== "file") {
+                    throw new TypeError(line, `size() needs a File, found ${formatType(fileType)}`);
+                }
+
+                return intType;
+            }
+            case "replace": {
+                const placeType = getPlaceType(expression.place, line);
+                const valueType = getExpressionType(expression.value, line);
+                if (!isAssignable(placeType, valueType)) {
+                    throw new TypeError(line, `replace() cannot put ${formatType(valueType)} into ${formatType(placeType)}`);
+                }
+
+                return placeType;
+            }
+            case "create": {
+                const arenaType = getPlaceType(expression.arena, line);
+                if (arenaType.kind !== "arena") {
+                    throw new TypeError(line, `${expression.access === "read" ? "create" : "createMutable"}() needs an Arena, found ${formatType(arenaType)}`);
+                }
+                const valueType = getExpressionType(expression.value, line);
+                if (ownsMemory(valueType, structures) || containsFile(valueType, structures)) {
+                    throw new TypeError(line, `R43: a value in an arena must own nothing, but ${formatType(valueType)} does`);
+                }
+                arenaSites.set(`#${expression.id}`, valueType);
+
+                return { kind: "reference", access: expression.access, target: valueType };
+            }
+            case "variant": {
+                const declaration = structures.get(expression.typeName);
+                if (!declaration?.union) {
+                    throw new TypeError(line, `unknown union '${expression.typeName}'`);
+                }
+                const caseType = declaration.fields.find((field) => field.name === expression.caseName)?.type;
+                if (!caseType) {
+                    throw new TypeError(line, `${declaration.name} has no case '${expression.caseName}'`);
+                }
+                const valueType = getExpressionType(expression.value, line);
+                if (!isAssignable(caseType, valueType)) {
+                    throw new TypeError(line, `R49: the case '${expression.caseName}' of ${declaration.name} needs ${formatType(caseType)}, found ${formatType(valueType)}`);
+                }
+
+                return { kind: "structure", name: declaration.name };
+            }
+            case "try": {
+                checkCanFail("try", line);
+                if (indexDepth > 0) {
+                    throw new TypeError(line, "R47: 'try' cannot stand in an index");
+                }
+                if (!functions.get(expression.call.callee)?.fallible) {
+                    throw new TypeError(line, `R47: 'try' needs a call of a function declared with '!', but '${expression.call.callee}' is not one`);
+                }
+                triedCalls.add(expression.call);
+
+                return getExpressionType(expression.call, line);
+            }
+        }
+    };
+
+    // R44: a call whose result has a `new` arrow creates a new place in the arena. It has the type of the result's target.
+    const noteFreshCallSite = (expression: Extract<Expression, { kind: "call" }>, declared: FunctionDeclaration, resultType: Type): void => {
+        if (resultType.kind === "reference" && declared.resultArrows.some((arrow) => arrow.fresh)) {
+            arenaSites.set(`#c${expression.id}`, resultType.target);
         }
     };
 
@@ -392,10 +628,15 @@ export function checkTypes(program: Program): TypeResult {
             if (typeParameter.copyable && isMovingType(bound, structures)) {
                 throw new TypeError(line, `R35: '${typeParameter.name}' of '${declared.name}' must be Copyable, but ${formatType(bound)} moves`);
             }
+            if (containsFile(bound, structures)) {
+                throw new TypeError(line, `R40: '${typeParameter.name}' of '${declared.name}' cannot be ${formatType(bound)}, because a File cannot be a type argument`);
+            }
         }
         expression.typeArguments = typeArguments;
+        const resultType = substituteType(declared.resultType, typeArguments);
+        noteFreshCallSite(expression, declared, resultType);
 
-        return substituteType(declared.resultType, typeArguments);
+        return resultType;
     };
 
     // Turns the uses of a generic function's type parameters, which the parser read as structure names, into type parameters.
@@ -495,6 +736,9 @@ export function checkTypes(program: Program): TypeResult {
     const checkResultArrows = (declaration: FunctionDeclaration): void => {
         for (const arrow of declaration.resultArrows) {
             checkArrowPath(arrow.path, declaration.parameters, declaration.line);
+            if (arrow.fresh) {
+                checkFreshArrow(declaration, arrow.path, arrow.field);
+            }
             if (arrow.field !== null && !getFieldType(declaration.resultType, arrow.field, structures)) {
                 throw new TypeError(declaration.line, `the result has no field '${arrow.field}'`);
             }
@@ -504,6 +748,19 @@ export function checkTypes(program: Program): TypeResult {
             if (!isCovered) {
                 throw new TypeError(declaration.line, `R21: the result of '${declaration.name}' holds a reference${relative === "" ? "" : ` at '${relative}'`} without an arrow`);
             }
+        }
+    };
+
+    // R44: `-> new a.*` needs an arena parameter behind a reference, and a result that is one reference.
+    const checkFreshArrow = (declaration: FunctionDeclaration, path: string, field: string | null): void => {
+        const [root, ...segments] = path.split(".");
+        const parameterType = declaration.parameters.find((candidate) => candidate.name === root)?.type;
+        const isArenaReference = parameterType?.kind === "reference" && parameterType.target.kind === "arena";
+        if (field !== null || segments.length !== 1 || segments[0] !== "*" || !isArenaReference) {
+            throw new TypeError(declaration.line, `R44: 'new ${path}' needs the form 'new arena.*', where 'arena' is a *Arena or &Arena parameter`);
+        }
+        if (declaration.resultType.kind !== "reference") {
+            throw new TypeError(declaration.line, `R44: a 'new' arrow needs a result that is one reference, not ${formatType(declaration.resultType)}`);
         }
     };
 
@@ -517,6 +774,9 @@ export function checkTypes(program: Program): TypeResult {
             throw new TypeError(declaration.line, `R22: only a write reference parameter can have arrows, not '${parameter.name}'`);
         }
         for (const arrow of parameter.arrows) {
+            if (arrow.fresh) {
+                throw new TypeError(declaration.line, `R44: only a result can have a 'new' arrow, not '${parameter.name}'`);
+            }
             checkArrowPath(arrow.path, declaration.parameters, declaration.line);
             if (arrow.field !== null && !getFieldType(type.target, arrow.field, structures)) {
                 throw new TypeError(declaration.line, `'${parameter.name}' points at a value without the field '${arrow.field}'`);
@@ -544,11 +804,16 @@ export function checkTypes(program: Program): TypeResult {
                 checkParameterArrows(declaration, parameter);
             }
             checkResultArrows(declaration);
+            const body: Body = { kind: "function", name: declaration.name, fallible: declaration.fallible, returns: [] };
+            bodies.push(body);
             visit(declaration.body);
             const resultType = declaration.result ? getExpressionType(declaration.result, declaration.resultLine) : { kind: "unit" as const };
+            // R45: a function with a result still ends with its final `return`, also when earlier statements return.
             if (!isSameType(resultType, declaration.resultType)) {
                 throw new TypeError(declaration.resultLine || declaration.endLine, `'${declaration.name}' must return ${formatType(declaration.resultType)}`);
             }
+            checkReturns(body, declaration.resultType);
+            bodies.pop();
             scopes.pop();
         }
     };
@@ -564,6 +829,9 @@ export function checkTypes(program: Program): TypeResult {
             checkTypeExists(type.element, line);
         } else if (type.kind === "reference" || type.kind === "box") {
             checkTypeExists(type.target, line);
+            if (type.kind === "box" && containsFile(type.target, structures)) {
+                throw new TypeError(line, "R40: a File cannot sit inside a Box");
+            }
         } else if (type.kind === "structure" && !structures.has(type.name)) {
             throw new TypeError(line, `unknown structure '${type.name}'`);
         }
@@ -593,7 +861,14 @@ export function checkTypes(program: Program): TypeResult {
             for (const field of declaration.fields) {
                 checkTypeExists(field.type, declaration.line);
                 checkNotInline(declaration.name, field.type, declaration.line);
+                if (containsFile(field.type, structures)) {
+                    const where = declaration.union ? "a union case" : "a structure field";
+                    throw new TypeError(declaration.line, `R40: the ${declaration.union ? "case" : "field"} '${field.name}' of '${declaration.name}' holds a File, which cannot be ${where}`);
+                }
                 if (!declaration.moving && isMovingType(field.type, structures)) {
+                    if (declaration.union) {
+                        throw new TypeError(declaration.line, `R49: '${declaration.name}' has the moving case '${field.name}', so it must be a moving union`);
+                    }
                     throw new TypeError(declaration.line, `R18: '${declaration.name}' holds the moving field '${field.name}', so it must be a moving structure`);
                 }
             }
@@ -617,13 +892,25 @@ export function checkTypes(program: Program): TypeResult {
                         throw new TypeError(statement.line, `append() needs a list, found ${formatType(listType)}`);
                     }
                     const valueType = getExpressionType(statement.value, statement.line);
-                    if (!isSameType(valueType, listType.element)) {
+                    if (!isAssignable(listType.element, valueType)) {
                         throw new TypeError(statement.line, `append() needs ${formatType(listType.element)}, found ${formatType(valueType)}`);
                     }
                     break;
                 }
                 case "for": {
                     const iterableType = getExpressionType(statement.iterable, statement.line);
+                    if (statement.drain) {
+                        // R41: the checker moves the list into a hidden name, and each iteration moves one element out of it.
+                        if (iterableType.kind !== "list") {
+                            throw new TypeError(statement.line, `R41: drain() needs a list, found ${formatType(iterableType)}`);
+                        }
+                        declareName(`__for${statement.id}`, { type: iterableType, mutable: false, line: statement.line });
+                        scopes.push(new Set());
+                        declareName(statement.binding, { type: iterableType.element, mutable: false, line: statement.line });
+                        visit(statement.body);
+                        scopes.pop();
+                        break;
+                    }
                     if (iterableType.kind !== "slice") {
                         throw new TypeError(statement.line, `for needs a slice, found ${formatType(iterableType)}`);
                     }
@@ -636,15 +923,22 @@ export function checkTypes(program: Program): TypeResult {
                     break;
                 }
                 case "expression":
-                    if (statement.value.kind !== "call") {
+                    if (!["call", "try", "replace", "create", "open", "arena", "size"].includes(statement.value.kind)) {
                         throw new TypeError(statement.line, "only a call can stand alone");
                     }
-                    getExpressionType(statement.value, statement.line);
+                    statement.valueType = getExpressionType(statement.value, statement.line);
+                    break;
+                case "free":
+                case "close":
+                    checkRelease(statement);
+                    break;
+                case "defer":
+                    checkRelease(statement.statement);
                     break;
                 case "assign": {
                     const targetType = getPlaceType(statement.target, statement.line);
                     const valueType = getExpressionType(statement.value, statement.line);
-                    if (!isSameType(targetType, valueType)) {
+                    if (!isAssignable(targetType, valueType)) {
                         throw new TypeError(statement.line, `cannot assign ${formatType(valueType)} to ${formatType(targetType)}`);
                     }
                     break;
@@ -659,7 +953,61 @@ export function checkTypes(program: Program): TypeResult {
                         visitScope(statement.otherwise);
                     }
                     break;
+                case "return": {
+                    const body = getBody();
+                    if (body.kind === "program") {
+                        throw new TypeError(statement.line, "'return' needs a function or closure body");
+                    }
+                    const type = statement.value ? getExpressionType(statement.value, statement.line) : ({ kind: "unit" } as Type);
+                    body.returns.push({ type, line: statement.line });
+                    break;
+                }
+                case "fail":
+                    checkCanFail("fail", statement.line);
+                    break;
+                case "match":
+                    checkMatch(statement);
+                    break;
             }
+        }
+    };
+
+    // R50: one arm for each case of the union. Each arm binds a reference to the payload, visible in the arm only.
+    const checkMatch = (statement: Extract<Statement, { kind: "match" }>): void => {
+        const unionType = getPlaceType(statement.place, statement.line);
+        const declaration = unionType.kind === "structure" ? structures.get(unionType.name) : undefined;
+        if (!declaration?.union) {
+            throw new TypeError(statement.line, `match needs a union, found ${formatType(unionType)}`);
+        }
+        for (const arm of statement.arms) {
+            if (!declaration.fields.some((field) => field.name === arm.caseName)) {
+                throw new TypeError(arm.line, `R50: ${declaration.name} has no case '${arm.caseName}'`);
+            }
+            if (statement.arms.filter((other) => other.caseName === arm.caseName).length > 1) {
+                throw new TypeError(arm.line, `R50: the match has two arms for the case '${arm.caseName}'`);
+            }
+        }
+        const missing = declaration.fields.find((field) => !statement.arms.some((arm) => arm.caseName === field.name));
+        if (missing) {
+            throw new TypeError(statement.line, `R50: the match has no arm for the case '${missing.name}'`);
+        }
+        for (const arm of statement.arms) {
+            const caseType = declaration.fields.find((field) => field.name === arm.caseName)?.type as Type;
+            scopes.push(new Set());
+            declareName(arm.binding, { type: { kind: "reference", access: statement.access, target: caseType }, mutable: false, line: arm.line });
+            visit(arm.body);
+            scopes.pop();
+        }
+    };
+
+    // R39: `free` needs a value without a File, and `close` needs a File.
+    const checkRelease = (statement: Extract<Statement, { kind: "free" | "close" }>): void => {
+        const type = getPlaceType({ kind: "name", name: statement.name }, statement.line);
+        if (statement.kind === "free" && containsFile(type, structures)) {
+            throw new TypeError(statement.line, `R39: free() cannot take ${formatType(type)}, which holds a File. Close the file instead`);
+        }
+        if (statement.kind === "close" && type.kind !== "file") {
+            throw new TypeError(statement.line, `R39: close() needs a File, found ${formatType(type)}`);
         }
     };
 
@@ -680,5 +1028,5 @@ export function checkTypes(program: Program): TypeResult {
         throw error;
     }
 
-    return { ok: true, names, structures, functions };
+    return { ok: true, names, structures, functions, arenaSites };
 }

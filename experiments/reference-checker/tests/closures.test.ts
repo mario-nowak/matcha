@@ -88,4 +88,16 @@ describe("closures", () => {
 
         expectRejection(result, "R4", 4);
     });
+
+    it("rejects with R3 when checking a function that copies a closure out of a write reference parameter", () => {
+        const result = checkSource(["item keepCopy(action: &(int) => unit): unit = {", "    var copy = action.*;", "};"]);
+
+        expect(result).toMatchObject({ accepted: false, rule: "R3" });
+    });
+
+    it("rejects with the type rule when checking an assignment of an owning closure to a name of a closure type that owns nothing", () => {
+        const result = checkSource(["var plain = () => 1;", "var boxed = Box(0);", "var owning = [^boxed] () => 1;", "plain = owning;"]);
+
+        expect(result).toMatchObject({ accepted: false, rule: "type", line: 4 });
+    });
 });

@@ -792,4 +792,702 @@ describe("interpreter", () => {
             expect(result.violations).toEqual([{ kind: "use-after-move", line: 7, message: "line 7: follows the box in 'box', which was moved out on line 6" }]);
         });
     });
+
+    describe("explicit frees and files", () => {
+        it("reports a leak at the end of the block when a box is not freed in explicit mode", () => {
+            const lines = ["explicit frees;", "{", "    val b = Box(1);", "}"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 4, message: "line 4: 'b' still owns 'box 1 from line 3' at the end of the block on line 4" }]);
+        });
+
+        it("reports no violations when a box is freed before the end of its block in explicit mode", () => {
+            const lines = ["explicit frees;", "{", "    val b = Box(1);", "    free(b);", "}"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+        });
+
+        it("reports a leak at the end of the program when a top-level list is not freed in explicit mode", () => {
+            const lines = ["explicit frees;", "val numbers = List(1, 2);", "val a = 1;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "leak", line: 3 }]);
+        });
+
+        it("reports a leak at the end of the function when a moving parameter is not freed in explicit mode", () => {
+            const lines = ["explicit frees;", "item keep(^owned: Box<int>): unit = {", "};", "val b = Box(1);", "keep(^b);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "leak", line: 3 }]);
+        });
+
+        it("reports a leak when a box is overwritten in explicit mode", () => {
+            const lines = ["explicit frees;", "var b = Box(1);", "b = Box(2);", "free(b);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 3, message: "line 3: 'b' still owns 'box 1 from line 2' when 'b' was overwritten on line 3" }]);
+        });
+
+        it("reports a leak when an expression statement drops the old box that replace gives back in explicit mode", () => {
+            const lines = ["explicit frees;", "var b = Box(1);", "replace(&b, Box(2));", "free(b);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "leak", line: 3 }]);
+        });
+
+        it("reports a leak when an expression statement drops a box that a function returns in explicit mode", () => {
+            const lines = ["explicit frees;", "item make(): Box<int> = {", "    return Box(1);", "};", "make();"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "leak", line: 5 }]);
+        });
+
+        it("reports a leak when an owning closure is not freed in explicit mode", () => {
+            const lines = ["explicit frees;", "val b = Box(5);", "val readBox = [^b] () => b.*;", "val c = readBox();"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "leak", line: 4 }]);
+        });
+
+        it("reports no violations when free frees a list of boxes and the boxes in it in explicit mode", () => {
+            const lines = ["explicit frees;", "val boxes = List(Box(1), Box(2));", "free(boxes);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+        });
+
+        it("reports a use after free when a reference into a box in a list is followed after the list is freed", () => {
+            const lines = ["explicit frees;", "var boxes = List(Box(1));", "val slice = items(boxes);", "val inner = *slice[0].*;", "free(boxes);", "val c = inner.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 6, message: "line 6: follows a reference to 'box 1 from line 2', which was freed with the box in 'buffer 1 from line 2[0]' when 'boxes' was freed on line 5" },
+            ]);
+        });
+
+        it("reports a use after move when a box is used after it was freed", () => {
+            const lines = ["explicit frees;", "val b = Box(1);", "free(b);", "val c = b.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-move", line: 4 }]);
+        });
+
+        it("reports no violations when a box goes out of scope without free in automatic mode", () => {
+            const lines = ["{", "    val b = Box(1);", "}"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+        });
+
+        it("reports no violations and reads the size when a file is opened, read and closed", () => {
+            const lines = ["val f = open();", "val n = size(f);", "close(f);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["n", 0]]));
+        });
+
+        it("reports a leak at the end of the block when a file is still open in automatic mode", () => {
+            const lines = ["{", "    val f = open();", "}"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 3, message: "line 3: the file 'file 1 from line 2' in 'f' is still open at the end of the block on line 3" }]);
+        });
+
+        it("reports a leak when an open file is overwritten in automatic mode", () => {
+            const lines = ["var f = open();", "f = open();", "close(f);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "leak", line: 2 }]);
+        });
+
+        it("reports a leak when an expression statement drops an open file in automatic mode", () => {
+            const lines = ["open();"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "leak", line: 1 }]);
+        });
+
+        it("reports a leak when a list that holds an open file is freed at the end of its block in automatic mode", () => {
+            const lines = ["{", "    val files = List(open());", "}"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "leak", line: 3, message: "line 3: the file 'file 1 from line 2' in 'buffer 1 from line 2[0]' is still open at the end of the block on line 3" },
+            ]);
+        });
+
+        it("reports a leak when free frees a list that holds an open file in explicit mode", () => {
+            const lines = ["explicit frees;", "val files = List(open());", "free(files);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "leak", line: 3 }]);
+        });
+
+        it("reports a use after free when a file is read after it was closed", () => {
+            const lines = ["val f = open();", "close(f);", "val n = size(f);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-free", line: 3, message: "line 3: reads the file in 'f', but 'file 1 from line 1' was closed on line 2" }]);
+        });
+
+        it("reports a use after free when a file is closed twice", () => {
+            const lines = ["val f = open();", "close(f);", "close(f);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 3 }]);
+        });
+
+        it("reports a use after free when a closed file is read through a reference", () => {
+            const lines = ["val f = open();", "val r = *f;", "close(f);", "val n = size(r.*);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 4 }]);
+        });
+
+        it("reports no violations when a deferred close runs after the return value is evaluated", () => {
+            const lines = ["item readSize(): int = {", "    val f = open();", "    defer close(f);", "    return size(f);", "};", "val n = readSize();"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["n", 0]]));
+        });
+
+        it("reports a use after free at the earlier defer when two deferred closes of one file run in reverse order", () => {
+            const lines = ["val f = open();", "defer close(f);", "defer close(f);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 2 }]);
+        });
+
+        it("reports no violations when a deferred free runs at the end of each loop iteration in explicit mode", () => {
+            const lines = ["explicit frees;", "while ? {", "    val b = Box(1);", "    defer free(b);", "}"];
+
+            const result = runLines(lines, [true, true, false]);
+
+            expect(result.violations).toEqual([]);
+        });
+
+        it("reports a leak when the defer that frees a box is never reached in explicit mode", () => {
+            const lines = ["explicit frees;", "val b = Box(1);", "if ? {", "    defer free(b);", "}"];
+
+            const result = runLines(lines, [false]);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "leak", line: 5 }]);
+        });
+
+        it("reports a use after move when the deferred free runs after the box was returned in explicit mode", () => {
+            const lines = ["explicit frees;", "item make(): Box<int> = {", "    val b = Box(1);", "    defer free(b);", "    return b;", "};", "val c = make();", "free(c);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-move", line: 4 }]);
+        });
+
+        it("reports no violations and moves each element into the binding when draining a list of boxes in explicit mode", () => {
+            const lines = ["explicit frees;", "var boxes = List(Box(1), Box(2));", "var total = 0;", "for b in drain(boxes) {", "    total = total + b.*;", "    free(b);", "}"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["total", 3]]));
+        });
+
+        it("reports a leak at the end of each iteration when the binding of a drain loop is not freed in explicit mode", () => {
+            const lines = ["explicit frees;", "var boxes = List(Box(1), Box(2));", "for b in drain(boxes) {", "}"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([
+                { kind: "leak", line: 4 },
+                { kind: "leak", line: 4 },
+            ]);
+        });
+
+        it("reports a leak when the binding of a drain loop over files is not closed in its iteration", () => {
+            const lines = ["var files = List(open(), open());", "for f in drain(files) {", "    if ? {", "        close(f);", "    }", "}"];
+
+            const result = runLines(lines, [true, false]);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 6, message: "line 6: the file 'file 2 from line 1' in 'f' is still open at the end of the iteration on line 6" }]);
+        });
+
+        it("reports a use after move when a list is used after it was drained", () => {
+            const lines = ["var numbers = List(1, 2);", "for n in drain(numbers) {", "}", "val slice = items(numbers);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-move", line: 4 }]);
+        });
+
+        it("reports a use after free when a slice of a drained list is followed after the loop", () => {
+            const lines = ["var numbers = List(1, 2);", "val slice = items(numbers);", "for n in drain(numbers) {", "}", "val a = slice[0];"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-free", line: 5, message: "line 5: follows a slice of 'buffer 1 from line 1', which was freed when the drain on line 3 ended" }]);
+        });
+
+        it("reports no violations and gives back the old box when replace writes a new box", () => {
+            const lines = ["explicit frees;", "var b = Box(1);", "val r = *b.*;", "val old = replace(&b, Box(2));", "val c = r.*;", "val d = old.*;", "val e = b.*;", "free(old);", "free(b);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["c", 1], ["d", 1], ["e", 2]]));
+        });
+
+        it("reports a use after free when a reference into the box that replace gave back is followed after the result was dropped in automatic mode", () => {
+            const lines = ["var b = Box(1);", "val r = *b.*;", "replace(&b, Box(2));", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 4 }]);
+        });
+    });
+
+    describe("arenas", () => {
+        it("reports no violations when two write references to different arena cells are used at the same time", () => {
+            const lines = ["val a = Arena();", "val p = createMutable(a, 1);", "val q = createMutable(a, 2);", "p.* = 3;", "q.* = 4;", "p.* = p.* + q.*;", "val x = p.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["x", 7]]));
+        });
+
+        it("reports a shared write when an arena cell is written through its write reference while a read reborrow of it is still used", () => {
+            const lines = ["val a = Arena();", "val p = createMutable(a, 1);", "val r = *p.*;", "val y = r.*;", "p.* = 2;", "val z = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 5 }]);
+        });
+
+        it("reports no violations when a reference into an arena cell is followed after the arena was moved", () => {
+            const lines = ["val a = Arena();", "val r = create(a, 5);", "val b = a;", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["c", 5]]));
+        });
+
+        it("reports no violations when a function creates a cell through a read reference to the arena", () => {
+            const lines = ["item make(a: *Arena): *int -> new a.* = {", "    return create(a.*, 7);", "};", "val arena = Arena();", "val r = make(*arena);", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["c", 7]]));
+        });
+
+        it("reports a use after free when a reference into an arena cell is followed after the arena was freed", () => {
+            const lines = ["explicit frees;", "val a = Arena();", "val r = create(a, 5);", "free(a);", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 5, message: "line 5: follows a reference to 'arena 1 from line 2[0]', which was freed with the arena in 'a' when 'a' was freed on line 4" },
+            ]);
+        });
+
+        it("reports a use after free when a reference into an arena cell is followed after the block of the arena ends in automatic mode", () => {
+            const lines = ["var x = 0;", "var r = *x;", "{", "    val a = Arena();", "    r = create(a, 5);", "}", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 7 }]);
+        });
+
+        it("reports a use after free when a reference into a box in an arena cell is followed after the arena was freed", () => {
+            const lines = ["explicit frees;", "val a = Arena();", "val cell = create(a, Box(1));", "val inner = *cell.*.*;", "free(a);", "val c = inner.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 6 }]);
+        });
+
+        it("reports a leak at the end of the program when an arena is not freed in explicit mode", () => {
+            const lines = ["explicit frees;", "val a = Arena();", "val r = create(a, 5);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 3, message: "line 3: 'a' still owns 'arena 1 from line 2' at the end of the program on line 3" }]);
+        });
+
+        it("reports a use after move when creating in an arena after it was freed", () => {
+            const lines = ["explicit frees;", "val a = Arena();", "free(a);", "val r = create(a, 5);"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-move", line: 4 }]);
+        });
+    });
+
+    describe("early exits and errors", () => {
+        it("runs the defer statements but not the errdefer statements when a function returns early", () => {
+            const lines = ["explicit frees;", "item work(): unit = {", "    val f = open();", "    defer close(f);", "    errdefer close(f);", "    if ? {", "        return;", "    }", "};", "work();"];
+
+            const result = runLines(lines, [true]);
+
+            expect(result.violations).toEqual([]);
+        });
+
+        it("runs the errdefer statements and the defer statements in reverse order of registration when a function fails", () => {
+            const lines = ["explicit frees;", "item work(): unit ! = {", "    val f = open();", "    defer close(f);", "    errdefer close(f);", "    fail;", "};", "val done = try work();"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 4, message: "line 4: closes the file in 'f', but 'file 1 from line 3' was closed on line 5" },
+            ]);
+        });
+
+        it("reports a leak at the return when a function returns early before freeing a box in explicit mode", () => {
+            const lines = ["explicit frees;", "item work(): int = {", "    val b = Box(1);", "    if ? {", "        return 0;", "    }", "    free(b);", "    return 1;", "};", "val x = work();"];
+
+            const result = runLines(lines, [true]);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 5, message: "line 5: 'b' still owns 'box 1 from line 3' at the return on line 5" }]);
+            expect(result.finalValues).toEqual(new Map([["x", 0]]));
+        });
+
+        it("reports no violations when a function takes the path past its early return in explicit mode", () => {
+            const lines = ["explicit frees;", "item work(): int = {", "    val b = Box(1);", "    if ? {", "        return 0;", "    }", "    free(b);", "    return 1;", "};", "val x = work();"];
+
+            const result = runLines(lines, [false]);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["x", 1]]));
+        });
+
+        it("reports a use after free when the reference that an early return gives back points at a local of the function", () => {
+            const lines = ["var a = 1;", "item pick(r: *int): *int = {", "    val x = 7;", "    if ? {", "        return *x;", "    }", "    return r;", "};", "val p = pick(*a);", "val c = p.*;"];
+
+            const result = runLines(lines, [true]);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "use-after-free", line: 10 }]);
+        });
+
+        it("returns early from a closure body", () => {
+            const lines = ["val choose = (x: int) => {", "    if ? {", "        return x;", "    }", "    return 0;", "};", "val y = choose(4);"];
+
+            const result = runLines(lines, [true]);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["y", 4]]));
+        });
+
+        it("stops the loop and leaves every enclosing block when a try inside a loop fails", () => {
+            const lines = [
+                "explicit frees;",
+                "item check(): unit ! = {",
+                "    if ? {",
+                "        fail;",
+                "    }",
+                "};",
+                "item run(): unit ! = {",
+                "    val b = Box(1);",
+                "    errdefer free(b);",
+                "    while ? {",
+                "        val c = Box(2);",
+                "        val checked = try check();",
+                "    }",
+                "    free(b);",
+                "};",
+                "val done = try run();",
+                "val after = 1;",
+            ];
+
+            const result = runLines(lines, [true, false, true, true, true, false]);
+
+            expect(result.violations).toEqual([
+                { kind: "leak", line: 13, message: "line 13: 'c' still owns 'box 2 from line 11' at the end of the block on line 13" },
+                { kind: "leak", line: 12, message: "line 12: 'c' still owns 'box 3 from line 11' at the error on line 12" },
+            ]);
+            expect(result.finalValues).toEqual(new Map());
+        });
+
+        it("leaves the enclosing blocks and ends the program when fail runs at the top level", () => {
+            const lines = ["explicit frees;", "val x = 5;", "val b = Box(1);", "errdefer free(b);", "{", "    val c = Box(2);", "    if ? {", "        fail;", "    }", "    free(c);", "}", "val after = 1;", "free(b);"];
+
+            const result = runLines(lines, [true]);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 8, message: "line 8: 'c' still owns 'box 2 from line 6' at the error on line 8" }]);
+            expect(result.finalValues).toEqual(new Map([["x", 5]]));
+        });
+
+        it("ends an argument passed with ^ in the callee when the callee fails", () => {
+            const lines = [
+                "explicit frees;",
+                "item consume(^b: Box<int>): unit ! = {",
+                "    if ? {",
+                "        fail;",
+                "    }",
+                "    free(b);",
+                "};",
+                "item run(): unit ! = {",
+                "    val b = Box(1);",
+                "    val consumed = try consume(^b);",
+                "};",
+                "val done = try run();",
+            ];
+
+            const result = runLines(lines, [true]);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 4, message: "line 4: 'b' still owns 'box 1 from line 9' at the error on line 4" }]);
+        });
+
+        it("reports a leak of an argument that was already evaluated when a later argument fails in explicit mode", () => {
+            const lines = ["explicit frees;", "item boom(): int ! = {", "    fail;", "};", "item take(^b: Box<int>, n: int): unit = {", "    free(b);", "};", "take(^Box(1), try boom());"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 8, message: "line 8: 'a temporary on line 8' still owns 'box 1 from line 8' at the error on line 8" }]);
+        });
+
+        it("reports a leak of the elements not yet drained when a return leaves a drain loop in explicit mode", () => {
+            const lines = [
+                "explicit frees;",
+                "item first(^items: List<Box<int>>): int = {",
+                "    for b in drain(items) {",
+                "        free(b);",
+                "        return 1;",
+                "    }",
+                "    return 0;",
+                "};",
+                "val n = first(^List(Box(1), Box(2)));",
+            ];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 5, message: "line 5: 'buffer 1 from line 9[1]' still owns 'box 2 from line 9' at the return on line 5" }]);
+            expect(result.finalValues).toEqual(new Map([["n", 1]]));
+        });
+    });
+
+    describe("unions", () => {
+        it("runs the arm of the active case with a reference to its payload", () => {
+            const lines = ["item Shape = union { Circle: int, Square: int };", "val s = Shape.Square(4);", "var area = 0;", "match s {", "    Circle(c) => {", "        area = c.*;", "    }", "    Square(q) => {", "        area = q.* + q.*;", "    }", "}"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["area", 8]]));
+        });
+
+        it("reports no violations and changes the payload when it is written through the binding of match &", () => {
+            const lines = [
+                "item Shape = union { Circle: int, Square: int };",
+                "var s = Shape.Circle(1);",
+                "match &s {",
+                "    Circle(c) => {",
+                "        c.* = 5;",
+                "    }",
+                "    Square(q) => {",
+                "    }",
+                "}",
+                "var r = 0;",
+                "match s {",
+                "    Circle(c) => {",
+                "        r = c.*;",
+                "    }",
+                "    Square(q) => {",
+                "    }",
+                "}",
+            ];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["r", 5]]));
+        });
+
+        it("reports a unique alias when the union is read while the binding of match & is still used", () => {
+            const lines = ["item Shape = union { Circle: int, Square: int };", "var s = Shape.Circle(1);", "match &s {", "    Circle(c) => {", "        val copy = s;", "        c.* = 5;", "    }", "    Square(q) => {", "    }", "}"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "unique-alias", line: 5 }]);
+        });
+
+        it("reports a shared write when the payload is written through the binding of match & while a read reference to the union is still used", () => {
+            const lines = ["item Shape = union { Circle: int, Square: int };", "var s = Shape.Circle(1);", "val whole = *s;", "match &s {", "    Circle(c) => {", "    }", "    Square(q) => {", "    }", "}", "val t = whole.*;"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 4 }]);
+        });
+
+        it("reports a use after free when a payload reference is followed after the union got another case", () => {
+            const lines = [
+                "item Shape = union { Circle: int, Spot: int };",
+                "var s = Shape.Circle(1);",
+                "var x = 0;",
+                "var p = *x;",
+                "match s {",
+                "    Circle(c) => {",
+                "        p = c;",
+                "    }",
+                "    Spot(d) => {",
+                "    }",
+                "}",
+                "s = Shape.Spot(2);",
+                "val v = p.*;",
+            ];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-free", line: 13, message: "line 13: follows a reference to 's.Circle', which was freed when 's' got another case on line 12" }]);
+        });
+
+        it("reports a shared write when a union keeps its case while a payload reference is still used", () => {
+            const lines = [
+                "item Shape = union { Circle: int, Spot: int };",
+                "var s = Shape.Circle(1);",
+                "var x = 0;",
+                "var p = *x;",
+                "match s {",
+                "    Circle(c) => {",
+                "        p = c;",
+                "    }",
+                "    Spot(d) => {",
+                "    }",
+                "}",
+                "s = Shape.Circle(2);",
+                "val v = p.*;",
+            ];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 12 }]);
+            expect(result.finalValues).toEqual(new Map([["x", 0], ["v", 2]]));
+        });
+
+        it("reports a leak when a union with a box payload gets another case in explicit mode", () => {
+            const lines = ["explicit frees;", "item Holder = moving union { Empty: int, Full: Box<int> };", "var h = Holder.Full(Box(1));", "h = Holder.Empty(0);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 4, message: "line 4: 'h.Full' still owns 'box 1 from line 3' when 'h' was overwritten on line 4" }]);
+        });
+
+        it("reports a use after free when a reference into the box payload is followed after the union got another case in automatic mode", () => {
+            const lines = [
+                "item Holder = moving union { Empty: int, Full: Box<int> };",
+                "var h = Holder.Full(Box(1));",
+                "var x = 0;",
+                "var p = *x;",
+                "match h {",
+                "    Empty(e) => {",
+                "    }",
+                "    Full(b) => {",
+                "        p = *b.*.*;",
+                "    }",
+                "}",
+                "h = Holder.Empty(0);",
+                "val v = p.*;",
+            ];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 13, message: "line 13: follows a reference to 'box 1 from line 2', which was freed with the box in 'h.Full' when 'h' was overwritten on line 12" },
+            ]);
+        });
+
+        it("reports no violations when the payload of a union is freed in explicit mode", () => {
+            const lines = ["explicit frees;", "item Holder = moving union { Empty: int, Full: Box<int> };", "val h = Holder.Full(Box(1));", "free(h);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+        });
+
+        it("reports a leak at the end of the program when the payload of a union is not freed in explicit mode", () => {
+            const lines = ["explicit frees;", "item Holder = moving union { Empty: int, Full: Box<int> };", "val h = Holder.Full(Box(1));"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 3, message: "line 3: 'h.Full' still owns 'box 1 from line 3' at the end of the program on line 3" }]);
+        });
+    });
+
+    describe("recursion", () => {
+        it("reports no violations when a recursive function builds values in an arena", () => {
+            const lines = [
+                "item build(n: int, a: *Arena): *int -> new a.* = {",
+                "    if ? {",
+                "        return create(a.*, n);",
+                "    }",
+                "    val inner = build(n + 1, a);",
+                "    return create(a.*, inner.* + 1);",
+                "};",
+                "val arena = Arena();",
+                "val r = build(0, *arena);",
+                "val c = r.*;",
+            ];
+
+            const result = runLines(lines, [false, false, true]);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["c", 4]]));
+        });
+
+        it("reports no violations when every level of a failing recursion frees its box with errdefer in explicit mode", () => {
+            const lines = [
+                "explicit frees;",
+                "item descend(depth: int): int ! = {",
+                "    val b = Box(depth);",
+                "    errdefer free(b);",
+                "    if ? {",
+                "        fail;",
+                "    }",
+                "    val inner = try descend(depth + 1);",
+                "    free(b);",
+                "    return inner;",
+                "};",
+                "val result = try descend(0);",
+            ];
+
+            const result = runLines(lines, [false, false, true]);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map());
+        });
+
+        it("ends the run without a violation when calls nest too deeply", () => {
+            const lines = ["item forever(n: int): int = {", "    return forever(n + 1);", "};", "val x = forever(0);", "val after = 1;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map());
+        });
+    });
 });

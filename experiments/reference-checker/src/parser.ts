@@ -1,9 +1,9 @@
-import type { Argument, Arrow, Expression, FunctionDeclaration, Parameter, Place, Program, Statement, StructureDeclaration, Type, TypeParameter } from "./ast.ts";
+import type { Argument, Arrow, Expression, FunctionDeclaration, MatchArm, Parameter, Place, Program, Statement, StructureDeclaration, Type, TypeParameter } from "./ast.ts";
 
 type Token = { text: string; kind: "identifier" | "number" | "symbol" | "end"; line: number };
 
 const keywords = new Set(["val", "var", "if", "else", "while", "item", "structure", "moving", "return", "for", "in"]);
-const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")", "?", ":", ",", "^", "<", ">", "[", "]"]);
+const symbols = new Set(["=", ";", "{", "}", "+", "*", "&", ".", "(", ")", "?", ":", ",", "^", "<", ">", "[", "]", "!"]);
 
 function tokenize(source: string): Token[] {
     const tokens: Token[] = [];
@@ -51,6 +51,7 @@ export function parseProgram(source: string): Program {
     const tokens = tokenize(source);
     let position = 0;
     let loopCount = 0;
+    let siteCount = 0;
 
     const peek = (): Token => tokens[position] as Token;
     const peekAfter = (): Token => (tokens[position + 1] ?? tokens[tokens.length - 1]) as Token;
@@ -147,6 +148,63 @@ export function parseProgram(source: string): Program {
 
             return { kind: "box", value };
         }
+        if (isKeyword("try")) {
+            next();
+            const call = parseTerm();
+            if (call.kind !== "call") {
+                throw new Error(`line ${token.line}: 'try' needs a call`);
+            }
+
+            return { kind: "try", call };
+        }
+        // `Shape.Circle(value)`: a type name, a case name, and the payload.
+        if (token.kind === "identifier" && /^[A-Z]/.test(token.text) && peekAfter().kind === "symbol" && peekAfter().text === "." && tokens[position + 3]?.text === "(") {
+            const typeName = expectIdentifier().text;
+            expectSymbol(".");
+            const caseName = expectIdentifier().text;
+            expectSymbol("(");
+            const value = parseExpression();
+            expectSymbol(")");
+
+            return { kind: "variant", typeName, caseName, value };
+        }
+        if (token.kind === "identifier" && (token.text === "open" || token.text === "Arena") && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+            next();
+            expectSymbol("(");
+            expectSymbol(")");
+
+            return token.text === "open" ? { kind: "open" } : { kind: "arena" };
+        }
+        if (token.kind === "identifier" && token.text === "size" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+            next();
+            expectSymbol("(");
+            const place = parsePlace();
+            expectSymbol(")");
+
+            return { kind: "size", place };
+        }
+        if (token.kind === "identifier" && token.text === "replace" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+            next();
+            expectSymbol("(");
+            expectSymbol("&");
+            const place = parsePlace();
+            expectSymbol(",");
+            const value = parseExpression();
+            expectSymbol(")");
+
+            return { kind: "replace", place, value };
+        }
+        if (token.kind === "identifier" && (token.text === "create" || token.text === "createMutable") && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+            next();
+            expectSymbol("(");
+            const arena = parsePlace();
+            expectSymbol(",");
+            const value = parseExpression();
+            expectSymbol(")");
+            siteCount += 1;
+
+            return { kind: "create", access: token.text === "create" ? "read" : "write", arena, value, id: siteCount };
+        }
         if (token.kind === "identifier" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
             const callee = expectIdentifier().text;
             expectSymbol("(");
@@ -163,7 +221,9 @@ export function parseProgram(source: string): Program {
             }
             expectSymbol(")");
 
-            return { kind: "call", callee, arguments: callArguments };
+            siteCount += 1;
+
+            return { kind: "call", callee, arguments: callArguments, id: siteCount };
         }
         // A structure literal starts with a type name, which is capitalized: `Point { ... }`.
         if (token.kind === "identifier" && /^[A-Z]/.test(token.text) && peekAfter().kind === "symbol" && peekAfter().text === "{") {
@@ -232,20 +292,24 @@ export function parseProgram(source: string): Program {
             return { kind: "closure", moves, parameters, body: [], result, line: start.line, endLine: start.line };
         }
         expectSymbol("{");
-        const body: Statement[] = [];
-        let result: Expression | null = null;
-        while (!isSymbol("}")) {
-            if (isKeyword("return")) {
-                next();
-                result = parseExpression();
-                expectSymbol(";");
-                break;
-            }
-            body.push(parseStatement());
-        }
+        const { body, result } = parseFunctionBody();
         const end = expectSymbol("}");
 
-        return { kind: "closure", moves, parameters, body, result, line: start.line, endLine: end.line };
+        return { kind: "closure", moves, parameters, body, result: result?.value ?? null, line: start.line, endLine: end.line };
+    };
+
+    // A `return` right before the closing `}` is the final result of the body. Any other `return` is a statement.
+    const parseFunctionBody = (): { body: Statement[]; result: { value: Expression; line: number } | null } => {
+        const body: Statement[] = [];
+        while (!isSymbol("}")) {
+            const statement = parseStatement();
+            if (statement.kind === "return" && isSymbol("}")) {
+                return { body, result: statement.value ? { value: statement.value, line: statement.line } : null };
+            }
+            body.push(statement);
+        }
+
+        return { body, result: null };
     };
 
     const parseExpression = (): Expression => {
@@ -317,14 +381,71 @@ export function parseProgram(source: string): Program {
                 throw new Error(`line ${token.line}: expected 'in'`);
             }
             next();
-            const iterable = parseExpression();
+            const drain = isKeyword("drain") && peekAfter().kind === "symbol" && peekAfter().text === "(";
+            let iterable: Expression;
+            if (drain) {
+                next();
+                expectSymbol("(");
+                iterable = { kind: "place", place: { kind: "name", name: expectIdentifier().text } };
+                expectSymbol(")");
+            } else {
+                iterable = parseExpression();
+            }
             const { body, endLine } = parseBody();
 
             loopCount += 1;
 
-            return { kind: "for", binding, iterable, body, line: token.line, endLine, id: loopCount };
+            return { kind: "for", binding, iterable, body, line: token.line, endLine, id: loopCount, drain };
         }
-        if (token.kind === "identifier" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+        if ((isKeyword("free") || isKeyword("close")) && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+            return parseRelease();
+        }
+        if (isKeyword("defer") || isKeyword("errdefer")) {
+            next();
+
+            return { kind: "defer", statement: parseRelease(), line: token.line, onError: token.text === "errdefer" };
+        }
+        if (isKeyword("return")) {
+            next();
+            if (isSymbol(";")) {
+                next();
+
+                return { kind: "return", value: null, line: token.line };
+            }
+            const value = parseExpression();
+            expectSymbol(";");
+
+            return { kind: "return", value, line: token.line };
+        }
+        if (isKeyword("fail") && peekAfter().kind === "symbol" && peekAfter().text === ";") {
+            next();
+            next();
+
+            return { kind: "fail", line: token.line };
+        }
+        if (isKeyword("match")) {
+            next();
+            const access = isSymbol("&") ? "write" : "read";
+            if (access === "write") {
+                next();
+            }
+            const place = parsePlace();
+            expectSymbol("{");
+            const arms: MatchArm[] = [];
+            while (!isSymbol("}")) {
+                const caseToken = expectIdentifier();
+                expectSymbol("(");
+                const binding = expectIdentifier().text;
+                expectSymbol(")");
+                expectSymbol("=>");
+                const { body, endLine } = parseBody();
+                arms.push({ caseName: caseToken.text, binding, body, line: caseToken.line, endLine });
+            }
+            const end = expectSymbol("}");
+
+            return { kind: "match", access, place, arms, line: token.line, endLine: end.line };
+        }
+        if ((token.kind === "identifier" && peekAfter().kind === "symbol" && peekAfter().text === "(") || isKeyword("try")) {
             const value = parseExpression();
             expectSymbol(";");
 
@@ -347,6 +468,17 @@ export function parseProgram(source: string): Program {
         return { kind: "assign", target, value, line: token.line };
     };
 
+    // `free(name);` or `close(name);`.
+    const parseRelease = (): Extract<Statement, { kind: "free" | "close" }> => {
+        const token = next();
+        expectSymbol("(");
+        const name = expectIdentifier().text;
+        expectSymbol(")");
+        expectSymbol(";");
+
+        return { kind: token.text === "free" ? "free" : "close", name, line: token.line };
+    };
+
     const parseType = (): Type => {
         if (isSymbol("*") || isSymbol("&")) {
             const access = next().text === "*" ? "read" : "write";
@@ -365,7 +497,9 @@ export function parseProgram(source: string): Program {
             expectSymbol(")");
             expectSymbol("=>");
 
-            return { kind: "function", parameters, result: parseType(), writes: false, owns: false };
+            // A written function type can stand for a closure that owns moved values, so it counts as owning.
+            // Then a closure behind a reference can be called, but not copied out.
+            return { kind: "function", parameters, result: parseType(), writes: false, owns: true };
         }
         if (isSymbol("[")) {
             next();
@@ -380,6 +514,9 @@ export function parseProgram(source: string): Program {
         const name = expectIdentifier().text;
         if (name === "int" || name === "unit") {
             return { kind: name };
+        }
+        if (name === "File" || name === "Arena") {
+            return name === "File" ? { kind: "file" } : { kind: "arena" };
         }
         if (name === "Box" || name === "List") {
             expectSymbol("<");
@@ -400,22 +537,29 @@ export function parseProgram(source: string): Program {
         if (moving) {
             next();
         }
-        if (!isKeyword("structure")) {
-            throw new Error(`line ${start.line}: expected 'structure'`);
+        if (!isKeyword("structure") && !isKeyword("union")) {
+            throw new Error(`line ${start.line}: expected 'structure' or 'union'`);
         }
-        next();
+        // A union lists its cases with commas: `union { Circle: int, Empty: unit }`.
+        const union = next().text === "union";
         expectSymbol("{");
         const fields: { name: string; type: Type }[] = [];
         while (!isSymbol("}")) {
             const fieldName = expectIdentifier().text;
             expectSymbol(":");
             fields.push({ name: fieldName, type: parseType() });
-            expectSymbol(";");
+            if (union) {
+                if (!isSymbol("}")) {
+                    expectSymbol(",");
+                }
+            } else {
+                expectSymbol(";");
+            }
         }
         expectSymbol("}");
         expectSymbol(";");
 
-        return { name, moving, fields, line: start.line };
+        return { name, moving, union, fields, line: start.line };
     };
 
     const formatPathOf = (place: Place): string => {
@@ -432,22 +576,32 @@ export function parseProgram(source: string): Program {
         }
     };
 
+    // `new path` or `path`.
+    const parseArrowTarget = (field: string | null): Arrow => {
+        const fresh = isKeyword("new") && peekAfter().kind === "identifier";
+        if (fresh) {
+            next();
+        }
+
+        return { field, path: formatPathOf(parsePlace()), fresh };
+    };
+
     // `-> path, path` or `{ field -> path, field -> path }`.
     const parseArrows = (): Arrow[] => {
         const arrows: Arrow[] = [];
         if (isSymbol("->")) {
             next();
-            arrows.push({ field: null, path: formatPathOf(parsePlace()) });
+            arrows.push(parseArrowTarget(null));
             while (isSymbol(",") && peekAfter().kind === "identifier" && !(tokens[position + 2]?.kind === "symbol" && tokens[position + 2]?.text === ":")) {
                 next();
-                arrows.push({ field: null, path: formatPathOf(parsePlace()) });
+                arrows.push(parseArrowTarget(null));
             }
         } else if (isSymbol("{")) {
             next();
             while (!isSymbol("}")) {
                 const field = expectIdentifier().text;
                 expectSymbol("->");
-                arrows.push({ field, path: formatPathOf(parsePlace()) });
+                arrows.push(parseArrowTarget(field));
                 if (!isSymbol("}")) {
                     expectSymbol(",");
                 }
@@ -499,29 +653,31 @@ export function parseProgram(source: string): Program {
         expectSymbol(":");
         const resultType = parseType();
         const resultArrows = parseArrows();
+        const fallible = isSymbol("!");
+        if (fallible) {
+            next();
+        }
         expectSymbol("=");
         expectSymbol("{");
-        const body: Statement[] = [];
-        let result: Expression | null = null;
-        let resultLine = 0;
-        while (!isSymbol("}")) {
-            if (isKeyword("return")) {
-                resultLine = next().line;
-                result = parseExpression();
-                expectSymbol(";");
-                break;
-            }
-            body.push(parseStatement());
-        }
+        const parsed = parseFunctionBody();
+        const body = parsed.body;
+        const result = parsed.result?.value ?? null;
+        const resultLine = parsed.result?.line ?? 0;
         const end = expectSymbol("}");
         expectSymbol(";");
 
-        return { name, typeParameters, parameters, resultType, resultArrows, body, result, line: start.line, resultLine, endLine: end.line };
+        return { name, typeParameters, parameters, resultType, resultArrows, body, result, fallible, line: start.line, resultLine, endLine: end.line };
     };
 
     const structures: StructureDeclaration[] = [];
     const functions: FunctionDeclaration[] = [];
     const body: Statement[] = [];
+    const explicitFrees = isKeyword("explicit") && peekAfter().text === "frees";
+    if (explicitFrees) {
+        next();
+        next();
+        expectSymbol(";");
+    }
     while (peek().kind !== "end") {
         if (isKeyword("item") && (tokens[position + 2]?.text === "(" || tokens[position + 2]?.text === "<")) {
             const start = next();
@@ -533,5 +689,5 @@ export function parseProgram(source: string): Program {
         }
     }
 
-    return { structures, functions, body };
+    return { explicitFrees, structures, functions, body };
 }

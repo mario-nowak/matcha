@@ -1,7 +1,7 @@
-import { getRootName, isSameType, substituteType, type Expression, type FunctionDeclaration, type Place, type Program, type Statement, type Type } from "./ast.ts";
-import { checkTypes, findCaptures, getFieldType, isMovingType, listReferencePaths, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
+import { formatType, getRootName, isSameType, substituteType, type Expression, type FunctionDeclaration, type Place, type Program, type Statement, type Type } from "./ast.ts";
+import { checkTypes, findCaptures, getFieldType, isMovingType, listReferencePaths, mustConsume, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
 
-export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10" | "R21" | "R22" | "R33";
+export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10" | "R21" | "R22" | "R33" | "R37" | "R38" | "R39" | "R40" | "R41" | "R42" | "R43" | "R44";
 
 export type CheckResult = { accepted: true } | { accepted: false; rule: Rule; line: number; message: string };
 
@@ -11,21 +11,41 @@ type Loan = { kind: LoanKind; cell: string };
 type Holder = { targets: Set<string>; loans: Loan[]; parents: Set<string> };
 // The state before a node, merged over every path that reaches it. Holders are never removed: a freed or moved
 // holder is simply never in use again, and keeping it lets the first pass record reads that the second pass rejects.
-type State = { holders: Map<string, Holder>; consumed: Set<string> };
+// `owners`: the names that may still own a value that must be consumed (R37), on some path.
+type State = { holders: Map<string, Holder>; consumed: Set<string>; owners: Set<string> };
 // The references inside a value, by path relative to the value. "" is the value itself.
 type Value = Map<string, Holder>;
 
-type SimpleStatement = Extract<Statement, { kind: "declare" | "assign" | "expression" | "append" }>;
+type SimpleStatement = Extract<Statement, { kind: "declare" | "assign" | "expression" | "append" | "free" | "close" }>;
+type DeferStatement = Extract<Statement, { kind: "defer" }>;
+type ExitKind = "return" | "error";
+// What an exit from a point inside a scope ends there: the names declared so far and the statements deferred so far.
+// `abandoned`: the hidden list of a `drain` loop, which still owns the elements that the loop did not reach.
+type ScopeFrame = { names: string[]; deferred: DeferStatement[]; abandoned: string[] };
 type Node =
     | { kind: "statement"; statement: SimpleStatement; line: number; successors: number[] }
-    | { kind: "free"; names: string[]; line: number; successors: number[] }
+    // R41: one iteration of a `drain` loop moves an element out of the hidden list into the binding.
+    | { kind: "drainBind"; hidden: string; binding: string; line: number; successors: number[] }
+    // `exit`: the scope ends early, through a `return` or an error on `line` (R45).
+    | { kind: "free"; names: string[]; line: number; successors: number[]; exit?: ExitKind; abandoned?: string[] }
     | { kind: "junction"; line: number; successors: number[] }
+    // R45, R48: the call under `stopAt` fails. The node evaluates `expressions` up to that call, including its arguments.
+    | { kind: "tryExit"; expressions: Expression[]; stopAt: Expression; line: number; successors: number[] }
     | { kind: "return"; value: Expression; line: number; successors: number[] }
     | { kind: "parameterCheck"; line: number; successors: number[] };
 
 // What a node needs to know beyond its state. `declaration` is the function whose body is checked, if any.
 // `captures` is set while a closure body is checked: the outer names it captures.
-type Environment = { names: Map<string, NameInfo>; structures: Structures; functions: Functions; declaration: FunctionDeclaration | null; captures?: Map<string, CaptureMode> };
+// `arenaSites` has the type of every new place in an arena: `#<id>` for a `create` site, `#c<id>` for a call with a `new` arrow.
+type Environment = {
+    names: Map<string, NameInfo>;
+    structures: Structures;
+    functions: Functions;
+    arenaSites: Map<string, Type>;
+    explicitFrees: boolean;
+    declaration: FunctionDeclaration | null;
+    captures?: Map<string, CaptureMode>;
+};
 
 type Mode = "propagate" | "record" | "check";
 type ResolvedPlace = { cells: Set<string>; via: Set<string>; holders: string[] };
@@ -52,7 +72,11 @@ function isReplacedBy(path: string, definedPath: string | null): boolean {
 }
 
 // The type one path segment further: `*` follows a reference, `box` enters the value a box owns, anything else is a field.
-function stepType(type: Type, segment: string, structures: Structures): Type {
+// In an arena, `#<id>` and `#c<id>` are new places (R43, R44). Any other segment in an arena is a cell the checker cannot name.
+function stepType(type: Type, segment: string, structures: Structures, arenaSites?: Map<string, Type>): Type {
+    if (type.kind === "arena") {
+        return arenaSites?.get(segment) ?? { kind: "unit" };
+    }
     if (segment === "*" && type.kind === "reference") {
         return type.target;
     }
@@ -90,6 +114,9 @@ function formatPath(place: Place): string {
     }
 }
 
+// Ends the evaluation of a `tryExit` node at the call that fails.
+class StopAtTry extends Error {}
+
 class Rejection extends Error {
     readonly rule: Rule;
     readonly line: number;
@@ -111,36 +138,103 @@ function buildGraph(body: Statement[], declaration: FunctionDeclaration | null, 
     };
     const exit = addNode({ kind: "junction", line: 0, successors: [] });
 
-    const buildSequence = (statements: Statement[], next: number): number => {
+    // R39, R46: deferred statements run in reverse order of registration. `errdefer` runs only on an error.
+    const buildDeferred = (deferred: DeferStatement[], kind: ExitKind, next: number): number => {
         let current = next;
-        for (let index = statements.length - 1; index >= 0; index -= 1) {
-            current = buildStatement(statements[index] as Statement, current);
+        for (const statement of deferred) {
+            if (kind === "error" || !statement.onError) {
+                current = addNode({ kind: "statement", statement: statement.statement, line: statement.statement.line, successors: [current] });
+            }
         }
 
         return current;
     };
-    // R1: names declared directly in a scope are freed at its end.
-    const buildScope = (statements: Statement[], endLine: number, next: number): number => {
-        const names = statements.flatMap((statement) => (statement.kind === "declare" ? [statement.name] : []));
-        const free = addNode({ kind: "free", names, line: endLine, successors: [next] });
+    // R45: an exit leaves every scope in `frames`, from the inner one to the outer one. Each runs its deferred statements,
+    // then its names end (R10, R37). The outermost frame is the function body: R22 checks the parameters before its names end.
+    // `isEarly`: the exit is a `return`, `fail` or `try` before the end of the body.
+    const buildExit = (kind: ExitKind, frames: ScopeFrame[], line: number, isEarly: boolean): number => {
+        let current = exit;
+        frames.forEach((frame, depth) => {
+            const exitDetails = isEarly ? { exit: kind, abandoned: frame.abandoned } : {};
+            current = addNode({ kind: "free", names: frame.names, line, successors: [current], ...exitDetails });
+            if (depth === 0 && declaration) {
+                current = addNode({ kind: "parameterCheck", line, successors: [current] });
+            }
+            current = buildDeferred(frame.deferred, kind, current);
+        });
 
-        return buildSequence(statements, free);
+        return current;
     };
-    const buildStatement = (statement: Statement, next: number): number => {
+    // A statement with `try` inside may also leave through an error, right after the call under each `try` (R45).
+    const addTryExits = (node: number, expressions: Expression[], frames: ScopeFrame[], line: number): number => {
+        const tries = expressions.flatMap(listTries);
+        if (tries.length === 0) {
+            return node;
+        }
+        const errorExit = buildExit("error", frames, line, true);
+        const exits = tries.map((stopAt) => addNode({ kind: "tryExit", expressions, stopAt, line, successors: [errorExit] }));
+
+        return addNode({ kind: "junction", line, successors: [node, ...exits] });
+    };
+    const buildSimple = (statement: SimpleStatement, next: number, frames: ScopeFrame[]): number => {
+        const node = addNode({ kind: "statement", statement, line: statement.line, successors: [next] });
+
+        return statement.kind === "free" || statement.kind === "close" ? node : addTryExits(node, [statement.value], frames, statement.line);
+    };
+    // `frames`: the scopes around this one. `extraNames`: names that the scope has before its first statement, such as a
+    // loop binding. `buildEnd` builds the normal end of the scope from the complete frame.
+    const buildScope = (statements: Statement[], frames: ScopeFrame[], extraNames: string[], buildEnd: (frame: ScopeFrame) => number): number => {
+        const frame: ScopeFrame = { names: [...extraNames], deferred: [], abandoned: [] };
+        const snapshots: ScopeFrame[] = [];
+        for (const statement of statements) {
+            snapshots.push({ names: [...frame.names], deferred: [...frame.deferred], abandoned: [] });
+            if (statement.kind === "declare") {
+                frame.names.push(statement.name);
+            } else if (statement.kind === "defer") {
+                frame.deferred.push(statement);
+            }
+        }
+        let current = buildEnd(frame);
+        for (let index = statements.length - 1; index >= 0; index -= 1) {
+            const statement = statements[index] as Statement;
+            if (statement.kind !== "defer") {
+                current = buildStatement(statement, current, [...frames, snapshots[index] as ScopeFrame]);
+            }
+        }
+
+        return current;
+    };
+    // R1: names declared directly in a block are freed at its end. R37 checks there that none of them still owns a value.
+    // R39: deferred statements run at the end of the block, before its names end.
+    const buildBlock = (statements: Statement[], endLine: number, next: number, frames: ScopeFrame[], extraNames: string[] = []): number =>
+        buildScope(statements, frames, extraNames, (frame) => buildDeferred(frame.deferred, "return", addNode({ kind: "free", names: frame.names, line: endLine, successors: [next] })));
+    const buildStatement = (statement: Statement, next: number, frames: ScopeFrame[]): number => {
         switch (statement.kind) {
             case "declare":
             case "assign":
             case "expression":
             case "append":
-                return addNode({ kind: "statement", statement, line: statement.line, successors: [next] });
+            case "free":
+            case "close":
+                return buildSimple(statement, next, frames);
+            case "defer":
+                throw new Error("internal: a defer statement must be moved to the end of its scope");
             case "for": {
                 // R29: the slice stays in a hidden name for the whole loop. Each iteration borrows `hidden[_]`.
+                // R41: a `drain` loop moves the list into the hidden name instead. Each iteration moves an element out.
                 const hidden = `__for${statement.id}`;
                 const exitFree = addNode({ kind: "free", names: [hidden], line: statement.endLine, successors: [next] });
                 const head = addNode({ kind: "junction", line: statement.line, successors: [] });
-                const bodyNames = [statement.binding, ...statement.body.flatMap((inner) => (inner.kind === "declare" ? [inner.name] : []))];
-                const bodyFree = addNode({ kind: "free", names: bodyNames, line: statement.endLine, successors: [head] });
-                const bodyEntry = buildSequence(statement.body, bodyFree);
+                const loopFrame: ScopeFrame = { names: [hidden], deferred: [], abandoned: statement.drain ? [hidden] : [] };
+                const bodyEntry = buildBlock(statement.body, statement.endLine, head, [...frames, loopFrame], [statement.binding]);
+                const declareHidden = (successor: number): number =>
+                    buildSimple({ kind: "declare", mutable: false, name: hidden, value: statement.iterable, line: statement.line }, successor, frames);
+                if (statement.drain) {
+                    const drainBind = addNode({ kind: "drainBind", hidden, binding: statement.binding, line: statement.line, successors: [bodyEntry] });
+                    (nodes[head] as Node).successors = [drainBind, exitFree];
+
+                    return declareHidden(head);
+                }
                 const element: Place = { kind: "index", of: { kind: "name", name: hidden }, index: { kind: "literal", value: 0 } };
                 const hiddenType = (names.get(hidden) as NameInfo).type;
                 const bindAccess = hiddenType.kind === "slice" ? hiddenType.access : "read";
@@ -152,35 +246,109 @@ function buildGraph(body: Statement[], declaration: FunctionDeclaration | null, 
                 });
                 (nodes[head] as Node).successors = [bind, exitFree];
 
-                return addNode({ kind: "statement", statement: { kind: "declare", mutable: false, name: hidden, value: statement.iterable, line: statement.line }, line: statement.line, successors: [head] });
+                return declareHidden(head);
             }
             case "block":
-                return buildScope(statement.body, statement.endLine, next);
+                return buildBlock(statement.body, statement.endLine, next, frames);
             case "if": {
-                const thenEntry = buildScope(statement.then, statement.thenEndLine, next);
-                const otherwiseEntry = statement.otherwise ? buildScope(statement.otherwise, statement.otherwiseEndLine, next) : next;
+                const thenEntry = buildBlock(statement.then, statement.thenEndLine, next, frames);
+                const otherwiseEntry = statement.otherwise ? buildBlock(statement.otherwise, statement.otherwiseEndLine, next, frames) : next;
 
                 return addNode({ kind: "junction", line: statement.line, successors: [thenEntry, otherwiseEntry] });
             }
             case "while": {
                 const head = addNode({ kind: "junction", line: statement.line, successors: [] });
-                const bodyEntry = buildScope(statement.body, statement.endLine, head);
+                const bodyEntry = buildBlock(statement.body, statement.endLine, head, frames);
                 (nodes[head] as Node).successors = [bodyEntry, next];
 
                 return head;
+            }
+            case "return": {
+                // R45: a `return` evaluates its value before anything ends, and R21 checks it there.
+                const exitEntry = buildExit("return", frames, statement.line, true);
+                if (!statement.value) {
+                    return exitEntry;
+                }
+                const node = addNode({ kind: "return", value: statement.value, line: statement.line, successors: [exitEntry] });
+
+                return addTryExits(node, [statement.value], frames, statement.line);
+            }
+            case "fail":
+                return buildExit("error", frames, statement.line, true);
+            case "match": {
+                // R50: each arm is a block whose binding borrows the payload `place.Case`, with `*` or with `&`.
+                const arms = statement.arms.map((arm) => {
+                    const bodyEntry = buildBlock(arm.body, arm.endLine, next, frames, [arm.binding]);
+                    const payload: Place = { kind: "field", of: statement.place, field: arm.caseName };
+                    const binding: SimpleStatement = { kind: "declare", mutable: false, name: arm.binding, value: { kind: "borrow", access: statement.access, place: payload }, line: arm.line };
+
+                    return addNode({ kind: "statement", statement: binding, line: arm.line, successors: [bodyEntry] });
+                });
+
+                return addNode({ kind: "junction", line: statement.line, successors: arms });
             }
         }
     };
 
     if (!declaration) {
-        return { nodes, entry: buildSequence(body, exit) };
+        // The program body is a scope too: its names end at the end of the program. An error leaves it like any scope.
+        return { nodes, entry: buildScope(body, [], [], (frame) => buildExit("return", [frame], findLastLine(body), false)) };
     }
-    const frame = [...declaration.parameters.map((parameter) => parameter.name), ...body.flatMap((statement) => (statement.kind === "declare" ? [statement.name] : []))];
-    const free = addNode({ kind: "free", names: frame, line: declaration.endLine, successors: [exit] });
-    const parameterCheck = addNode({ kind: "parameterCheck", line: declaration.endLine, successors: [free] });
-    const tail = declaration.result ? addNode({ kind: "return", value: declaration.result, line: declaration.resultLine, successors: [parameterCheck] }) : parameterCheck;
+    // R39: in a function body, the deferred statements run after the return value is evaluated.
+    const parameters = declaration.parameters.map((parameter) => parameter.name);
+    const entry = buildScope(body, [], parameters, (frame) => {
+        const tail = buildExit("return", [frame], declaration.endLine, false);
+        if (!declaration.result) {
+            return tail;
+        }
+        const node = addNode({ kind: "return", value: declaration.result, line: declaration.resultLine, successors: [tail] });
 
-    return { nodes, entry: buildSequence(body, tail) };
+        return addTryExits(node, [declaration.result], [frame], declaration.resultLine);
+    });
+
+    return { nodes, entry };
+}
+
+// The `try` expressions in evaluation order. A closure body cannot fail (R47), so the search does not enter closures.
+function listTries(expression: Expression): Expression[] {
+    switch (expression.kind) {
+        case "add":
+            return [...listTries(expression.left), ...listTries(expression.right)];
+        case "structure":
+            return expression.fields.flatMap((field) => listTries(field.value));
+        case "box":
+        case "variant":
+        case "replace":
+        case "create":
+            return listTries(expression.value);
+        case "list":
+            return expression.elements.flatMap(listTries);
+        case "call":
+            return expression.arguments.flatMap((argument) => listTries(argument.value));
+        case "try":
+            return [...listTries(expression.call), expression];
+        default:
+            return [];
+    }
+}
+
+function findLastLine(statements: Statement[]): number {
+    return Math.max(
+        0,
+        ...statements.map((statement) => {
+            switch (statement.kind) {
+                case "if":
+                    return Math.max(statement.line, statement.thenEndLine, statement.otherwiseEndLine);
+                case "block":
+                case "while":
+                case "for":
+                case "match":
+                    return statement.endLine;
+                default:
+                    return statement.line;
+            }
+        }),
+    );
 }
 
 function cloneHolder(holder: Holder): Holder {
@@ -188,7 +356,7 @@ function cloneHolder(holder: Holder): Holder {
 }
 
 function cloneState(state: State): State {
-    return { holders: new Map([...state.holders].map(([name, holder]) => [name, cloneHolder(holder)])), consumed: new Set(state.consumed) };
+    return { holders: new Map([...state.holders].map(([name, holder]) => [name, cloneHolder(holder)])), consumed: new Set(state.consumed), owners: new Set(state.owners) };
 }
 
 function mergeHolders(left: Holder, right: Holder): Holder {
@@ -210,7 +378,7 @@ function mergeStates(left: State, right: State): State {
         holders.set(name, leftHolder && rightHolder ? mergeHolders(leftHolder, rightHolder) : cloneHolder((leftHolder ?? rightHolder) as Holder));
     }
 
-    return { holders, consumed: new Set([...left.consumed, ...right.consumed]) };
+    return { holders, consumed: new Set([...left.consumed, ...right.consumed]), owners: new Set([...left.owners, ...right.owners]) };
 }
 
 function describeState(state: State): string {
@@ -222,11 +390,14 @@ function describeState(state: State): string {
             return `${name}>${[...holder.targets].sort().join(",")}|${loans.join(",")}|${[...holder.parents].sort().join(",")}`;
         });
 
-    return `${holders.join(";")}#${[...state.consumed].sort().join(",")}`;
+    return `${holders.join(";")}#${[...state.consumed].sort().join(",")}#${[...state.owners].sort().join(",")}`;
 }
 
 // The path whose old value a node replaces for sure, if any.
 function getDefinedPath(node: Node): string | null {
+    if (node.kind === "drainBind") {
+        return node.binding;
+    }
     if (node.kind !== "statement") {
         return null;
     }
@@ -234,7 +405,7 @@ function getDefinedPath(node: Node): string | null {
     if (statement.kind === "declare") {
         return statement.name;
     }
-    if (statement.kind === "expression" || statement.kind === "append") {
+    if (statement.kind === "expression" || statement.kind === "append" || statement.kind === "free" || statement.kind === "close") {
         return null;
     }
 
@@ -244,8 +415,9 @@ function getDefinedPath(node: Node): string | null {
 // Runs one node on a copy of its state. "propagate" computes the state after the node, "record" lists the values
 // the node reads in evaluation order, and "check" applies the rules.
 function executeNode(environment: Environment, node: Node, inState: State, mode: Mode, recordedUses: string[], context: CheckContext | null): State {
-    const { names, structures, functions } = environment;
+    const { names, structures, functions, arenaSites, explicitFrees } = environment;
     const state = cloneState(inState);
+    const isOwnerType = (type: Type): boolean => mustConsume(type, structures, explicitFrees);
     const isChecking = mode === "check";
     const line = node.line;
     let inUse = new Set<string>();
@@ -333,7 +505,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         if (!isChecking) {
             return;
         }
-        const exempt = new Set([...via, ...collectAncestors(via)]);
+        const exempt = new Set([...via, ...collectAncestors(via), ...[...via].flatMap(listArenaSources)]);
         for (const temporary of temporaries) {
             for (const loan of temporary.loans) {
                 if (!isOverlapping(loan.cell, cell)) {
@@ -431,7 +603,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         if (place.kind === "field") {
             const inner = resolvePlace(place.of, accessMode);
 
-            return { ...inner, cells: new Set([...inner.cells].map((cell) => `${cell}.${place.field}`)) };
+            return { ...inner, cells: new Set([...inner.cells].map((cell) => stepCell(cell, place.field))) };
         }
         const inner = resolvePlace(place.of, accessMode);
         if (place.kind === "index") {
@@ -440,7 +612,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             for (const cell of inner.cells) {
                 markUse(cell);
                 accessCell(cell, accessMode, inner.via);
-                for (const target of followHolder(cell)) {
+                for (const target of followHolder(cell, getPlaceType(place))) {
                     elements.add(target);
                 }
             }
@@ -455,13 +627,13 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 accessCell(cell, accessMode, inner.via);
             }
 
-            return { ...inner, cells: new Set([...inner.cells].map((cell) => `${cell}.box`)) };
+            return { ...inner, cells: new Set([...inner.cells].map((cell) => stepCell(cell, "box"))) };
         }
         const targets = new Set<string>();
         for (const cell of inner.cells) {
             markUse(cell);
             accessCell(cell, accessMode, inner.via);
-            for (const target of followHolder(cell)) {
+            for (const target of followHolder(cell, getPlaceType(place))) {
                 targets.add(target);
             }
         }
@@ -471,34 +643,96 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
 
     // An arrow says "points into this place", so a target can be a container of the real target.
     // Following the reference narrows each target to the places inside it that have the referenced type.
-    const followHolder = (cell: string): Set<string> => {
+    // `expected` is the referenced type, if the caller knows it. A cell in an arena may have no type of its own.
+    const followHolder = (cell: string, expected?: Type): Set<string> => {
         const holder = state.holders.get(cell);
-        if (!holder) {
-            throw new Error(`internal: '${cell}' holds no reference`);
+        const arena = getPathType(cell).kind === "arena" ? cell : findEnclosingArena(cell);
+        if (!holder && arena === null) {
+            // A name holds no reference when no path gives it one. That happens in a `match` arm of a case that no path
+            // makes active, which never runs with this value. It also happens in the first passes after a statement
+            // that the check pass rejects, such as replacing an arena whose values are still in use.
+            return new Set();
+        }
+        const targets = new Set(holder?.targets ?? []);
+        if (arena !== null) {
+            for (const target of collectArenaTargets(cell, arena)) {
+                targets.add(target);
+            }
         }
         const referenceType = getPathType(cell);
-        const expected = referenceType.kind === "reference" ? referenceType.target : referenceType.kind === "slice" ? referenceType.element : null;
-        const followed = new Set<string>();
-        for (const target of holder.targets) {
-            if (!expected) {
-                followed.add(target);
-                continue;
-            }
-            const visit = (path: string, type: Type): void => {
-                if (isSameType(type, expected)) {
-                    followed.add(path);
-                } else if (type.kind === "box") {
-                    visit(`${path}.box`, type.target);
-                } else if (type.kind === "structure") {
-                    for (const field of (structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
-                        visit(`${path}.${field.name}`, field.type);
-                    }
-                }
-            };
-            visit(target, getPathType(target));
+        const referenced = expected ?? (referenceType.kind === "reference" ? referenceType.target : referenceType.kind === "slice" ? referenceType.element : null);
+
+        return referenced ? narrowToType(targets, referenced) : targets;
+    };
+
+    // The holders whose targets `collectArenaTargets` adds for a cell in an arena. A read through the cell is a read through them.
+    const listArenaSources = (cell: string): string[] => {
+        const arena = getPathType(cell).kind === "arena" ? cell : findEnclosingArena(cell);
+        if (arena === null) {
+            return [];
         }
 
-        return followed;
+        return [`${arena}.#refs`, ...(classifyArenaCell(cell, arena) === "unknown" ? listHoldersWithin(arena) : [])];
+    };
+
+    // The longest path that `path` lies strictly inside and that is an arena, if any.
+    const findEnclosingArena = (path: string): string | null => {
+        const [root, ...segments] = path.split(".");
+        let type = (names.get(root as string) as NameInfo).type;
+        let current = root as string;
+        let arena: string | null = null;
+        for (const segment of segments) {
+            if (type.kind === "arena") {
+                arena = current;
+            }
+            type = stepType(type, segment, structures, arenaSites);
+            current = `${current}.${segment}`;
+        }
+
+        return arena;
+    };
+
+    // How much the checker knows about a cell of an arena:
+    // - "created": a place that `create` made in this body, `arena.#<id>`. Only this body stored references into it.
+    // - "fresh": a place that a call with a `new` arrow made, `arena.#c<id>`. The callee may link it to other cells.
+    // - "unknown": the arena itself, standing for any of its cells, or a path inside such a cell.
+    const classifyArenaCell = (cell: string, arena: string): "created" | "fresh" | "unknown" => {
+        const segment = cell === arena ? "" : (cell.slice(arena.length + 1).split(".")[0] as string);
+        if (segment.startsWith("#c")) {
+            return "fresh";
+        }
+
+        return segment.startsWith("#") ? "created" : "unknown";
+    };
+
+    // A field of a whole arena is the arena again: the checker cannot tell which cell holds the field.
+    const stepCell = (cell: string, segment: string): string => (getPathType(cell).kind === "arena" && !segment.startsWith("#") ? cell : `${cell}.${segment}`);
+
+    // Where a reference stored in a cell of an arena may point, beyond the holder at the cell itself:
+    // 1. Wherever a callee stored references into the arena: the holder `arena.#refs` (R22).
+    // 2. For a fresh or unknown cell: into the arena itself, because a callee may link the cells of an arena.
+    // 3. For an unknown cell, which may be any cell: anywhere a reference in the arena points.
+    const collectArenaTargets = (cell: string, arena: string): Set<string> => {
+        const targets = new Set<string>();
+        const stored = state.holders.get(`${arena}.#refs`);
+        if (stored) {
+            markUse(`${arena}.#refs`);
+            stored.targets.forEach((target) => targets.add(target));
+        }
+        const knowledge = classifyArenaCell(cell, arena);
+        if (knowledge === "created") {
+            return targets;
+        }
+        targets.add(arena);
+        if (knowledge === "fresh") {
+            return targets;
+        }
+        markUse(arena);
+        for (const key of listHoldersWithin(arena)) {
+            (state.holders.get(key) as Holder).targets.forEach((target) => targets.add(target));
+        }
+
+        return targets;
     };
 
     const mergeIntoValue = (value: Value, path: string, holder: Holder): void => {
@@ -517,10 +751,35 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         return value;
     };
 
-    // R11: with one possible target, a store replaces the old references there. With several, any of them may hold the new value.
-    const storeValue = (cells: Set<string>, value: Value): void => {
+    // Reads a value of a known type. A cell in an arena may hold references that no holder there records (see
+    // `collectArenaTargets`), so each reference in the value also gets those targets. A whole arena that stands for one
+    // of its cells has no holders at the value's paths at all.
+    const readTypedValue = (cells: Set<string>, type: Type): Value => {
+        const isStandIn = (cell: string): boolean => getPathType(cell).kind === "arena" && type.kind !== "arena";
+        const value = readValue(new Set([...cells].filter((cell) => !isStandIn(cell))));
         for (const cell of cells) {
-            if (cells.size === 1) {
+            const arena = isStandIn(cell) ? cell : findEnclosingArena(cell);
+            if (arena === null) {
+                continue;
+            }
+            const targets = collectArenaTargets(cell, arena);
+            for (const relative of listReferencePaths(type, structures)) {
+                const kind = getAccessAt(type, relative);
+                mergeIntoValue(value, relative, { targets: new Set(targets), loans: [...targets].map((target) => ({ kind, cell: target })), parents: new Set() });
+            }
+        }
+
+        return value;
+    };
+
+    // R11: with one possible target, a store replaces the old references there. With several, any of them may hold the new value.
+    // The same holds for one place that stands for several values: the elements of a list (R28), or a place in an arena (R43).
+    // A whole arena also stands for any one of its cells, when a value that is not an arena is stored into it.
+    const storeValue = (cells: Set<string>, value: Value, storedType?: Type): void => {
+        const isSummary = (cell: string): boolean => cell.split(".").includes("_") || findEnclosingArena(cell) !== null || (getPathType(cell).kind === "arena" && storedType !== undefined && storedType.kind !== "arena");
+        const isStrong = cells.size === 1 && ![...cells].some(isSummary);
+        for (const cell of cells) {
+            if (isStrong) {
                 for (const key of listHoldersWithin(cell)) {
                     state.holders.delete(key);
                 }
@@ -528,7 +787,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             for (const [relative, holder] of value) {
                 const key = relative === "" ? cell : `${cell}.${relative}`;
                 const existing = state.holders.get(key);
-                state.holders.set(key, cells.size === 1 || !existing ? cloneHolder(holder) : mergeHolders(existing, holder));
+                state.holders.set(key, isStrong || !existing ? cloneHolder(holder) : mergeHolders(existing, holder));
             }
         }
     };
@@ -563,7 +822,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                     markUse(cell);
                     accessCell(cell, accessMode, resolved.via);
                 }
-                const value = readValue(resolved.cells);
+                const value = readTypedValue(resolved.cells, getPlaceType(expression.place));
                 if (isMove) {
                     if (expression.place.kind !== "name") {
                         reject("R3", "a moving value cannot be moved out of a field or a place behind a reference");
@@ -571,7 +830,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                         // A capture lives outside the closure body. Moving it out would leave the closure, or its owner, empty.
                         reject("R3", `the closure cannot move the captured value '${expression.place.name}' out`);
                     } else {
-                        state.consumed.add(expression.place.name);
+                        consumeName(expression.place.name);
                     }
                 }
 
@@ -615,6 +874,41 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
 
                 return value;
             }
+            case "open":
+            case "arena":
+                return new Map();
+            case "size": {
+                requireNotConsumed(expression.place);
+                const resolved = resolvePlace(expression.place, "read");
+                for (const cell of resolved.cells) {
+                    markUse(cell);
+                    accessCell(cell, "read", resolved.via);
+                }
+
+                return new Map();
+            }
+            case "replace":
+                return evaluateReplace(expression);
+            case "create":
+                return evaluateCreate(expression);
+            case "variant": {
+                // R49: the payload of a case sits at the place `union.Case`.
+                const value: Value = new Map();
+                for (const [relative, holder] of evaluateExpression(expression.value)) {
+                    value.set(relative === "" ? expression.caseName : `${expression.caseName}.${relative}`, holder);
+                }
+
+                return value;
+            }
+            case "try": {
+                // R48: the arguments are moved into the call, also when it fails.
+                const value = evaluateCall(expression.call);
+                if (node.kind === "tryExit" && node.stopAt === expression) {
+                    throw new StopAtTry();
+                }
+
+                return value;
+            }
             case "items": {
                 // A slice borrows the elements of a list: a loan on `list._`.
                 requireNotConsumed(expression.place);
@@ -638,21 +932,73 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         }
     };
 
+    // R4, R37: a moved name owns nothing until it is assigned again.
+    const consumeName = (name: string): void => {
+        state.consumed.add(name);
+        state.owners.delete(name);
+    };
+
+    // R42: `replace` is a write to the place, like an assignment, but it gives back the old value instead of dropping it.
+    const evaluateReplace = (expression: Extract<Expression, { kind: "replace" }>): Value => {
+        const value = evaluateExpression(expression.value);
+        for (const holder of value.values()) {
+            holdTemporary(holder);
+        }
+        requireNotConsumed(expression.place);
+        if (!isWritablePlace(expression.place)) {
+            reject("R2", "replace() needs a var, or a place behind write references only");
+        }
+        const resolved = resolvePlace(expression.place, "write");
+        for (const cell of resolved.cells) {
+            markUse(cell);
+            accessCell(cell, "write", resolved.via);
+        }
+        const old = readTypedValue(resolved.cells, getPlaceType(expression.place));
+        storeValue(resolved.cells, value, getPlaceType(expression.place));
+
+        return old;
+    };
+
+    // R43: `create` reads only the arena's allocation state `arena.#alloc`, and moves the value into the new place
+    // `arena.#<id>`. The result is a reference to that place, which overlaps no other place in the arena.
+    const evaluateCreate = (expression: Extract<Expression, { kind: "create" }>): Value => {
+        const value = evaluateExpression(expression.value);
+        for (const holder of value.values()) {
+            holdTemporary(holder);
+        }
+        requireNotConsumed(expression.arena);
+        const resolved = resolvePlace(expression.arena, "read");
+        const places = new Set<string>();
+        for (const cell of resolved.cells) {
+            markUse(`${cell}.#alloc`);
+            accessCell(`${cell}.#alloc`, "read", resolved.via);
+            places.add(`${cell}.#${expression.id}`);
+        }
+        storeValue(places, value);
+        const kind: LoanKind = expression.access === "write" ? "unique" : "shared";
+        // The path to the arena is only read, so the result keeps the references on it in use without writing them.
+        const loans: Loan[] = [...[...places].map((cell) => ({ kind, cell })), ...resolved.holders.map((cell) => ({ kind: "shared" as const, cell }))];
+
+        return new Map([["", { targets: places, loans, parents: new Set(resolved.holders) }]]);
+    };
+
     const getPathType = (path: string): Type => {
         const [root, ...segments] = path.split(".");
         let type = (names.get(root as string) as NameInfo).type;
         for (const segment of segments) {
-            type = stepType(type, segment, structures);
+            type = stepType(type, segment, structures, arenaSites);
         }
 
         return type;
     };
 
     // Keeps the places inside each target that have the expected type. See `followHolder`.
+    // An arena stays whole: the checker cannot tell which of its cells a reference into it reaches.
     const narrowToType = (targets: Iterable<string>, expected: Type): Set<string> => {
         const narrowed = new Set<string>();
         const visit = (path: string, type: Type): void => {
-            if (isSameType(type, expected)) {
+            // A cell in an arena that the checker cannot name has no known type, so it stays too.
+            if (isSameType(type, expected) || type.kind === "arena" || (type.kind === "unit" && findEnclosingArena(path) !== null)) {
                 narrowed.add(path);
             } else if (type.kind === "box") {
                 visit(`${path}.box`, type.target);
@@ -699,13 +1045,13 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             const isDeclaredParameter: boolean = declared?.kind === "parameter";
             // `.*` on a box enters the value the box owns, which stays inside the argument.
             const segment: string = rawSegment === "*" && type.kind === "box" && !isDeclaredParameter ? "box" : rawSegment;
-            declared = declared && declared.kind !== "parameter" ? stepType(declared, segment, structures) : null;
+            declared = declared && declared.kind !== "parameter" ? stepType(declared, segment, structures, arenaSites) : null;
             if (segment !== "*") {
-                type = stepType(type, segment, structures);
+                type = stepType(type, segment, structures, arenaSites);
                 if (cells === null) {
                     relative = relative === "" ? segment : `${relative}.${segment}`;
                 } else {
-                    cells = new Set([...cells].map((cell: string) => `${cell}.${segment}`));
+                    cells = new Set([...cells].map((cell: string) => stepCell(cell, segment)));
                 }
                 continue;
             }
@@ -736,7 +1082,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 const followed = new Set<string>();
                 for (const cell of cells) {
                     markUse(cell);
-                    for (const target of state.holders.has(cell) ? followHolder(cell) : []) {
+                    for (const target of state.holders.has(cell) || findEnclosingArena(cell) !== null ? followHolder(cell) : []) {
                         followed.add(target);
                     }
                 }
@@ -751,7 +1097,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     const getTypeAtRelative = (type: Type, relative: string): Type => {
         let current = type;
         for (const segment of relative === "" ? [] : relative.split(".")) {
-            current = stepType(current, segment, structures);
+            current = stepType(current, segment, structures, arenaSites);
         }
 
         return current;
@@ -765,7 +1111,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     const getAccessAt = (type: Type, relative: string): LoanKind => {
         let current = type;
         for (const segment of relative === "" ? [] : relative.split(".")) {
-            current = stepType(current, segment, structures);
+            current = stepType(current, segment, structures, arenaSites);
         }
 
         return (current.kind === "reference" || current.kind === "slice") && current.access === "write" ? "unique" : "shared";
@@ -910,13 +1256,16 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             }
             const wholePaths = parameter.arrows.filter((candidate) => candidate.field === null).map((arrow) => arrow.path);
             const behindCells = resolveArrowInCaller(`${parameter.name}.*`, argumentValues, parameterTypes, declaredTypes);
-            for (const relative of listReferencePaths(targetType, structures)) {
+            // An arena has no reference paths of its own. What a callee stores into any of its cells goes to `arena.#refs`.
+            const referencePaths = targetType.kind === "arena" ? ["#refs"] : listReferencePaths(targetType, structures);
+            for (const relative of referencePaths) {
                 const fieldPaths = [...fieldArrows].filter(([field]) => relative === field || relative.startsWith(`${field}.`)).flatMap(([, paths]) => paths);
                 const contribution = collectContributions([...fieldPaths, ...wholePaths]);
                 if (contribution.cells.size === 0) {
                     continue;
                 }
-                const kind = getAccessAt(targetType, relative);
+                // The stored references may be write references.
+                const kind = targetType.kind === "arena" ? "unique" : getAccessAt(targetType, relative);
                 const added: Holder = { targets: contribution.cells, loans: [...[...contribution.cells].map((cell) => ({ kind, cell })), ...contribution.loans], parents: contribution.parents };
                 for (const cell of behindCells) {
                     const key = relative === "" ? cell : `${cell}.${relative}`;
@@ -928,8 +1277,15 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         // R21: every reference in the result points where the result's arrows say.
         const result: Value = new Map();
         for (const relative of listReferencePaths(resultType, structures)) {
-            const paths = callee.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).map((arrow) => arrow.path);
-            const contribution = collectContributions(paths);
+            const arrows = callee.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`));
+            const contribution = collectContributions(arrows.filter((arrow) => !arrow.fresh).map((arrow) => arrow.path));
+            // R44: a `new` arrow points at a new place in the arena, named after this call. It overlaps nothing else in the arena.
+            for (const arrow of arrows.filter((candidate) => candidate.fresh)) {
+                const arenas = collectContributions([arrow.path]);
+                arenas.cells.forEach((cell) => contribution.cells.add(`${cell}.#c${expression.id}`));
+                contribution.loans.push(...arenas.loans);
+                arenas.parents.forEach((parent) => contribution.parents.add(parent));
+            }
             const kind = getAccessAt(resultType, relative);
             result.set(relative, { targets: contribution.cells, loans: [...[...contribution.cells].map((cell) => ({ kind, cell })), ...contribution.loans], parents: contribution.parents });
         }
@@ -938,6 +1294,17 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     };
 
     if (node.kind === "junction") {
+        return state;
+    }
+    if (node.kind === "tryExit") {
+        try {
+            node.expressions.forEach(evaluateExpression);
+        } catch (error) {
+            if (!(error instanceof StopAtTry)) {
+                throw error;
+            }
+        }
+
         return state;
     }
     if (node.kind === "free") {
@@ -953,8 +1320,34 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 }
             }
         }
+        const exitDescription = describeExit(environment, node);
+        for (const hidden of node.abandoned ?? []) {
+            // R45, R41: a loop left early does not reach the rest of the drained list, which still owns those elements.
+            const listType = (names.get(hidden) as NameInfo).type;
+            if (listType.kind === "list" && isOwnerType(listType.element)) {
+                reject("R37", `the drain loop is left${exitDescription}, so the elements it did not reach are never consumed`);
+            }
+        }
         for (const freedName of node.names) {
+            // R37: a name must not own a value that must be consumed when its scope ends.
+            if (state.owners.has(freedName)) {
+                reject("R37", `'${freedName}' may still own its ${formatType((names.get(freedName) as NameInfo).type)} at the end of its scope${exitDescription}. Move, free or close it on every path`);
+            }
             state.consumed.delete(freedName);
+            state.owners.delete(freedName);
+        }
+
+        return state;
+    }
+    if (node.kind === "drainBind") {
+        // R41: each iteration moves one element out of the hidden list. The binding takes over the element's references.
+        const element = `${node.hidden}._`;
+        markUse(element);
+        const value = readValue(new Set([element]));
+        state.consumed.delete(node.binding);
+        storeValue(new Set([node.binding]), value, (names.get(node.binding) as NameInfo).type);
+        if (isOwnerType((names.get(node.binding) as NameInfo).type)) {
+            state.owners.add(node.binding);
         }
 
         return state;
@@ -963,14 +1356,20 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const value = evaluateExpression(node.value);
         const declaration = environment.declaration as FunctionDeclaration;
         for (const [relative, holder] of value) {
+            const arrows = declaration.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`));
             // A closure's result may point into its captures.
-            const allowed = [
-                ...declaration.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]),
-                ...(environment.captures?.keys() ?? []),
-            ];
-            const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithin(candidate, place)));
+            const allowed = [...arrows.filter((arrow) => !arrow.fresh).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]), ...(environment.captures?.keys() ?? [])];
+            // R44: under a `new` arrow, the result may point into the places that this body created in the arena: `arena.#<id>`.
+            const arenas = arrows.filter((arrow) => arrow.fresh).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]);
+            const isCreatedPlace = (candidate: string): boolean =>
+                arenas.some((arena) => {
+                    const segment = candidate.startsWith(`${arena}.#`) ? (candidate.slice(arena.length + 1).split(".")[0] as string) : null;
+
+                    return segment !== null && segment !== "#alloc" && segment !== "#refs";
+                });
+            const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithin(candidate, place)) && !isCreatedPlace(candidate));
             if (target !== undefined) {
-                reject("R21", `the result may point into '${target}', which no arrow of '${declaration.name}' allows`);
+                reject(arenas.length > 0 ? "R44" : "R21", `the result may point into '${target}', which no arrow of '${declaration.name}' allows`);
             }
         }
 
@@ -993,7 +1392,9 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 continue;
             }
             const relative = key.slice(`${parameter.name}.*`.length + 1);
-            const allowed = [`${key}.*`, ...parameter.arrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)])];
+            // A callee may link the cells of an arena behind a parameter: the caller assumes that any cell may point into the arena.
+            const isArena = parameter.type.kind === "reference" && parameter.type.target.kind === "arena";
+            const allowed = [`${key}.*`, ...(isArena ? [`${parameter.name}.*`] : []), ...parameter.arrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)])];
             const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithin(candidate, place)));
             if (target !== undefined) {
                 reject("R22", `'${key}' may point into '${target}' after the call, which no arrow of '${parameter.name}' allows`);
@@ -1003,11 +1404,29 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         return state;
     }
     const statement = node.statement;
+    if (statement.kind === "free" || statement.kind === "close") {
+        // R39: `free` and `close` consume the name like a move, and a move is a write (R8, R9).
+        const place: Place = { kind: "name", name: statement.name };
+        requireNotConsumed(place);
+        if (environment.captures?.has(statement.name)) {
+            reject("R3", `the closure cannot ${statement.kind} the captured value '${statement.name}'`);
+        }
+        markUse(statement.name);
+        accessCell(statement.name, "write", new Set());
+        consumeName(statement.name);
+
+        return state;
+    }
     const value = evaluateExpression(statement.value);
     for (const holder of value.values()) {
         holdTemporary(holder);
     }
     if (statement.kind === "expression") {
+        // R37: an expression statement cannot drop an owner.
+        if (statement.valueType && isOwnerType(statement.valueType)) {
+            reject("R37", `the statement drops a ${formatType(statement.valueType)}, which must be consumed`);
+        }
+
         return state;
     }
     if (statement.kind === "append") {
@@ -1030,14 +1449,27 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     }
     if (statement.kind === "declare") {
         state.consumed.delete(statement.name);
-        storeValue(new Set([statement.name]), value);
+        storeValue(new Set([statement.name]), value, (names.get(statement.name) as NameInfo).type);
+        // The hidden list of a `drain` loop gives its elements away, so it owns nothing that must be consumed.
+        if (!statement.name.startsWith("__for") && isOwnerType((names.get(statement.name) as NameInfo).type)) {
+            state.owners.add(statement.name);
+        }
 
         return state;
     }
     const target = statement.target;
-    requireNotConsumed(target);
+    // R4: an assignment gives a moved name a new value. A path inside a moved name cannot be assigned.
+    if (target.kind !== "name") {
+        requireNotConsumed(target);
+    }
     if (!isWritablePlace(target)) {
         reject("R2", "the target is a val, a field of a val, or behind a read reference");
+    }
+    // R38: an assignment cannot overwrite an owner. For a name, it is an owner if it may still own its value on some path.
+    // A capture lives outside the closure body, which cannot know whether it still owns its value.
+    const isLocalName = target.kind === "name" && !environment.captures?.has(target.name);
+    if (isLocalName ? state.owners.has(target.name) : isOwnerType(getPlaceType(target))) {
+        reject("R38", `the assignment overwrites a ${formatType(getPlaceType(target))}, which must be consumed first. Use replace() instead`);
     }
     const resolved = resolvePlace(target, "write");
     for (const cell of resolved.cells) {
@@ -1046,10 +1478,24 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     if (target.kind === "name") {
         // R4: an assignment revives a moved name.
         state.consumed.delete(target.name);
+        if (isOwnerType(getPlaceType(target))) {
+            state.owners.add(target.name);
+        }
     }
-    storeValue(resolved.cells, value);
+    storeValue(resolved.cells, value, getPlaceType(target));
 
     return state;
+}
+
+
+function describeExit(environment: Environment, node: Extract<Node, { kind: "free" }>): string {
+    if (!node.exit) {
+        return "";
+    }
+    const name = environment.declaration?.name ?? "the program";
+    const body = environment.declaration && !environment.captures ? `'${name}'` : name;
+
+    return node.exit === "return" ? `, when ${body} returns on line ${node.line}` : `, when ${body} fails on line ${node.line}`;
 }
 
 // Resolves an arrow inside the callee: what a parameter points at is the unknown place `parameter.*`.
@@ -1092,6 +1538,11 @@ function collectDeclaredNames(statements: Statement[], names: Set<string>): void
         } else if (statement.kind === "if") {
             collectDeclaredNames(statement.then, names);
             collectDeclaredNames(statement.otherwise ?? [], names);
+        } else if (statement.kind === "match") {
+            for (const arm of statement.arms) {
+                names.add(arm.binding);
+                collectDeclaredNames(arm.body, names);
+            }
         }
     }
 }
@@ -1143,6 +1594,26 @@ function collectClosures(program: Program): Extract<Expression, { kind: "closure
             case "call":
                 expression.arguments.forEach((argument) => visitExpression(argument.value));
                 return;
+            case "size":
+                visitPlace(expression.place);
+                return;
+            case "replace":
+                visitPlace(expression.place);
+                visitExpression(expression.value);
+                return;
+            case "create":
+                visitPlace(expression.arena);
+                visitExpression(expression.value);
+                return;
+            case "variant":
+                visitExpression(expression.value);
+                return;
+            case "try":
+                visitExpression(expression.call);
+                return;
+            case "open":
+            case "arena":
+                return;
             case "closure":
                 closures.push(expression);
                 visitStatements(expression.body);
@@ -1181,6 +1652,15 @@ function collectClosures(program: Program): Extract<Expression, { kind: "closure
                     visitStatements(statement.then);
                     visitStatements(statement.otherwise ?? []);
                     break;
+                case "return":
+                    if (statement.value) {
+                        visitExpression(statement.value);
+                    }
+                    break;
+                case "match":
+                    visitPlace(statement.place);
+                    statement.arms.forEach((arm) => visitStatements(arm.body));
+                    break;
             }
         }
     };
@@ -1206,6 +1686,7 @@ function checkClosure(environment: Environment, closure: Extract<Expression, { k
         resultArrows: [],
         body: closure.body,
         result: closure.result,
+        fallible: false,
         line: closure.line,
         resultLine: closure.endLine,
         endLine: closure.endLine,
@@ -1216,11 +1697,15 @@ function checkClosure(environment: Environment, closure: Extract<Expression, { k
         parameters: [...declaration.parameters, ...[...captures.keys()].map((name) => ({ name, owned: false, type: (environment.names.get(name) as NameInfo).type, arrows: [] }))],
     };
 
-    return checkUnit(closureEnvironment, buildGraph(closure.body, declaration, environment.names), createParameterState(closureEnvironment, capturedParameters));
+    // A closure parameter is passed by value without '^', so the closure body owns it. A capture is not owned by the body.
+    const owned = closure.parameters.map((parameter) => parameter.name);
+
+    return checkUnit(closureEnvironment, buildGraph(closure.body, declaration, environment.names), createParameterState(closureEnvironment, capturedParameters, owned));
 }
 
 // Inside a function, every reference that a parameter can reach points at an unknown place of its own.
-function createParameterState(environment: Environment, declaration: FunctionDeclaration): State {
+// `owned` names the parameters whose values the body owns: the `^` parameters of a function.
+function createParameterState(environment: Environment, declaration: FunctionDeclaration, owned: string[]): State {
     const holders = new Map<string, Holder>();
     const expand = (path: string, type: Type): void => {
         if (type.kind === "reference") {
@@ -1245,8 +1730,10 @@ function createParameterState(environment: Environment, declaration: FunctionDec
     for (const parameter of declaration.parameters) {
         expand(parameter.name, parameter.type);
     }
+    // R37: an owned parameter must be consumed by the end of the body.
+    const owners = declaration.parameters.filter((parameter) => owned.includes(parameter.name) && mustConsume(parameter.type, environment.structures, environment.explicitFrees)).map((parameter) => parameter.name);
 
-    return { holders, consumed: new Set() };
+    return { holders, consumed: new Set(), owners: new Set(owners) };
 }
 
 // The checker works on a graph of steps with edges for branches and loops:
@@ -1259,23 +1746,25 @@ export function checkProgram(program: Program): CheckResult {
     if (!typeResult.ok) {
         return { accepted: false, rule: "type", line: typeResult.line, message: typeResult.message };
     }
-    const { names, structures, functions } = typeResult;
+    const { names, structures, functions, arenaSites } = typeResult;
+    const base = { names, structures, functions, arenaSites, explicitFrees: program.explicitFrees };
     for (const declaration of program.functions) {
-        const environment: Environment = { names, structures, functions, declaration };
-        const result = checkUnit(environment, buildGraph(declaration.body, declaration, names), createParameterState(environment, declaration));
+        const environment: Environment = { ...base, declaration };
+        const owned = declaration.parameters.filter((parameter) => parameter.owned).map((parameter) => parameter.name);
+        const result = checkUnit(environment, buildGraph(declaration.body, declaration, names), createParameterState(environment, declaration, owned));
         if (!result.accepted) {
             return result;
         }
     }
 
     for (const closure of collectClosures(program)) {
-        const result = checkClosure({ names, structures, functions, declaration: null }, closure);
+        const result = checkClosure({ ...base, declaration: null }, closure);
         if (!result.accepted) {
             return result;
         }
     }
 
-    return checkUnit({ names, structures, functions, declaration: null }, buildGraph(program.body, null, names), { holders: new Map(), consumed: new Set() });
+    return checkUnit({ ...base, declaration: null }, buildGraph(program.body, null, names), { holders: new Map(), consumed: new Set(), owners: new Set() });
 }
 
 function checkUnit(environment: Environment, graph: { nodes: Node[]; entry: number }, initialState: State): CheckResult {
@@ -1356,7 +1845,9 @@ function checkUnit(environment: Environment, graph: { nodes: Node[]; entry: numb
         return (nodes[start] as Node).line;
     };
 
-    const order = nodes.map((_, index) => index).sort((left, right) => (nodes[left] as Node).line - (nodes[right] as Node).line || left - right);
+    // On one line, the end of a scope comes after the statements, so a statement's own error is reported first.
+    const isScopeEnd = (index: number): number => ((nodes[index] as Node).kind === "free" ? 1 : 0);
+    const order = nodes.map((_, index) => index).sort((left, right) => (nodes[left] as Node).line - (nodes[right] as Node).line || isScopeEnd(left) - isScopeEnd(right) || left - right);
     try {
         for (const index of order) {
             const inState = inStates[index];

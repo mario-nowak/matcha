@@ -145,3 +145,120 @@ The rules come from `docs/feature-designs/value-semantics/learning-matcha-system
 
 - **R35. Type parameters.** A generic function is checked once, with `T` unknown. A value of an unmarked `T` may only be moved. `T: Copyable` allows copies, and a call that gives it a moving type is an error. A value of `T` may hold references, so every result of type `T` needs an arrow.
 - **R36. Arrows on type parameters.** `.*` on a value of `T` means wherever its references point: the target of a reference, the targets of a structure's references, the targets of the references inside a box, and nothing for a value without references. The declared signature decides this meaning, whatever type `T` has at a call. At a call, the checker resolves the arrows with the type that the call gives `T`.
+
+## Slice 9: explicit frees and files
+
+### The language of slice 9
+
+1. `explicit frees;` as the first line turns on explicit mode. Without it, memory is freed automatically, as in slices 1 to 8.
+2. `File` is a type. `open()` gives an open file. `size(place)` reads a file. `close(f);` closes the file in the name `f`.
+3. `free(x);` frees all memory that the name `x` owns, recursively.
+4. `defer free(x);` and `defer close(x);` run the statement at the end of the enclosing block, function body, closure body or program body.
+5. `for x in drain(l) { }` moves the list out of `l`, then moves each element into `x`.
+6. `replace(&place, value)` writes `value` into `place` and gives back the old value.
+7. A `replace`, `create`, `open`, `Arena` or `size` expression can stand alone as a statement, like a call.
+
+### Rules
+
+- **R37. Consumption.** An owner must be consumed on every path before its scope ends: moved, freed, closed or drained. A value that contains a `File` is an owner in both modes. In explicit mode, a value that owns memory is an owner too: `Box`, `List`, `Arena`, a closure that owns moved values, a structure with such a field, and a value of an unmarked type parameter. The rule applies to locals at the end of their block, to loop bindings at the end of each iteration, to locals and owned parameters at the end of a function or closure body, and to top-level names at the end of the program. An expression statement cannot drop an owner.
+- **R38. No silent drop.** An assignment cannot overwrite an owner. A name is an owner if it may still own its value on some path. Any other place is an owner if its type is an owner type. `replace` is the way to overwrite one.
+- **R39. Free and close.** `free(x)` needs a name whose value contains no `File`. `close(f)` needs a `File`. Both consume the name like a move, and a move is a write (R3, R8). Deferred statements run at the end of the enclosing scope, before its names end, in reverse order. In a function body, they run after the return value is evaluated.
+- **R40. Files.** A `File` can be a local, a parameter, a result, an element of a list, or the target of a reference or slice. It cannot be a structure field, sit inside a `Box`, be captured with `^`, or be a type argument.
+- **R41. Drain.** `for x in drain(l)` moves `l`, which must be a name of a list type. Each iteration moves one element into `x`, which must be consumed by the end of the iteration (R37).
+- **R42. Replace.** `replace(&place, value)` needs a writable place (R2). It is a write to the place (R8, R9). The receiver owns the old value.
+- **R4, again.** An assignment to a moved name gives it a new value, so it is no error. Until this slice, the checker rejected it.
+
+### Decisions
+
+1. A type rule is reported with the rule `type`, and its message starts with the rule number, as in earlier slices.
+2. A closure parameter is passed by value without `^`, so the closure body owns it (R37). A capture is not owned by the body.
+3. `free`, `close` or `drain` of a captured name inside a closure body is a move of a capture, so it is rejected with R3, like `val x = capture;`.
+4. `free` of a reference or an `int` is allowed. It consumes the name and frees nothing.
+5. The hidden list of a `drain` loop is not an owner. Its elements were moved out, and the loop frees its buffer.
+
+## Slice 10: arenas
+
+### The language of slice 10
+
+1. `Arena` is a type. `Arena()` gives a new, empty arena.
+2. `create(a, v)` moves `v` into a new cell of the arena and gives a `*T` to it. `createMutable(a, v)` gives a `&T`. `a` is a place of type `Arena`, such as `a` or `r.*`.
+3. The cells live on the heap. Moving the arena moves only its handle.
+4. A result arrow can say `-> new a.*`: the result points at a new cell in the arena.
+
+### Rules
+
+- **R43. Arena values are borrows.** `create` moves `v` into the new place `a.#<id>`, named after the site of the `create`. One site in a loop gives one place for all iterations. `v` must own nothing (type rule). A store into a place in an arena merges with what is there (a weak update). `create` reads only the allocation state `a.#alloc`, so it does not conflict with references into the arena's values. Freeing, moving, writing or borrowing the whole arena overlaps every place in it. In automatic mode, an arena is freed at the end of its scope. In explicit mode, it must be freed (R37).
+- **R44. `new` arrows.** `-> new a.*` needs `a` to be a `*Arena` or `&Arena` parameter, and the result to be one reference (type rule). In the body, the result may only point into the places that this body created in the arena: `a.*.#<id>`, and `a.*.#c<id>` from a call with a `new` arrow. At the call, the result points at the new place `<arena>.#c<call id>`, which overlaps nothing else in the arena. A plain arrow `-> a.*` resolves to the whole arena.
+
+### Decisions
+
+1. A whole arena also stands for any one of its cells. A reference from a plain arrow `-> a.*` points at the whole arena. A field of the whole arena is the whole arena again, so an access through it overlaps every cell.
+2. A store into a place that stands for several values is a weak update. That covers places in an arena, a whole arena that stands for a cell, and the elements `l._` of a list. Until this slice, a store into `l._` replaced the old references there, which was a hole: `s[0] = *y` dropped the target of `s[1]`.
+3. A callee may store references into the cells of an arena behind a parameter. A reference into the same arena needs no arrow. Any other reference needs an arrow on a `&Arena` parameter (R22). At the call, these targets go to the hidden holder `<arena>.#refs`. Its loans are write loans, because the stored references may be write references.
+4. A reference in a cell of an arena points at what its holder records, plus the targets of `<arena>.#refs`. If a callee made the cell (`#c<id>`), it may also point into the arena itself. If the checker cannot name the cell, it may also point at any target of any reference in the arena.
+
+### Left out
+
+- A callee with a `*Arena` parameter cannot store references to places outside the arena into it. R22 allows arrows only on write reference parameters.
+- The checker cannot tell two cells of one arena apart unless it named both. A reference from a plain arrow conflicts with every reference into the same arena.
+
+## Slice 11: early exits and errors
+
+### The language of slice 11
+
+1. `return value;` and `return;` can stand anywhere in a function or closure body. The final `return` of a body is still its result.
+2. `item step(^b: Box<int>, a: *Arena): *Point -> new a.* ! = { ... };` declares a function that can fail. `!` comes after the result and its arrows.
+3. `fail;` leaves the function with an error. At the top level, it ends the program with an error.
+4. `try call(...)` calls a function that can fail. If the call fails, the caller fails at this point too. If it succeeds, `try` gives the call's result. `try call(...);` can stand alone, like a call.
+5. `errdefer free(x);` and `errdefer close(x);` run the statement only when the block is left through an error.
+
+### Rules
+
+- **R45. Exits.** `return`, `fail;` and a `try` whose call fails leave every enclosing block of the function, from the inner one to the outer one. Each block runs the deferred statements registered so far, then its names declared so far end. R10 and R37 apply there, and R22 applies at every exit, also an error exit. A `return` evaluates its value first, and R21 checks it there. A `try` in a loop or a branch is a possible exit at that point. A function with a result still ends with its final `return`, and every earlier `return` gives a value of the result type.
+- **R46. `errdefer`.** An `errdefer` statement runs only on an exit through an error. A `defer` statement runs on every exit. At the normal end of a block, only `defer` runs.
+- **R47. Failing (type rule).** `fail;` and `try` need a function declared with `!`, or the top level of the program. A call of a function declared with `!` needs `try`, and `try` needs such a call. A closure cannot fail.
+- **R48. Arguments of a failing call.** A value passed with `^` is moved into the call, also when the call fails. The callee consumes it on its own paths. So an `errdefer free(b)` after `try f(^b)` frees a moved name (R4).
+
+### Decisions
+
+1. The checker adds an error edge right after the call under each `try`. On that edge, the statement is evaluated up to and including the failing call: earlier operands and the arguments of the call count, later operands do not. A `^` argument is moved on the edge (R48).
+2. `try` cannot stand inside an index of a place (type rule R47). The checker models error edges only in the expressions that a statement evaluates.
+3. A loop that is left early does not reach the rest of a drained list. The hidden list of a `drain` loop still owns those elements. So an exit from a `drain` loop over owner elements is rejected with R37. The buffer itself needs nothing: the loop frees it.
+4. `return` at the top level of the program is a type error.
+5. An `errdefer` in a closure or a function without `!` is allowed. It never runs.
+6. The error for R37 on an exit is reported at the line of the exit. The error for a deferred statement on an exit, such as R4, is reported at the line of the deferred statement.
+
+## Slice 12: unions and `match`
+
+### The language of slice 12
+
+1. `item Shape = union { Circle: int, Spot: *Point };` declares a union with one payload type for each case. `moving union` is the moving form. In the AST, a union is a `StructureDeclaration` with `union: true`, and each case is a field.
+2. `Shape.Circle(5)` builds a union value of the case `Circle`. It moves its payload like any value.
+3. Only one case is active. An assignment replaces the whole value and drops the old payload.
+4. `match place { Circle(c) => { } Spot(s) => { } }` runs the arm of the active case. The binding is a `*T` reference to the payload. `match &place` binds `&T`.
+5. `free(u)` frees the payload of the active case.
+
+### Rules
+
+- **R49. Unions.** A union with a moving case must be a `moving union` (type rule, like R18). `U.Case(v)` builds a union value, moves `v`, and needs `v` to have the case's type (type rule). The payload of a case is the place `u.Case`. Two cases are disjoint places, because only a write to the whole union changes the case, and that overlaps every case. Source code cannot name `u.Case` directly, and a structure literal cannot build a union (type rule). A union that owns memory is an owner for R37 and R38.
+- **R50. `match`.** `match place` borrows the payload of each case with `*`, and `match &place` with `&`, which needs a writable place (R2). The binding of each arm is that reference. It keeps the union in use like any reference (R7, R8, R9), so the union cannot be assigned, moved or freed while a binding is in use. Each case has exactly one arm, and the binding is visible only in its arm (type rule). Each arm body is a block.
+
+### Decisions
+
+1. A union case cannot hold a `File` (R40, type rule). `match` gives only references to the payload, and `free` needs a value without a file, so no code could close such a file.
+2. An arrow may name a case, as in `-> s.*.Spot.*`. An arrow is not a place in the code, and a case is a disjoint place.
+3. The checker treats every arm as possible. It checks the borrow of each arm at the start of that arm.
+
+## Slice 13: recursion
+
+### The language of slice 13
+
+A function may call itself. Nothing in the syntax changes.
+
+### Rules
+
+- **R51. Recursion.** The checker uses only the callee's signature at a call (R21 to R24), so recursion needs no rule of its own. A call site that runs many times, in a loop or through recursion, gets one fresh place for all its runs under a `new` arrow (R44). That is stricter than needed, but sound.
+
+### Decisions
+
+1. No change to the checker was needed. The type pass knows every function before it checks a body, so a body can call its own function.

@@ -14,7 +14,11 @@ export type Type =
     // A written function type such as `(int) => unit` has neither. A parameter's sign says what it may do.
     | { kind: "function"; parameters: Type[]; result: Type; writes: boolean; owns: boolean }
     // A type parameter of a generic function. Without `Copyable`, a value of it may only be moved.
-    | { kind: "parameter"; name: string; copyable: boolean };
+    | { kind: "parameter"; name: string; copyable: boolean }
+    // A resource: `open()` creates one, and `close(name)` must consume it on every path.
+    | { kind: "file" }
+    // An arena owns every value created in it. `free(arena)` frees all of them at once.
+    | { kind: "arena" };
 
 // `slice[index]` names one element. The checker cannot tell indexes apart, so every element is the same place.
 export type Place = { kind: "name"; name: string } | { kind: "dereference"; of: Place } | { kind: "field"; of: Place; field: string } | { kind: "index"; of: Place; index: Expression };
@@ -26,13 +30,27 @@ export type Expression =
     | { kind: "borrow"; access: Access; place: Place }
     | { kind: "structure"; typeName: string; fields: { name: string; value: Expression }[] }
     // The type pass fills in `typeArguments` for a call of a generic function.
-    | { kind: "call"; callee: string; arguments: Argument[]; typeArguments?: Map<string, Type> }
+    // `id` is unique per call. The checker names a new place in an arena after it, for a result with a `new` arrow.
+    | { kind: "call"; callee: string; arguments: Argument[]; typeArguments?: Map<string, Type>; id: number }
     | { kind: "box"; value: Expression }
     | { kind: "list"; elements: Expression[] }
     // `items(list)` and `mutableItems(list)` borrow the elements of a list as a slice.
     | { kind: "items"; access: Access; place: Place }
     // `[^name] (x: int) => expression` or `=> { statements return expression; }`. Captures are inferred.
-    | { kind: "closure"; moves: string[]; parameters: { name: string; type: Type }[]; body: Statement[]; result: Expression | null; line: number; endLine: number };
+    | { kind: "closure"; moves: string[]; parameters: { name: string; type: Type }[]; body: Statement[]; result: Expression | null; line: number; endLine: number }
+    | { kind: "open" }
+    // `size(place)` reads a file.
+    | { kind: "size"; place: Place }
+    // `replace(&place, value)` writes `value` into `place` and gives back the old value.
+    | { kind: "replace"; place: Place; value: Expression }
+    | { kind: "arena" }
+    // `create(arena, value)` moves a value into a new place in the arena and gives a `*T` to it. `createMutable` gives a `&T`.
+    // `id` is unique per site. The checker names the new place after it.
+    | { kind: "create"; access: Access; arena: Place; value: Expression; id: number }
+    // `Shape.Circle(value)` builds a union value of the case `Circle`.
+    | { kind: "variant"; typeName: string; caseName: string; value: Expression }
+    // `try call(...)`: if the called function fails, the caller fails at this point too.
+    | { kind: "try"; call: Extract<Expression, { kind: "call" }> };
 
 // `^place` passes a value to a `^` parameter. For a moving value it is a move.
 export type Argument = { moved: boolean; value: Expression };
@@ -44,15 +62,33 @@ export type Statement =
     // `?` is an unknown condition. Values never matter to the reference rules.
     | { kind: "if"; then: Statement[]; otherwise: Statement[] | null; line: number; thenEndLine: number; otherwiseEndLine: number }
     | { kind: "while"; body: Statement[]; line: number; endLine: number }
-    | { kind: "expression"; value: Expression; line: number }
+    // The type pass fills in `valueType`: the type of the value that the statement drops.
+    | { kind: "expression"; value: Expression; line: number; valueType?: Type }
     // `append(list, value)` may move the buffer to a larger one.
     | { kind: "append"; list: Place; value: Expression; line: number }
     // `for binding in slice { }` binds a reference to each element: `*T` from `[]T`, `&T` from `[&]T`.
     // `id` is unique per loop. The checker names the loop's hidden slice after it.
-    | { kind: "for"; binding: string; iterable: Expression; body: Statement[]; line: number; endLine: number; id: number };
+    // `for binding in drain(list) { }` moves the list, then moves each element out into `binding`.
+    | { kind: "for"; binding: string; iterable: Expression; body: Statement[]; line: number; endLine: number; id: number; drain: boolean }
+    // `free(name)` frees the memory that a name owns. `close(name)` closes a file.
+    | { kind: "free"; name: string; line: number }
+    | { kind: "close"; name: string; line: number }
+    // `defer free(name);` runs the statement at the end of the enclosing block, after its other statements.
+    // `errdefer free(name);` (`onError`) runs it only when the block is left through an error.
+    | { kind: "defer"; statement: Extract<Statement, { kind: "free" | "close" }>; line: number; onError: boolean }
+    // `return value;` or `return;` before the end of a body. The final `return` of a body stays in `result`.
+    | { kind: "return"; value: Expression | null; line: number }
+    // `fail;` leaves the function with an error.
+    | { kind: "fail"; line: number }
+    // `match place { A(a) => { } B(b) => { } }` binds a reference to the payload of the active case.
+    // `match &place` binds write references.
+    | { kind: "match"; access: Access; place: Place; arms: MatchArm[]; line: number; endLine: number };
+
+export type MatchArm = { caseName: string; binding: string; body: Statement[]; line: number; endLine: number };
 
 // An arrow says where a reference may point after the function: `-> point.*.x`. `field` limits it to one field.
-export type Arrow = { field: string | null; path: string };
+// `-> new arena.*` says that the result points at a new place in the arena, which no other reference reaches.
+export type Arrow = { field: string | null; path: string; fresh: boolean };
 
 export type Parameter = { name: string; owned: boolean; type: Type; arrows: Arrow[] };
 
@@ -67,20 +103,24 @@ export type FunctionDeclaration = {
     body: Statement[];
     // The final `return`, if the function returns a value.
     result: Expression | null;
+    // `!` after the result: the function may fail.
+    fallible: boolean;
     line: number;
     resultLine: number;
     endLine: number;
 };
 
 // A `moving structure` must not be copied: an assignment moves it.
-export type StructureDeclaration = { name: string; moving: boolean; fields: { name: string; type: Type }[]; line: number };
+// A `union` has one field for each case, and only one case is active. Its type is a `structure` type with its name.
+export type StructureDeclaration = { name: string; moving: boolean; union: boolean; fields: { name: string; type: Type }[]; line: number };
 
-export type Program = { structures: StructureDeclaration[]; functions: FunctionDeclaration[]; body: Statement[] };
+// `explicitFrees`: the program starts with `explicit frees;`, so memory must be freed with `free` on every path.
+export type Program = { explicitFrees: boolean; structures: StructureDeclaration[]; functions: FunctionDeclaration[]; body: Statement[] };
 
 export const intType: Type = { kind: "int" };
 
 export function isSameType(left: Type, right: Type): boolean {
-    if (left.kind === "int" || right.kind === "int" || left.kind === "unit" || right.kind === "unit") {
+    if (left.kind === "int" || right.kind === "int" || left.kind === "unit" || right.kind === "unit" || left.kind === "file" || right.kind === "file" || left.kind === "arena" || right.kind === "arena") {
         return left.kind === right.kind;
     }
     if (left.kind === "structure" || right.kind === "structure") {
@@ -114,6 +154,9 @@ export function isSameType(left: Type, right: Type): boolean {
 export function formatType(type: Type): string {
     if (type.kind === "int" || type.kind === "unit") {
         return type.kind;
+    }
+    if (type.kind === "file" || type.kind === "arena") {
+        return type.kind === "file" ? "File" : "Arena";
     }
     if (type.kind === "structure") {
         return type.name;
