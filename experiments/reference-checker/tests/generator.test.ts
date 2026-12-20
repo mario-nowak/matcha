@@ -90,7 +90,7 @@ describe("generator", () => {
     it("uses no recursive types when sampling random programs and slices is 15", () => {
         fc.assert(
             fc.property(createProgramArbitrary({ arenas: true, slices: 15 }), ({ source }) => {
-                expect(source).not.toMatch(/\bNode\b|\bFork\b|\bLink\./);
+                expect(source).not.toMatch(/\bNode\b|\bFork\b|\bLink\.|\bRefTree\b/);
             }),
             { numRuns: 500 },
         );
@@ -123,6 +123,28 @@ describe("generator", () => {
             /= g2\(\*v\d+, \*v\d+\);\n\s*val v\d+ = t0\(/,
             // A generated function that takes a chain.
             /^item f\d+\([^\n]*: [*&]Node\b/m,
+        ];
+
+        for (const pattern of patterns) {
+            expect(sources.some((source) => pattern.test(source))).toBe(true);
+        }
+    });
+
+    it("uses owned trees with references in their leaves when sampling random programs", () => {
+        const sources = fc.sample(createProgramArbitrary({ arenas: true, slices: 16 }), { numRuns: 1000, seed: 1 }).map(({ source }) => source);
+        const patterns = [
+            // A tree whose leaves point at points.
+            /= RefTree\.Branch\(Box\(RefFork \{ left = RefTree\.(?:Spot\(\*v\d+(?:\.\*)?\)|Branch)/,
+            // A leaf that points at a cell of an arena.
+            /val (v\d+) = createMutable\(v\d+, Point [^\n]*\n[\s\S]*?RefTree\.Spot\(\*\1\.\*\)/,
+            // A store into a subtree of the first fork, then a write to a target, then a read of a leaf.
+            /Branch\((v\d+)\) => \{\n\s*\1\.\*\.\*\.(?:left|right) = RefTree\.[^\n]*\n\s*v\d+(?:\.\*)?\.x = \d;\n\s*match \1\.\*\.\*\./,
+            // A store one fork deeper, through a second `match &`.
+            /Branch\((v\d+)\) => \{\n\s*match &v\d+\.\*\.\*\.(?:left|right) \{\n\s*Spot\(v\d+\) => \{\n\s*\}\n\s*Branch\((v\d+)\) => \{\n\s*(?:\2\.\*\.\*\.(?:left|right) = |val v\d+ = replace\(&\2\.\*\.\*\.)/,
+            // `replace` of a subtree in explicit mode.
+            /val (v\d+) = replace\(&v\d+\.\*\.\*\.(?:left|right), RefTree\.[^\n]*\n\s*free\(\1\);/,
+            // A reference read out of the tree into a `var`, then a write to a target, then a use of the reference.
+            /(v\d+) = v\d+\.\*;\n(?:\s*(?:\}|Branch\(v\d+\) => \{)\n)+\s*v\d+(?:\.\*)?\.x = \d;\n\s*val v\d+ = \1\.\*\.x;/,
         ];
 
         for (const pattern of patterns) {

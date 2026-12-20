@@ -78,6 +78,38 @@ const leftmost = [
 // Line 12: a tree with two levels of forks.
 const deepTree = ["var tree = Tree.Branch(Box(Fork { left = Tree.Branch(Box(Fork { left = Tree.Leaf(1), right = Tree.Leaf(2) })), right = Tree.Leaf(3) }));"];
 
+// Lines 1 to 6: an owned tree whose leaves hold references, and three points for them.
+const refTreeDeclarations = [
+    "item Point = structure { x: int; y: int; };",
+    "item RefTree = moving union { Spot: *Point, Branch: Box<RefFork> };",
+    "item RefFork = moving structure { left: RefTree; right: RefTree; };",
+    "var a = Point { x = 1, y = 2 };",
+    "var b = Point { x = 3, y = 4 };",
+    "var c = Point { x = 5, y = 6 };",
+];
+
+// Line 7: the left leaf of the first fork points at `b`. The left leaf of the second fork points at `a`.
+const refTreeWithDeepA = "var tree = RefTree.Branch(Box(RefFork { left = RefTree.Spot(*b), right = RefTree.Branch(Box(RefFork { left = RefTree.Spot(*a), right = RefTree.Spot(*b) })) }));";
+
+// Reads the left leaf of the second fork through `fork`, a reference to the box of the first fork.
+const readDeepLeftLeaf = [
+    "match fork.*.*.right {",
+    "    Spot(middle) => {",
+    "    }",
+    "    Branch(inner) => {",
+    "        match inner.*.*.left {",
+    "            Spot(deep) => {",
+    "                val seen = deep.*.*.x;",
+    "            }",
+    "            Branch(deeper) => {",
+    "            }",
+    "        }",
+    "    }",
+    "}",
+];
+
+const indent = (lines: string[]): string[] => lines.map((line) => `        ${line}`);
+
 describe("recursive structures", () => {
     it("accepts the chain when checking a walk to its last node with while and match", () => {
         const result = checkAutomatic([...last, ...chain, "val tail = last(head);", "val total = tail.*.value;"]);
@@ -269,6 +301,127 @@ describe("recursive structures", () => {
         ]);
 
         expectRejection(result, "R8", 11);
+    });
+
+    // R54: `fork.*.*.left` is the summary place `tree.Branch.box**.left`. It stands for the left subtree of every fork, so a
+    // store into it merges with the references there (a weak update). If the store replaced them, the checker would forget
+    // that the left leaf of the second fork still points at `a`, and accept the write to `a`.
+    it("rejects with R8 when checking a write to a target of a deeper leaf after an assignment to a left subtree in a summary", () => {
+        const result = checkDeclarations([
+            ...refTreeDeclarations,
+            refTreeWithDeepA,
+            "match &tree {",
+            "    Spot(spot) => {",
+            "    }",
+            "    Branch(fork) => {",
+            "        fork.*.*.left = RefTree.Spot(*c);",
+            "        a.x = 7;",
+            ...indent(readDeepLeftLeaf),
+            "    }",
+            "}",
+        ]);
+
+        expectRejection(result, "R8", 13);
+    });
+
+    it("rejects with R8 when checking a write to a target of a deeper leaf after replace of a left subtree in a summary in explicit mode", () => {
+        const result = checkDeclarations([
+            "explicit frees;",
+            ...refTreeDeclarations,
+            refTreeWithDeepA,
+            "match &tree {",
+            "    Spot(spot) => {",
+            "    }",
+            "    Branch(fork) => {",
+            "        val old = replace(&fork.*.*.left, RefTree.Spot(*c));",
+            "        free(old);",
+            "        a.x = 7;",
+            ...indent(readDeepLeftLeaf),
+            "    }",
+            "}",
+            "free(tree);",
+        ]);
+
+        expectRejection(result, "R8", 15);
+    });
+
+    it("rejects with R8 when checking a write to a target of the first left leaf after an assignment to a deeper left subtree", () => {
+        // `inner.*.*.left` is the same summary place `tree.Branch.box**.left`, which also stands for the left leaf of the
+        // first fork. That leaf still points at `a`.
+        const result = checkDeclarations([
+            ...refTreeDeclarations,
+            "var tree = RefTree.Branch(Box(RefFork { left = RefTree.Spot(*a), right = RefTree.Branch(Box(RefFork { left = RefTree.Spot(*b), right = RefTree.Spot(*b) })) }));",
+            "match &tree {",
+            "    Spot(spot) => {",
+            "    }",
+            "    Branch(fork) => {",
+            "        match &fork.*.*.right {",
+            "            Spot(middle) => {",
+            "            }",
+            "            Branch(inner) => {",
+            "                inner.*.*.left = RefTree.Spot(*c);",
+            "                a.x = 7;",
+            "                match fork.*.*.left {",
+            "                    Spot(top) => {",
+            "                        val seen = top.*.*.x;",
+            "                    }",
+            "                    Branch(other) => {",
+            "                    }",
+            "                }",
+            "            }",
+            "        }",
+            "    }",
+            "}",
+        ]);
+
+        expectRejection(result, "R8", 17);
+    });
+
+    it("accepts the write when checking a write to a target of a deeper leaf after the last read of that leaf", () => {
+        const result = checkDeclarations([
+            ...refTreeDeclarations,
+            refTreeWithDeepA,
+            "match &tree {",
+            "    Spot(spot) => {",
+            "    }",
+            "    Branch(fork) => {",
+            "        fork.*.*.left = RefTree.Spot(*c);",
+            ...indent(readDeepLeftLeaf),
+            "        a.x = 7;",
+            "    }",
+            "}",
+        ]);
+
+        expect(result).toEqual({ accepted: true });
+    });
+
+    it("accepts the writes when checking writes to every target after the last use of a tree with a replaced deep leaf in explicit mode", () => {
+        const result = checkDeclarations([
+            "explicit frees;",
+            ...refTreeDeclarations,
+            refTreeWithDeepA,
+            "match &tree {",
+            "    Spot(spot) => {",
+            "    }",
+            "    Branch(fork) => {",
+            "        match &fork.*.*.right {",
+            "            Spot(writtenMiddle) => {",
+            "            }",
+            "            Branch(writtenInner) => {",
+            "                val old = replace(&writtenInner.*.*.left, RefTree.Spot(*c));",
+            "                free(old);",
+            "            }",
+            "        }",
+            ...indent(readDeepLeftLeaf),
+            "    }",
+            "}",
+            "free(tree);",
+            "a.x = 7;",
+            "b.x = 8;",
+            "c.x = 9;",
+        ]);
+
+        expect(result).toEqual({ accepted: true });
     });
 
     it("accepts the sum when checking a recursive function that sums a tree", () => {

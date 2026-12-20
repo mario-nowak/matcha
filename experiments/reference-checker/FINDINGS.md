@@ -397,7 +397,12 @@ A planted bug made stores into summary places drop old targets instead of mergin
 1. The generated trees hold only integers, so no reference ever sits inside a summarized part.
 2. Chains of nodes live in arenas, where stores merge anyway.
 
-So the merge into summary places is untested. The next step for this slice is a tree with references in its leaves, such as `Leaf: *Point`, in both the generator and the hand-written tests.
+So the merge into summary places was untested at first.
+
+**Closed on 2026-12-20.** The generator and the hand-written tests now build `RefTree`, an owned tree whose leaves are references (`Spot: *Point`).
+- Three new hand-written tests fail under the planted bug. For all three, the interpreter reports a real write while a reference is in use.
+- In four fuzz runs, the planted bug was found after 25,499, 13,851, 27,847 and 39,464 programs.
+- Only about 6% of programs contain a `RefTree`, so the hit rate is modest, but the merge is now tested.
 
 ### Where the checker is stricter than needed
 

@@ -69,6 +69,8 @@ const nodeType: Type = { kind: "structure", name: "Node" };
 const linkType: Type = { kind: "structure", name: "Link" };
 const treeType: Type = { kind: "structure", name: "Tree" };
 const forkType: Type = { kind: "structure", name: "Fork" };
+const refTreeType: Type = { kind: "structure", name: "RefTree" };
+const refForkType: Type = { kind: "structure", name: "RefFork" };
 const fileType: Type = { kind: "file" };
 const arenaType: Type = { kind: "arena" };
 const boxOf = (target: Type): Type => ({ kind: "box", target });
@@ -94,11 +96,14 @@ const unionStructures: StructureDeclaration[] = [
     { name: "Slot", moving: true, union: true, fields: [{ name: "Count", type: intType }, { name: "Boxed", type: boxOf(intType) }, { name: "Spot", type: readOf(pointType) }], line: 0 },
 ];
 // Slice 16: types that refer to themselves. `Node` and `Link` make a chain of references. `Tree` and `Fork` make an owned tree.
+// `RefTree` and `RefFork` make an owned tree whose leaves hold references, so references sit inside summary places (R54).
 const recursiveStructures: StructureDeclaration[] = [
     { name: "Node", moving: false, union: false, fields: [{ name: "value", type: intType }, { name: "next", type: linkType }], line: 0 },
     { name: "Link", moving: false, union: true, fields: [{ name: "End", type: intType }, { name: "Next", type: readOf(nodeType) }], line: 0 },
     { name: "Tree", moving: true, union: true, fields: [{ name: "Leaf", type: intType }, { name: "Branch", type: boxOf(forkType) }], line: 0 },
     { name: "Fork", moving: true, union: false, fields: [{ name: "left", type: treeType }, { name: "right", type: treeType }], line: 0 },
+    { name: "RefTree", moving: true, union: true, fields: [{ name: "Spot", type: readOf(pointType) }, { name: "Branch", type: boxOf(refForkType) }], line: 0 },
+    { name: "RefFork", moving: true, union: false, fields: [{ name: "left", type: refTreeType }, { name: "right", type: refTreeType }], line: 0 },
 ];
 const structures: StructureDeclaration[] = [...literalStructures, quadStructure, ...unionStructures, ...recursiveStructures];
 
@@ -1953,8 +1958,200 @@ function buildStatements(
             }
         }
     };
+    // An owned tree of `RefTree`, whose leaves point at points. Every fork in a box is the summary place `tree.Branch.box**`,
+    // so the leaves below the first fork hold their references in a summary. A store into a subtree of such a fork must
+    // keep the old references there (R54). A target is the `*Point` value for a leaf, and the place to write if the point
+    // can be written: a `var`, a place behind a write reference, or a cell of an arena from `createMutable`.
+    type RefTarget = { leaf: Expression; written: Place | null };
+    const pointOf = (seed: number): Expression => ({
+        kind: "structure",
+        typeName: "Point",
+        fields: [
+            { name: "x", value: { kind: "literal", value: seed % 10 } },
+            { name: "y", value: { kind: "literal", value: (seed + 1) % 10 } },
+        ],
+    });
+    const spotOf = (target: RefTarget): Expression => ({ kind: "variant", typeName: "RefTree", caseName: "Spot", value: target.leaf });
+    // Three targets: existing points that can be written, sometimes an existing `*Point`, new cells of an arena, or new points.
+    const listRefTargets = (operation: Operation): RefTarget[] => {
+        const writable = listWritablePlaces().filter((typed) => isSameType(typed.type, pointType) && !hasIndex(typed.place));
+        const readable = listPlaces().filter((typed) => isSameType(typed.type, readOf(pointType)) && !hasIndex(typed.place));
+        const used = new Set<string>();
+        const targets: RefTarget[] = [];
+        for (let index = 0; index < 3; index += 1) {
+            const seed = operation.third + index * 17;
+            const existing = roll(50) ? pick(writable, seed) : undefined;
+            if (existing && !used.has(formatPlace(existing.place))) {
+                used.add(formatPlace(existing.place));
+                targets.push({ leaf: borrowOf(existing.place), written: existing.place });
+                continue;
+            }
+            const reference = roll(15) ? pick(readable, seed) : undefined;
+            if (reference) {
+                targets.push({ leaf: valueOf(reference.place), written: null });
+                continue;
+            }
+            if (features.arenas && roll(25)) {
+                const pool = findChainArena(operation);
+                const cell = declare(false, { kind: "create", access: "write", arena: pool.place, value: pointOf(seed), id: 0 }, writeOf(pointType), formatPlace(pool.place));
+                targets.push({ leaf: borrowOf(derefOf(nameOf(cell.name))), written: derefOf(nameOf(cell.name)) });
+                continue;
+            }
+            const point = declare(true, pointOf(seed), pointType);
+            targets.push({ leaf: borrowOf(nameOf(point.name)), written: nameOf(point.name) });
+        }
+
+        return targets;
+    };
+    // A tree with one to three levels of forks. The leaves pick their targets by the seed.
+    const buildRefTreeValue = (targets: RefTarget[], seed: number, depth: number): Expression => {
+        if (depth >= 3 || (depth >= 1 && seed % 3 === 0) || (depth === 2 && seed % 2 === 0)) {
+            return spotOf(targets[seed % targets.length] as RefTarget);
+        }
+        const fork: Expression = {
+            kind: "structure",
+            typeName: "RefFork",
+            fields: [
+                { name: "left", value: buildRefTreeValue(targets, seed * 7 + 1, depth + 1) },
+                { name: "right", value: buildRefTreeValue(targets, seed * 13 + 2, depth + 1) },
+            ],
+        };
+
+        return { kind: "variant", typeName: "RefTree", caseName: "Branch", value: { kind: "box", value: fork } };
+    };
+    const sideOf = (bits: number, index: number): string => (Math.floor(bits / 2 ** index) % 2 === 0 ? "left" : "right");
+    // `fork` is a reference to the box of a branch.
+    const forkSideOf = (fork: string, side: string): Place => fieldOf(derefOf(derefOf(nameOf(fork))), side);
+    // `match fork.*.*.left { Spot(s) => { ... } Branch(f) => { match f.*.*.right { ... } } }` down the sides. The innermost
+    // leaf, and sometimes a leaf on the way, is used.
+    const readRefLeaf = (fork: string, sides: string[], use: (spot: string) => Statement[]): Statement => {
+        const [side, ...rest] = sides;
+        const spot = nameSource.createName();
+        const inner = nameSource.createName();
+        const arms: MatchArm[] = [
+            { caseName: "Spot", binding: spot, body: rest.length === 0 || roll(30) ? use(spot) : [], line: 0, endLine: 0 },
+            { caseName: "Branch", binding: inner, body: rest.length > 0 ? [readRefLeaf(inner, rest, use)] : [], line: 0, endLine: 0 },
+        ];
+
+        return { kind: "match", access: "read", place: forkSideOf(fork, side as string), arms, line: 0, endLine: 0 };
+    };
+    const readRefPoint = (spot: string): Statement[] => [{ kind: "declare", mutable: false, name: nameSource.createName(), value: valueOf(fieldOf(derefOf(derefOf(nameOf(spot))), "x")), line: 0 }];
+    // A new subtree: an assignment in automatic mode, `replace` and `free` in explicit mode (R38).
+    const storeRefSubtree = (place: Place, value: Expression): Statement[] => {
+        if (!isOwnerType(refTreeType)) {
+            return [{ kind: "assign", target: place, value, line: 0 }];
+        }
+        const old = nameSource.createName();
+
+        return [
+            { kind: "declare", mutable: false, name: old, value: { kind: "replace", place, value }, line: 0 },
+            { kind: "free", name: old, line: 0 },
+        ];
+    };
+    const writeRefTarget = (target: RefTarget, seed: number): Statement => ({ kind: "assign", target: fieldOf(target.written as Place, "x"), value: { kind: "literal", value: seed % 10 }, line: 0 });
+    // Builds a tree, then stores a new leaf or subtree one or two forks deep through `match &`. Inside the arm that stores, a
+    // target is written before or after a read of a leaf, so the write conflicts only if that leaf may point at the target
+    // (R8). Other modes keep a reference read out of the tree in a `var`, or write a target after the `match` and use the
+    // tree again.
+    const applyRefTreeOperation = (operation: Operation): void => {
+        const targets = listRefTargets(operation);
+        const written = pick(
+            targets.filter((target) => target.written !== null),
+            operation.extra,
+        );
+        const existing =
+            operation.first % 3 === 0 ? pick(listBindings().filter((binding) => isSameType(binding.type, refTreeType) && binding.mutable && !binding.consumed && !binding.hidden && !binding.external), operation.second) : undefined;
+        const tree = existing ?? declare(true, buildRefTreeValue(targets, operation.first + 3, 0), refTreeType);
+        const mode = operation.second % 4;
+        const storeSides = [sideOf(operation.first, 0), ...(operation.third % 2 === 0 ? [sideOf(operation.first, 1)] : [])];
+        const readSides = Array.from({ length: 1 + (operation.extra % 3) }, (_, index) => sideOf(operation.third, index));
+        // Mode 0 and 1: the statements after the store, in the arm that stores. `fork` is the first fork.
+        const createAfterStore = (fork: string): Statement[] => {
+            if (mode >= 2) {
+                return [];
+            }
+            const read = roll(85) ? [readRefLeaf(fork, readSides, readRefPoint)] : [];
+            if (!written) {
+                return read;
+            }
+            const write = [writeRefTarget(written, operation.extra)];
+
+            return mode === 0 ? [...write, ...read] : [...read, ...write];
+        };
+        const buildStore = (first: string, fork: string, sides: string[]): Statement[] => {
+            const [side, ...rest] = sides;
+            const place = forkSideOf(fork, side as string);
+            if (rest.length === 0) {
+                const value = roll(75) ? spotOf(pick(targets, operation.second + 1) as RefTarget) : buildRefTreeValue(targets, operation.second, 1);
+
+                return [...storeRefSubtree(place, value), ...createAfterStore(first)];
+            }
+            const spot = nameSource.createName();
+            const inner = nameSource.createName();
+            const arms: MatchArm[] = [
+                { caseName: "Spot", binding: spot, body: [], line: 0, endLine: 0 },
+                { caseName: "Branch", binding: inner, body: buildStore(first, inner, rest), line: 0, endLine: 0 },
+            ];
+
+            return [{ kind: "match", access: "write", place, arms, line: 0, endLine: 0 }];
+        };
+        const pushStoreMatch = (): void => {
+            const spot = nameSource.createName();
+            const fork = nameSource.createName();
+            const spotBody: Statement[] = roll(30) ? [{ kind: "assign", target: derefOf(nameOf(spot)), value: (pick(targets, operation.third) as RefTarget).leaf, line: 0 }] : [];
+            const arms: MatchArm[] = [
+                { caseName: "Spot", binding: spot, body: spotBody, line: 0, endLine: 0 },
+                { caseName: "Branch", binding: fork, body: buildStore(fork, fork, storeSides), line: 0, endLine: 0 },
+            ];
+            getCurrentScope().statements.push({ kind: "match", access: "write", place: nameOf(tree.name), arms, line: 0, endLine: 0 });
+        };
+        // `match tree { Spot(s) => { ... } Branch(f) => { match f.*.*.left { ... } } }`.
+        const pushReadMatch = (use: (spot: string) => Statement[]): void => {
+            const spot = nameSource.createName();
+            const fork = nameSource.createName();
+            const arms: MatchArm[] = [
+                { caseName: "Spot", binding: spot, body: use(spot), line: 0, endLine: 0 },
+                { caseName: "Branch", binding: fork, body: [readRefLeaf(fork, readSides, use)], line: 0, endLine: 0 },
+            ];
+            getCurrentScope().statements.push({ kind: "match", access: "read", place: nameOf(tree.name), arms, line: 0, endLine: 0 });
+        };
+        switch (mode) {
+            case 0:
+            case 1:
+                pushStoreMatch();
+                break;
+            case 2: {
+                // A reference read out of the tree into a `var`, sometimes after a store. Then a write to a target, and a use of it.
+                const found = declare(true, (targets[0] as RefTarget).leaf, readOf(pointType));
+                if (roll(60)) {
+                    pushStoreMatch();
+                }
+                pushReadMatch((spot) => [{ kind: "assign", target: nameOf(found.name), value: valueOf(derefOf(nameOf(spot))), line: 0 }]);
+                if (written && roll(70)) {
+                    pushStatement(writeRefTarget(written, operation.extra));
+                }
+                if (roll(80)) {
+                    declare(false, valueOf(fieldOf(derefOf(nameOf(found.name)), "x")), intType);
+                }
+                break;
+            }
+            default: {
+                // A store, then a write to a target after the `match`, then a read of the tree, a `free` of it, or nothing.
+                pushStoreMatch();
+                if (written && roll(70)) {
+                    pushStatement(writeRefTarget(written, operation.extra));
+                }
+                if (roll(50)) {
+                    pushReadMatch(readRefPoint);
+                } else if (isOwnerType(refTreeType) && canConsume(tree) && roll(50)) {
+                    releaseNow(tree);
+                }
+                break;
+            }
+        }
+    };
     const applyRecursiveTypeOperation = (operation: Operation, mutable: boolean): void => {
-        switch (operation.kind % 9) {
+        switch (operation.kind % 11) {
             case 0:
                 buildChain(operation, mutable, operation.second % 3 === 0);
                 break;
@@ -1980,6 +2177,10 @@ function buildStatements(
                 break;
             case 5:
                 callGenericOnChain(operation, mutable);
+                break;
+            case 9:
+            case 10:
+                applyRefTreeOperation(operation);
                 break;
             default:
                 applyTreeOperation(operation, mutable);
