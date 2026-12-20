@@ -342,3 +342,53 @@ No new syntax. A closure captures the places it uses, not whole names.
 
 - A direct borrow such as `&counter.*` still locks `counter` with its own access kind, as noted for R52. A closure over `counter.*` does not.
 - A closure cannot capture a place behind an index. `values[0]` captures all of `values`, because the checker cannot tell indexes apart.
+
+## Slice 16: recursive structures
+
+### The language of slice 16
+
+No new syntax. A structure or union may refer to itself through a reference, a `Box` or a `List`. A union ends the recursion.
+
+```
+item Node = structure { value: int; next: Link; };
+item Link = union { End: int, Next: *Node };
+item Tree = moving union { Leaf: int, Branch: Box<Fork> };
+item Fork = moving structure { left: Tree; right: Tree; };
+```
+
+A type still cannot contain itself inline (type rule). A type that holds itself through a box holds a box, so it is a moving type (R18, R49).
+
+### Rules
+
+- **R54. Recursive types.** Every function of the checker and the type pass that walks a type stays finite.
+  - A path names a place, as before. `normalizeSegments` in `src/types.ts` gives each path one finite name. A step that leaves a value's memory or enters memory it owns can close a cycle: `*` through a reference or a slice, `box` into a box, `_` into the elements of a list.
+  - A `*` step that enters a type that already occurs earlier on the path becomes the summary `**`. Example: `node.*.next.Next.**` stands for the second node behind the parameter `node` and every node behind it. The first node `node.*` stays precise.
+  - A `box` or `_` step that enters an inline-recursive type becomes the summary `box**` or `_**` at once. A type is inline-recursive if a value of it can hold another value of it through boxes and lists. Example: every fork of a tree in `tree` is `tree.Branch.box**`.
+  - A step that enters the type of a summary earlier on the path ends in that summary. A `**` summary takes any such step. An inline summary takes only a step of its own kind, without a `*` or `**` step in between, so it never stands for memory outside the value that holds it.
+  - A summary is like `l._` (R28). It stands for many values, so a store into it, or into a place inside it, is a weak update.
+  - A summary overlaps what it summarizes. A place inside an inline summary, such as `tree.Branch.box**.left`, holds the summary again: a value read from it holds the references of the whole summary, at the route back to it (`Branch.box**`), and an access to it overlaps every place inside the summary (R12).
+  - `**` follows references, so a place inside it is not inside the value of the place before it. `box**` and `_**` stay inside the value, like `box` and `_`.
+- **R55. `.*` at the end of an arrow is transitive.**
+  - On a structure, `-> node.*.*` means every place that the references inside `node.*` point at, and every place that those reach, transitively. The callee checks with that set, and the caller resolves the arrow to the same set.
+  - Example. `last(node: *Node): *Node -> node.*, node.*.*` returns the first node or any node it leads to.
+  - On a declared type parameter, `.*` keeps the meaning of R36. A generic body cannot follow references inside a `T`.
+
+### Decisions
+
+1. **A plain arrow does not cross references.** An arrow allows the places inside the place it names (R24), but only through fields, boxes and list elements. So `-> pair.*` does not allow `pair.*.start.*`, and the body needs `-> pair.*.*` or `-> pair.*.start.*`. Until this slice, the callee compared paths as strings and allowed `pair.*.start.*` under `-> pair.*`. The caller then narrowed the result to places inside the pair and found none. No program broke, because the result still kept the pair and its references in use (R7). But the caller rejected for the wrong reason, such as R10 when the pair ended. The same applies to R22: a reference behind a write reference parameter points within its old target, or within a place an arrow names, without following references there.
+2. A closure result may still point anywhere its captured places reach. A call through a closure resolves its result to all of that (R34).
+3. In a callee, `node.*` and the summary `node.*.next.Next.**` are disjoint places, as two parameters are. That assumes a chain without a cycle of write references. A cycle of read references can exist in an arena, but read references do not conflict with each other. The prototype does not test cycles.
+
+### Why R54 is sound
+
+1. Every path the checker builds goes through the normalizer: `stepCell`, the targets of the parameter state, the keys of a store, `items`, `append`, `drain`, `narrowToType` and the arrows. So one place has one name.
+2. A summary only joins places. Each holder in a summary has the targets of all of them, and each loan on it overlaps all of them. Stores into it are weak, so no target is lost.
+3. An inline summary never joins memory behind a reference. So a strong store into a precise place, such as `tree = Tree.Leaf(0)`, can drop the holders of the summaries inside it: the whole value is gone.
+4. A value can move from inside a summary into a precise place, for example with `replace(&fork.*.*.left, ...)`. The value then takes the references of every value in the summary, at the route back to it. A test checks that a reference to a leaf two levels deep stays in use.
+5. Inline summaries start at the first step, so the name of a part of a value does not depend on how deep the value sits. A value read from `tree.Branch.box**.left` and stored in `other` has the same shape as a tree built in `other`.
+
+### Left out
+
+- The forks of a tree are one place from the first fork on. So `&fork.*.*.left` and `*fork.*.*.right` conflict when both forks come from boxes. A fork in a local or behind a parameter is precise: its subtrees are disjoint.
+- A cursor that walks a tree with `cursor = *fork.*.*.left` is rejected: the borrow locks `fork`, which was reached through `cursor` (the "Left out" of R52). A recursive function walks a tree instead.
+- The generator does not make recursive types yet, so the fuzzer does not cover this slice.

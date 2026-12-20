@@ -1,6 +1,6 @@
 import { formatType, getRootName, isSameType, substituteType, type Expression, type FunctionDeclaration, type Place, type Program, type Statement, type Type } from "./ast.ts";
 import { findCapturedPlaces } from "./captures.ts";
-import { checkTypes, getFieldType, isMovingType, listReferencePaths, mustConsume, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
+import { checkTypes, getFieldType, isMovingType, isSummarySegment, listReferencePaths, mustConsume, normalizeSegments, stepType, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
 
 export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10" | "R21" | "R22" | "R33" | "R37" | "R38" | "R39" | "R40" | "R41" | "R42" | "R43" | "R44";
 
@@ -62,8 +62,9 @@ function isWithin(path: string, container: string): boolean {
 }
 
 // Inside a value means reachable through fields only, without following a reference. `point.*.x` is not inside `point`.
+// R54: the summary `**` follows references too. The inline summaries `box**` and `_**` stay inside the value.
 function isWithinInline(path: string, container: string): boolean {
-    return isWithin(path, container) && !path.slice(container.length).split(".").includes("*");
+    return isWithin(path, container) && !path.slice(container.length).split(".").some((segment) => segment === "*" || segment === "**");
 }
 
 // R12: two places overlap if one contains the other.
@@ -76,27 +77,76 @@ function isReplacedBy(path: string, definedPath: string | null): boolean {
     return definedPath !== null && isWithinInline(path, definedPath);
 }
 
-// The type one path segment further: `*` follows a reference, `box` enters the value a box owns, anything else is a field.
-// In an arena, `#<id>` and `#c<id>` are new places (R43, R44). Any other segment in an arena is a cell the checker cannot name.
-function stepType(type: Type, segment: string, structures: Structures, arenaSites?: Map<string, Type>): Type {
-    if (type.kind === "arena") {
-        return arenaSites?.get(segment) ?? { kind: "unit" };
-    }
-    if (segment === "*" && type.kind === "reference") {
-        return type.target;
-    }
-    if (segment === "box" && type.kind === "box") {
-        return type.target;
-    }
-    if (segment === "*" && type.kind === "slice") {
-        return type.element;
-    }
-    if (segment === "_" && type.kind === "list") {
-        return type.element;
-    }
+// R54: where a value of a recursive type holds another value of its type in its own memory, a path inside it can end in
+// a summary that is a prefix of the path, such as `tree.Branch.box**` for `tree.Branch.box**.left`. `route` is the way
+// from the path to the summary again, such as `Branch.box**`. The value at the path holds every value of the summary.
+type Reentry = { summary: string; route: string };
+type PathTools = { normalizePath: (path: string) => string; listReentries: (path: string) => Reentry[]; getPathType: (path: string) => Type };
 
-    // A closure has no visible fields. Its captures sit at `closure.name` but have no type here.
-    return getFieldType(type, segment, structures) ?? { kind: "unit" };
+const pathTools = new WeakMap<Map<string, NameInfo>, PathTools>();
+
+function getPathTools(environment: Pick<Environment, "names" | "structures" | "arenaSites">): PathTools {
+    const existing = pathTools.get(environment.names);
+    if (existing) {
+        return existing;
+    }
+    const { names, structures, arenaSites } = environment;
+    const normalized = new Map<string, string>();
+    const reentries = new Map<string, Reentry[]>();
+    const getPathType = (path: string): Type => {
+        const [root, ...segments] = path.split(".");
+        let type = (names.get(root as string) as NameInfo).type;
+        for (const segment of segments) {
+            type = stepType(type, segment, structures, arenaSites);
+        }
+
+        return type;
+    };
+    // R54: the one name of a place, with every recursion summarized. See `normalizeSegments`.
+    const normalizePath = (path: string): string => {
+        const cached = normalized.get(path);
+        if (cached !== undefined) {
+            return cached;
+        }
+        const [root, ...segments] = path.split(".");
+        const info = names.get(root as string);
+        const result = info ? [root as string, ...normalizeSegments(info.type, segments, structures, arenaSites)].join(".") : path;
+        normalized.set(path, result);
+
+        return result;
+    };
+    // R54: the summaries on the path that the value at the path holds again, through boxes and lists inside it.
+    const listReentries = (cell: string): Reentry[] => {
+        const cached = reentries.get(cell);
+        if (cached !== undefined) {
+            return cached;
+        }
+        const result: Reentry[] = [];
+        if (cell.split(".").some(isSummarySegment)) {
+            const visited = new Set<string>([cell]);
+            const visit = (path: string, type: Type): void => {
+                const steps = type.kind === "box" ? ["box"] : type.kind === "list" ? ["_"] : type.kind === "structure" ? (structures.get(type.name)?.fields ?? []).map((field) => field.name) : [];
+                for (const step of steps) {
+                    const next = normalizePath(`${path}.${step}`);
+                    if (isWithin(cell, next)) {
+                        const relative = path === cell ? "" : path.slice(cell.length + 1);
+                        result.push({ summary: next, route: relative === "" ? `${step}**` : `${relative}.${step}**` });
+                    } else if (!visited.has(next)) {
+                        visited.add(next);
+                        visit(next, getPathType(next));
+                    }
+                }
+            };
+            visit(cell, getPathType(cell));
+        }
+        reentries.set(cell, result);
+
+        return result;
+    };
+    const tools = { normalizePath, listReentries, getPathType };
+    pathTools.set(names, tools);
+
+    return tools;
 }
 
 function getRoot(path: string): string {
@@ -421,6 +471,7 @@ function getDefinedPath(node: Node): string | null {
 // the node reads in evaluation order, and "check" applies the rules.
 function executeNode(environment: Environment, node: Node, inState: State, mode: Mode, recordedUses: string[], context: CheckContext | null): State {
     const { names, structures, functions, arenaSites, explicitFrees } = environment;
+    const { normalizePath, listReentries } = getPathTools(environment);
     const state = cloneState(inState);
     const isOwnerType = (type: Type): boolean => mustConsume(type, structures, explicitFrees);
     const isChecking = mode === "check";
@@ -437,7 +488,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         while (changed) {
             changed = false;
             for (const [key, holder] of state.holders) {
-                if (!result.has(key) && [...result].some((path) => isWithinInline(key, path))) {
+                if (!result.has(key) && [...result].some((path) => isInsideValue(key, path))) {
                     result.add(key);
                     changed = true;
                 }
@@ -456,7 +507,12 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         return result;
     };
 
-    const listHoldersWithin = (path: string): string[] => [...state.holders.keys()].filter((key) => isWithinInline(key, path));
+    // R54: a value at a path inside an inline summary holds every value of that summary too.
+    const isInsideValue = (key: string, path: string): boolean => isWithinInline(key, path) || listReentries(path).some((reentry) => isWithinInline(key, reentry.summary));
+    const listHoldersWithin = (path: string): string[] => [...state.holders.keys()].filter((key) => isInsideValue(key, path));
+    // R12, R54: a summary overlaps every place inside it, so a path whose value holds the summary again overlaps it all.
+    const overlaps = (left: string, right: string): boolean =>
+        isOverlapping(left, right) || listReentries(left).some((reentry) => isWithin(right, reentry.summary)) || listReentries(right).some((reentry) => isWithin(left, reentry.summary));
     if (isChecking) {
         inUse = computeNamesInUse();
     }
@@ -513,7 +569,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const exempt = new Set([...via, ...collectAncestors(via), ...[...via].flatMap(listArenaSources)]);
         for (const temporary of temporaries) {
             for (const loan of temporary.loans) {
-                if (loan.kind === "keep" || !isOverlapping(loan.cell, cell)) {
+                if (loan.kind === "keep" || !overlaps(loan.cell, cell)) {
                     continue;
                 }
                 if (loan.kind === "unique") {
@@ -529,7 +585,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 continue;
             }
             for (const loan of holder.loans) {
-                if (loan.kind === "keep" || !isOverlapping(loan.cell, cell)) {
+                if (loan.kind === "keep" || !overlaps(loan.cell, cell)) {
                     continue;
                 }
                 if (loan.kind === "unique") {
@@ -711,7 +767,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     };
 
     // A field of a whole arena is the arena again: the checker cannot tell which cell holds the field.
-    const stepCell = (cell: string, segment: string): string => (getPathType(cell).kind === "arena" && !segment.startsWith("#") ? cell : `${cell}.${segment}`);
+    // R54: a step into a recursive type can end in a summary.
+    const stepCell = (cell: string, segment: string): string => (getPathType(cell).kind === "arena" && !segment.startsWith("#") ? cell : normalizePath(`${cell}.${segment}`));
 
     // Where a reference stored in a cell of an arena may point, beyond the holder at the cell itself:
     // 1. Wherever a callee stored references into the arena: the holder `arena.#refs` (R22).
@@ -748,8 +805,14 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     const readValue = (cells: Set<string>): Value => {
         const value: Value = new Map();
         for (const cell of cells) {
-            for (const key of listHoldersWithin(cell)) {
+            for (const key of [...state.holders.keys()].filter((candidate) => isWithinInline(candidate, cell))) {
                 mergeIntoValue(value, key === cell ? "" : key.slice(cell.length + 1), state.holders.get(key) as Holder);
+            }
+            // R54: the value holds every value of a summary it reaches again. Its references sit behind the route there.
+            for (const { summary, route } of listReentries(cell)) {
+                for (const key of [...state.holders.keys()].filter((candidate) => isWithinInline(candidate, summary))) {
+                    mergeIntoValue(value, key === summary ? route : `${route}.${key.slice(summary.length + 1)}`, state.holders.get(key) as Holder);
+                }
             }
         }
 
@@ -780,8 +843,10 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     // R11: with one possible target, a store replaces the old references there. With several, any of them may hold the new value.
     // The same holds for one place that stands for several values: the elements of a list (R28), or a place in an arena (R43).
     // A whole arena also stands for any one of its cells, when a value that is not an arena is stored into it.
+    // R54: a summary place stands for many values too, so a store into it or into a place inside it is weak.
     const storeValue = (cells: Set<string>, value: Value, storedType?: Type): void => {
-        const isSummary = (cell: string): boolean => cell.split(".").includes("_") || findEnclosingArena(cell) !== null || (getPathType(cell).kind === "arena" && storedType !== undefined && storedType.kind !== "arena");
+        const isSummary = (cell: string): boolean =>
+            cell.split(".").some((segment) => segment === "_" || isSummarySegment(segment)) || findEnclosingArena(cell) !== null || (getPathType(cell).kind === "arena" && storedType !== undefined && storedType.kind !== "arena");
         const isStrong = cells.size === 1 && ![...cells].some(isSummary);
         for (const cell of cells) {
             if (isStrong) {
@@ -789,8 +854,12 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                     state.holders.delete(key);
                 }
             }
+            // Several paths of the value can end in the same summary. Their references merge there.
+            const stored: Value = new Map();
             for (const [relative, holder] of value) {
-                const key = relative === "" ? cell : `${cell}.${relative}`;
+                mergeIntoValue(stored, normalizePath(relative === "" ? cell : `${cell}.${relative}`), holder);
+            }
+            for (const [key, holder] of stored) {
                 const existing = state.holders.get(key);
                 state.holders.set(key, isStrong || !existing ? cloneHolder(holder) : mergeHolders(existing, holder));
             }
@@ -922,7 +991,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                     reject("R2", "mutableItems() needs a var list, or a list behind write references only");
                 }
                 const resolved = resolvePlace(expression.place, accessMode);
-                const elements = new Set([...resolved.cells].map((cell) => `${cell}._`));
+                const elements = new Set([...resolved.cells].map((cell) => normalizePath(`${cell}._`)));
                 for (const cell of resolved.cells) {
                     markUse(cell);
                 }
@@ -999,14 +1068,21 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
 
     // Keeps the places inside each target that have the expected type. See `followHolder`.
     // An arena stays whole: the checker cannot tell which of its cells a reference into it reaches.
+    // R54: a step into a recursive type can end in a summary that the search has seen already, so it stops there.
     const narrowToType = (targets: Iterable<string>, expected: Type): Set<string> => {
         const narrowed = new Set<string>();
+        const visited = new Set<string>();
         const visit = (path: string, type: Type): void => {
+            if (visited.has(path)) {
+                return;
+            }
+            visited.add(path);
             // A cell in an arena that the checker cannot name has no known type, so it stays too.
             if (isSameType(type, expected) || type.kind === "arena" || (type.kind === "unit" && findEnclosingArena(path) !== null)) {
                 narrowed.add(path);
             } else if (type.kind === "box") {
-                visit(`${path}.box`, type.target);
+                const inside = normalizePath(`${path}.box`);
+                visit(inside, getPathType(inside));
             } else if (type.kind === "structure") {
                 for (const field of (structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
                     visit(`${path}.${field.name}`, field.type);
@@ -1033,6 +1109,24 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         }
 
         return targets;
+    };
+
+    // R55: the cells and every place that the references inside them reach, transitively.
+    const collectReachable = (cells: Set<string>): Set<string> => {
+        const reached = new Set(cells);
+        let pending = [...cells];
+        while (pending.length > 0) {
+            const next: string[] = [];
+            for (const target of collectTargetsInside(new Set(pending))) {
+                if (!reached.has(target)) {
+                    reached.add(target);
+                    next.push(target);
+                }
+            }
+            pending = next;
+        }
+
+        return reached;
     };
 
     // Resolves an arrow of the callee's signature in the caller: the parameter stands for the argument value.
@@ -1065,6 +1159,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             }
             if (type.kind !== "reference" || isDeclaredParameter) {
                 // `.*` on a structure, or on a declared type parameter, at the end: the targets of the references inside it.
+                const isStructure = !isDeclaredParameter;
                 if (cells === null) {
                     cells = new Set<string>();
                     for (const [key, inside] of argumentValue) {
@@ -1077,6 +1172,10 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                     }
                 } else {
                     cells = collectTargetsInside(cells);
+                }
+                // R55: on a structure, `.*` at the end is transitive: everything those targets reach, too.
+                if (isStructure) {
+                    cells = collectReachable(cells);
                 }
                 continue;
             }
@@ -1285,7 +1384,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 const kind = targetType.kind === "arena" ? "unique" : getAccessAt(targetType, relative);
                 const added: Holder = { targets: contribution.cells, loans: [...[...contribution.cells].map((cell) => ({ kind, cell })), ...contribution.loans], parents: contribution.parents };
                 for (const cell of behindCells) {
-                    const key = relative === "" ? cell : `${cell}.${relative}`;
+                    const key = normalizePath(relative === "" ? cell : `${cell}.${relative}`);
                     const existing = state.holders.get(key);
                     state.holders.set(key, existing ? mergeHolders(existing, added) : added);
                 }
@@ -1362,7 +1461,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     }
     if (node.kind === "drainBind") {
         // R41: each iteration moves one element out of the hidden list. The binding takes over the element's references.
-        const element = `${node.hidden}._`;
+        const element = normalizePath(`${node.hidden}._`);
         markUse(element);
         const value = readValue(new Set([element]));
         state.consumed.delete(node.binding);
@@ -1378,8 +1477,11 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const declaration = environment.declaration as FunctionDeclaration;
         for (const [relative, holder] of value) {
             const arrows = declaration.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`));
-            // A closure's result may point into its captured places.
-            const allowed = [...arrows.filter((arrow) => !arrow.fresh).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]), ...(environment.capturedCells ?? [])];
+            // R24: an arrow allows the places inside the place it names, without following a reference there. Only `.*` at
+            // the end of an arrow crosses references, transitively (R55), and the caller resolves the arrow the same way.
+            const allowed = arrows.filter((arrow) => !arrow.fresh).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]);
+            // A closure's result may point into its captured places and everything they reach (R34).
+            const captured = environment.capturedCells ?? [];
             // R44: under a `new` arrow, the result may point into the places that this body created in the arena: `arena.#<id>`.
             const arenas = arrows.filter((arrow) => arrow.fresh).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]);
             const isCreatedPlace = (candidate: string): boolean =>
@@ -1388,7 +1490,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
 
                     return segment !== null && segment !== "#alloc" && segment !== "#refs";
                 });
-            const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithin(candidate, place)) && !isCreatedPlace(candidate));
+            const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithinInline(candidate, place)) && !captured.some((place) => isWithin(candidate, place)) && !isCreatedPlace(candidate));
             if (target !== undefined) {
                 reject(arenas.length > 0 ? "R44" : "R21", `the result may point into '${target}', which no arrow of '${declaration.name}' allows`);
             }
@@ -1402,7 +1504,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         for (const [key, holder] of state.holders) {
             // R33: a closure body cannot store a new reference into a captured place. Its signature has no arrows for that.
             if (environment.captures?.has(getRoot(key))) {
-                const target = [...holder.targets].find((candidate) => !isWithin(candidate, `${key}.*`));
+                const before = getPathTools(environment).normalizePath(`${key}.*`);
+                const target = [...holder.targets].find((candidate) => !isWithinInline(candidate, before));
                 if (target !== undefined) {
                     reject("R33", `the closure stores a reference to '${target}' in the captured place '${key}'`);
                 }
@@ -1415,8 +1518,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             const relative = key.slice(`${parameter.name}.*`.length + 1);
             // A callee may link the cells of an arena behind a parameter: the caller assumes that any cell may point into the arena.
             const isArena = parameter.type.kind === "reference" && parameter.type.target.kind === "arena";
-            const allowed = [`${key}.*`, ...(isArena ? [`${parameter.name}.*`] : []), ...parameter.arrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)])];
-            const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithin(candidate, place)));
+            const allowed = [getPathTools(environment).normalizePath(`${key}.*`), ...(isArena ? [`${parameter.name}.*`] : []), ...parameter.arrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)])];
+            const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithinInline(candidate, place)));
             if (target !== undefined) {
                 reject("R22", `'${key}' may point into '${target}' after the call, which no arrow of '${parameter.name}' allows`);
             }
@@ -1460,7 +1563,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         for (const cell of resolved.cells) {
             accessCell(cell, "write", resolved.via);
             for (const [relative, holder] of value) {
-                const key = relative === "" ? `${cell}._` : `${cell}._.${relative}`;
+                const key = normalizePath(relative === "" ? `${cell}._` : `${cell}._.${relative}`);
                 const existing = state.holders.get(key);
                 state.holders.set(key, existing ? mergeHolders(existing, holder) : cloneHolder(holder));
             }
@@ -1521,25 +1624,46 @@ function describeExit(environment: Environment, node: Extract<Node, { kind: "fre
 
 // Resolves an arrow inside the callee: what a parameter points at is the unknown place `parameter.*`.
 // `.*` on a structure at the end means the places that its references point at: `pair.*.start.*` and so on.
+// R55: that is transitive: the places that the references inside those places point at, and so on. The summaries of
+// R54 keep the set finite.
 function resolveArrowInCallee(environment: Environment, path: string): Set<string> {
+    const { normalizePath, getPathType } = getPathTools(environment);
+    const collectReachable = (start: string[]): Set<string> => {
+        const reached = new Set<string>();
+        const pending = [...start];
+        while (pending.length > 0) {
+            const place = pending.pop() as string;
+            if (reached.has(place)) {
+                continue;
+            }
+            reached.add(place);
+            const type = getPathType(place);
+            if (type.kind === "unit" || type.kind === "parameter") {
+                continue;
+            }
+            pending.push(...listReferencePaths(type, environment.structures).map((relative) => normalizePath(`${place}${relative === "" ? "" : `.${relative}`}.*`)));
+        }
+
+        return reached;
+    };
     const [root, ...segments] = path.split(".");
     let type = (environment.names.get(root as string) as NameInfo).type;
     let current = root as string;
     for (const segment of segments) {
         if (segment === "*" && type.kind === "box") {
             type = type.target;
-            current = `${current}.box`;
+            current = normalizePath(`${current}.box`);
         } else if (segment !== "*") {
             type = getFieldType(type, segment, environment.structures) as Type;
             current = `${current}.${segment}`;
         } else if (type.kind === "reference" || type.kind === "slice") {
             type = type.kind === "reference" ? type.target : type.element;
-            current = `${current}.*`;
+            current = normalizePath(`${current}.*`);
         } else if (type.kind === "parameter") {
             // Wherever a value of a type parameter points: its unknown place `value.*`.
             return new Set([`${current}.*`]);
         } else {
-            return new Set(listReferencePaths(type, environment.structures).map((relative) => `${current}${relative === "" ? "" : `.${relative}`}.*`));
+            return collectReachable(listReferencePaths(type, environment.structures).map((relative) => normalizePath(`${current}${relative === "" ? "" : `.${relative}`}.*`)));
         }
     }
 
@@ -1610,7 +1734,7 @@ function findCapturedCell(environment: Environment, path: string): string {
         }
     }
 
-    return cell;
+    return getPathTools(environment).normalizePath(cell);
 }
 
 // Finds every closure literal, also inside function bodies and other closures.
@@ -1763,20 +1887,27 @@ function checkClosure(environment: Environment, closure: Extract<Expression, { k
 // `owned` names the parameters whose values the body owns: the `^` parameters of a function.
 function createParameterState(environment: Environment, declaration: FunctionDeclaration, owned: string[]): State {
     const holders = new Map<string, Holder>();
+    const { normalizePath } = getPathTools(environment);
+    // R54: a step into a recursive type ends in a summary. The summary holds references to itself, and the expansion
+    // stops at a place it has expanded before.
+    const expanded = new Set<string>();
     const expand = (path: string, type: Type): void => {
-        if (type.kind === "reference") {
-            holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
-            expand(`${path}.*`, type.target);
+        if (expanded.has(path)) {
+            return;
+        }
+        expanded.add(path);
+        // A summary has the type of the place it repeats, so `inner` is the type of the normalized path too.
+        const follow = (segment: string, inner: Type): void => expand(normalizePath(`${path}.${segment}`), inner);
+        if (type.kind === "reference" || type.kind === "slice") {
+            holders.set(path, { targets: new Set([normalizePath(`${path}.*`)]), loans: [], parents: new Set() });
+            follow("*", type.kind === "reference" ? type.target : type.element);
         } else if (type.kind === "box") {
-            expand(`${path}.box`, type.target);
-        } else if (type.kind === "slice") {
-            holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
-            expand(`${path}.*`, type.element);
+            follow("box", type.target);
         } else if (type.kind === "parameter") {
             // A value of a type parameter may be a reference. Wherever it points is the unknown place `path.*`.
             holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
         } else if (type.kind === "list") {
-            expand(`${path}._`, type.element);
+            follow("_", type.element);
         } else if (type.kind === "structure") {
             for (const field of (environment.structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
                 expand(`${path}.${field.name}`, field.type);

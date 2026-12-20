@@ -2,7 +2,7 @@
 
 ## Summary (2026-12-20)
 
-All fifteen slices are done. Slices 9 to 15 were added on 2026-12-20: explicit frees and files, arenas, early exits and errors, unions, recursion, precise call results, and closures that capture places. Each slice ended with 1,000,000 generated programs, checked by the static checker and run by an independent interpreter, without a hole. Each one also caught a bug planted on purpose, which shows the test can find errors of that kind.
+All sixteen slices are done. Slices 9 to 16 were added on 2026-12-20: explicit frees and files, arenas, early exits and errors, unions, recursion, precise call results, closures that capture places, and recursive structures. Each slice ended with 1,000,000 generated programs, checked by the static checker and run by an independent interpreter, without a hole. Each one also caught a bug planted on purpose, which shows the test can find errors of that kind.
 
 ### Holes the fuzzer found, now fixed
 
@@ -369,4 +369,39 @@ The last one was found, but late. The generator rarely builds a case where a kep
 1. A direct borrow such as `&keeper.*.count` still locks `keeper` while it is used. Only a borrow passed through a call ends early.
 2. A result still keeps every holder it was reached through, also those beyond the named field. Dropping that may be sound, but it is untested.
 3. Field arrows come only from ten written functions in the generator.
+
+## Slice 16: recursive structures (2026-12-20)
+
+Status: done. 1,000,000 programs with all sixteen slices found no hole.
+
+### What was wrong
+
+A type that refers to itself through a reference or a box, such as a chain of nodes or an owned tree, crashed the checker: every walk over types looped forever.
+
+### The design
+
+1. **Summary places.** Where a path enters a type that already occurs earlier on it, the deeper part becomes one abstract place, such as `node.*.next.Next.**` for every deeper node, or `tree.Branch.box**` for every fork of a tree.
+2. **Like list elements.** A summary place works like `l._` (R28): stores into it merge, and it overlaps what it summarizes. `normalizeSegments` in `types.ts` gives every path one finite name.
+3. **R55: `.*` at the end of an arrow is transitive.** `last(node: *Node): *Node -> node.*, node.*.*` returns the first node or any node it leads to.
+
+### A finding about plain arrows
+
+The generator agent noticed that the checker accepted `item q(q0: *Pair): *Point -> q0.* = { return q0.*.start; };`. The result points past the pair, through the reference in `start`. There was no hole: the callers rejected every probe, but for the wrong reason. The rule is now settled:
+
+1. **A plain arrow stays inside the value.** `-> q0.*` means inside the pair, not through its references. The callee checks R21 and R22 with `isWithinInline`.
+2. **Only `.*` at the end of an arrow crosses references,** transitively. `-> q0.*.*` allows the point that `start` refers to.
+
+### Checking the test itself
+
+A planted bug made stores into summary places drop old targets instead of merging. **Neither the million programs nor the hand-written tests found it.** The reason is in the test programs:
+1. The generated trees hold only integers, so no reference ever sits inside a summarized part.
+2. Chains of nodes live in arenas, where stores merge anyway.
+
+So the merge into summary places is untested. The next step for this slice is a tree with references in its leaves, such as `Leaf: *Point`, in both the generator and the hand-written tests.
+
+### Where the checker is stricter than needed
+
+1. All forks of a tree that come from boxes are one place, so references to the left and the right subtree conflict.
+2. A cursor walk such as `cursor = *fork.*.*.left` is rejected, because a direct borrow locks the name it went through (the limit of R52). A recursive function can walk the tree instead.
+3. Cycles of write references are not tested.
 

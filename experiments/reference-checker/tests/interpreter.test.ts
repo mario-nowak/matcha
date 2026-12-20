@@ -1542,4 +1542,148 @@ describe("interpreter", () => {
             expect(result.finalValues).toEqual(new Map());
         });
     });
+
+    describe("recursive structures", () => {
+        const chainTypes = ["item Node = structure { value: int; next: Link; };", "item Link = union { End: int, Next: *Node };"];
+
+        const treeTypes = ["item Tree = moving union { Leaf: int, Branch: Box<Fork> };", "item Fork = moving structure { left: Tree; right: Tree; };"];
+
+        const treeValue = "Tree.Branch(Box(Fork { left = Tree.Leaf(1), right = Tree.Branch(Box(Fork { left = Tree.Leaf(2), right = Tree.Leaf(3) })) }))";
+
+        it("reports no violations and sums the values when a chain of nodes in an arena is walked with while and match", () => {
+            const lines = [
+                ...chainTypes,
+                "var pool = Arena();",
+                "val tail = create(pool, Node { value = 3, next = Link.End(0) });",
+                "val middle = create(pool, Node { value = 2, next = Link.Next(tail) });",
+                "val head = create(pool, Node { value = 1, next = Link.Next(middle) });",
+                "var total = 0;",
+                "var current = head;",
+                "while ? {",
+                "    total = total + current.*.value;",
+                "    match current.*.next {",
+                "        End(end) => {",
+                "        }",
+                "        Next(next) => {",
+                "            current = next.*;",
+                "        }",
+                "    }",
+                "}",
+            ];
+
+            const result = runLines(lines, [true, true, true]);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["total", 6]]));
+        });
+
+        it("reports a shared write when a node is written while a read reference to it from the previous node is still used", () => {
+            const lines = [
+                ...chainTypes,
+                "var pool = Arena();",
+                "val tail = createMutable(pool, Node { value = 2, next = Link.End(0) });",
+                "val head = create(pool, Node { value = 1, next = Link.Next(*tail.*) });",
+                "match head.*.next {",
+                "    End(end) => {",
+                "    }",
+                "    Next(next) => {",
+                "        val second = next.*;",
+                "        tail.*.value = 9;",
+                "        val seen = second.*.value;",
+                "    }",
+                "}",
+            ];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 11 }]);
+        });
+
+        it("reports a use after free when a node is read after its arena was freed", () => {
+            const lines = [
+                "explicit frees;",
+                ...chainTypes,
+                "val pool = Arena();",
+                "val tail = create(pool, Node { value = 2, next = Link.End(0) });",
+                "val head = create(pool, Node { value = 1, next = Link.Next(tail) });",
+                "free(pool);",
+                "val first = head.*.value;",
+            ];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 8, message: "line 8: follows a reference to 'arena 1 from line 4[1]', which was freed with the arena in 'pool' when 'pool' was freed on line 7" },
+            ]);
+        });
+
+        it("reports no violations when an owned tree of boxes is freed in explicit mode", () => {
+            const lines = ["explicit frees;", ...treeTypes, `val tree = ${treeValue};`, "free(tree);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+        });
+
+        it("reports a leak at the end of the program when an owned tree of boxes is not freed in explicit mode", () => {
+            const lines = ["explicit frees;", ...treeTypes, `val tree = ${treeValue};`];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "leak", line: 4, message: "line 4: 'tree.Branch' still owns 'box 1 from line 4' at the end of the program on line 4" }]);
+        });
+
+        it("reports a use after free when a reference into a subtree is followed after the tree was replaced", () => {
+            const lines = [
+                ...treeTypes,
+                `var tree = ${treeValue};`,
+                "val spare = Tree.Leaf(0);",
+                "var subtree = *spare;",
+                "match tree {",
+                "    Leaf(leaf) => {",
+                "    }",
+                "    Branch(fork) => {",
+                "        subtree = *fork.*.*.right;",
+                "    }",
+                "}",
+                "tree = Tree.Leaf(5);",
+                "match subtree.* {",
+                "    Leaf(leaf) => {",
+                "    }",
+                "    Branch(fork) => {",
+                "    }",
+                "}",
+            ];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 14, message: "line 14: follows a reference to 'box 1 from line 3.right', which was freed with the box in 'tree.Branch' when 'tree' was overwritten on line 13" },
+            ]);
+        });
+
+        it("reports no violations and computes the sum when a recursive function sums a tree", () => {
+            const lines = [
+                ...treeTypes,
+                "item sum(tree: *Tree): int = {",
+                "    match tree.* {",
+                "        Leaf(value) => {",
+                "            return value.*;",
+                "        }",
+                "        Branch(fork) => {",
+                "            return sum(*fork.*.*.left) + sum(*fork.*.*.right);",
+                "        }",
+                "    }",
+                "    return 0;",
+                "};",
+                `val tree = ${treeValue};`,
+                "val total = sum(*tree);",
+            ];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["total", 6]]));
+        });
+    });
 });

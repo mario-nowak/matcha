@@ -162,6 +162,15 @@ moveRight(&left_writer.*);         // A new `&Point` for this call. `left_writer
 moveRight(left_writer);            // Moves `left_writer` into the call. It is consumed.
 // left_writer.*.x = 0;            // error: `left_writer` was moved into `moveRight`
 
+// A borrow passed to a call ends when the call returns. Afterwards, only what the result's arrows name stays locked.
+item endOf(segment: &Line): &Point -> segment.*.to = &segment.*.to;
+var path = Line { from = .{ x = 0, y = 0 }, to = .{ x = 1, y = 1 } };
+val path_writer = &path;
+val path_end = endOf(&path_writer.*);  // path_end -> path.to. The borrow `&path_writer.*` ends with the call.
+path_writer.*.from.x = 5;          // OK: only `path.to` stays locked.
+// path_writer.*.to.x = 5;         // error: `path_end` points into `path.to` and is used below
+path_end.*.x = 2;                  // The last use of `path_end`.
+
 // Slices
 
 // A fixed array sits inline, like a structure. A range of it gives a slice: a reference to a run of elements.
@@ -289,6 +298,21 @@ item createSquare(allocator: Allocator): Polygon ! OutOfMemory = {
 };
 val square = try createSquare(allocator);
 
+// Recursive structures
+
+// A type can refer to itself through a reference or a box. A union ends the recursion.
+item Node = structure {
+    value: int;
+    next: Link;
+};
+item Link = union {
+    End: int,
+    Next: *Node,
+};
+// `last` returns the first node or any node it leads to. `.*` at the end of an arrow follows every reference in turn.
+item last(node: *Node): *Node -> node.*, node.*.* = ...;
+// The compiler treats all deeper nodes as one place, like the elements of a list.
+
 // Arenas
 
 // An arena owns many values and frees them all at once. The arena itself is an owner, freed like a box.
@@ -334,8 +358,10 @@ item collectBoxes(allocator: Allocator): List<Box<Point>> ! OutOfMemory = {
 
 // Closures
 
-// A closure is a small structure, and the values it captures are its fields. The compiler reads the body:
-// a value that is only read is captured with `*`, and a value that is written is captured with `&`.
+// A closure is a small structure, and the places it captures are its fields. The compiler reads the body:
+// a place that is only read is captured with `*`, and a place that is written is captured with `&`.
+// A place is a path, such as `stats.hits` or `counter.*`. So two closures over different fields do not conflict,
+// and a closure that writes through a captured write reference `counter.*` needs no `var` for `counter`.
 // Not settled: inferring captures may change later to an explicit capture list, as in Mojo.
 var total = 0;
 var addToTotal = (amount: int) => { total += amount; }; // captures `&total`, so addToTotal -> total
@@ -401,8 +427,9 @@ val copied_title = try String(report.asText(), allocator); // Its own buffer. It
 // `T: Copyable` accepts only types that copy, so the body may copy a `T`.
 item first<T: Copyable>(items: []T): T -> items[_].* = items[0];
 // `-> items[_].*` means: the result points wherever the element points.
-// In an arrow, `.*` reaches whatever a value's references point at: the target of a reference,
-// the targets of a structure's reference fields, and nothing for a value without references.
+// In an arrow, `.*` at the end reaches whatever a value's references point at, and everything those reach in turn:
+// the target of a reference, the targets of a structure's reference fields, and nothing for a value without references.
+// A plain arrow, such as `-> pair.*`, stays inside the value. It does not follow the references inside it.
 // With `T = Point`, the result points nowhere. With `T = *Point`, it points at the element's target. One signature fits both.
 val first_corner = first(points.items()); // `Point` copies, so nothing is blocked.
 // The full signature of `append` follows the same rule: `append<T>(self: &List<T> -> element.*, ^element: T)`.

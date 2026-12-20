@@ -33,23 +33,29 @@ export function isMovingType(type: Type, structures: Structures): boolean {
 }
 
 // R40: a file sits only in a local, a parameter, a result or a list. References to it do not contain it.
-export function containsFile(type: Type, structures: Structures): boolean {
+// R54: a structure that holds itself through a box or a list adds nothing new the second time, so the search stops there.
+export function containsFile(type: Type, structures: Structures, visited = new Set<string>()): boolean {
     switch (type.kind) {
         case "file":
             return true;
         case "list":
-            return containsFile(type.element, structures);
+            return containsFile(type.element, structures, visited);
         case "box":
-            return containsFile(type.target, structures);
+            return containsFile(type.target, structures, visited);
         case "structure":
-            return (structures.get(type.name)?.fields ?? []).some((field) => containsFile(field.type, structures));
+            if (visited.has(type.name)) {
+                return false;
+            }
+            visited.add(type.name);
+
+            return (structures.get(type.name)?.fields ?? []).some((field) => containsFile(field.type, structures, visited));
         default:
             return false;
     }
 }
 
 // R37: a value owns memory if freeing it frees heap memory. A value of an unmarked type parameter may be such a value.
-export function ownsMemory(type: Type, structures: Structures): boolean {
+export function ownsMemory(type: Type, structures: Structures, visited = new Set<string>()): boolean {
     switch (type.kind) {
         case "box":
         case "list":
@@ -60,7 +66,12 @@ export function ownsMemory(type: Type, structures: Structures): boolean {
         case "parameter":
             return !type.copyable;
         case "structure":
-            return (structures.get(type.name)?.fields ?? []).some((field) => ownsMemory(field.type, structures));
+            if (visited.has(type.name)) {
+                return false;
+            }
+            visited.add(type.name);
+
+            return (structures.get(type.name)?.fields ?? []).some((field) => ownsMemory(field.type, structures, visited));
         default:
             return false;
     }
@@ -226,27 +237,175 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
     return captures;
 }
 
-// The paths inside a value of this type that hold references, relative to the value. "" is the value itself.
-export function listReferencePaths(type: Type, structures: Structures, prefix = ""): string[] {
-    // A value of a type parameter may be a reference, so it counts as one.
-    if (type.kind === "reference" || type.kind === "parameter") {
-        return [prefix];
+// The type one path segment further: `*` follows a reference, `box` enters the value a box owns, anything else is a field.
+// In an arena, `#<id>` and `#c<id>` are new places (R43, R44). Any other segment in an arena is a cell the checker cannot name.
+// R54: a summary segment such as `**` or `box**` has the type of the step it repeats.
+export function stepType(type: Type, segment: string, structures: Structures, arenaSites?: Map<string, Type>): Type {
+    if (segment.endsWith("**")) {
+        return stepType(type, segment === "**" ? "*" : segment.slice(0, -2), structures, arenaSites);
     }
-    if (type.kind === "box") {
-        return listReferencePaths(type.target, structures, prefix === "" ? "box" : `${prefix}.box`);
+    if (type.kind === "arena") {
+        return arenaSites?.get(segment) ?? { kind: "unit" };
     }
-    if (type.kind === "slice") {
-        return [prefix];
+    if (segment === "*" && type.kind === "reference") {
+        return type.target;
     }
-    if (type.kind === "list") {
-        // Every element of a list is the one place `_` (R28).
-        return listReferencePaths(type.element, structures, prefix === "" ? "_" : `${prefix}._`);
+    if (segment === "box" && type.kind === "box") {
+        return type.target;
     }
-    if (type.kind !== "structure") {
-        return [];
+    if (segment === "*" && type.kind === "slice") {
+        return type.element;
+    }
+    if (segment === "_" && type.kind === "list") {
+        return type.element;
     }
 
-    return (structures.get(type.name) as StructureDeclaration).fields.flatMap((field) => listReferencePaths(field.type, structures, prefix === "" ? field.name : `${prefix}.${field.name}`));
+    // A closure has no visible fields. Its captures sit at `closure.name` but have no type here.
+    return getFieldType(type, segment, structures) ?? { kind: "unit" };
+}
+
+// The steps that leave a value's own memory, or enter memory a value owns on the heap: `*` follows a reference or a
+// slice, `box` enters a box, `_` enters the elements of a list. Only these steps can close a cycle of types (R54).
+type IndirectionKind = "*" | "box" | "_";
+
+function getIndirectionKind(type: Type, segment: string): IndirectionKind | null {
+    const base = segment === "**" ? "*" : segment.endsWith("**") ? segment.slice(0, -2) : segment;
+    if (base === "*" && (type.kind === "reference" || type.kind === "slice")) {
+        return "*";
+    }
+    if (base === "box" && type.kind === "box") {
+        return "box";
+    }
+    if (base === "_" && type.kind === "list") {
+        return "_";
+    }
+
+    return null;
+}
+
+// R54: a summary segment stands for one or more repetitions of its step: `**` for references, `box**` and `_**` inline.
+export function isSummarySegment(segment: string): boolean {
+    return segment.endsWith("**");
+}
+
+function getSummarySegment(kind: IndirectionKind): string {
+    return kind === "*" ? "**" : `${kind}**`;
+}
+
+const inlineRecursion = new WeakMap<Structures, Map<string, boolean>>();
+
+// R54: a type is inline-recursive if a value of it can hold another value of it in its own memory, through boxes and lists.
+export function isInlineRecursive(type: Type, structures: Structures): boolean {
+    const cache = inlineRecursion.get(structures) ?? new Map<string, boolean>();
+    inlineRecursion.set(structures, cache);
+    const key = formatType(type);
+    const cached = cache.get(key);
+    if (cached !== undefined) {
+        return cached;
+    }
+    const visited = new Set<string>();
+    const listInlineParts = (current: Type): Type[] => {
+        switch (current.kind) {
+            case "box":
+                return [current.target];
+            case "list":
+                return [current.element];
+            case "structure":
+                return (structures.get(current.name)?.fields ?? []).map((field) => field.type);
+            default:
+                return [];
+        }
+    };
+    const pending = listInlineParts(type);
+    let result = false;
+    while (pending.length > 0 && !result) {
+        const current = pending.pop() as Type;
+        const currentKey = formatType(current);
+        if (currentKey === key) {
+            result = true;
+        } else if (!visited.has(currentKey)) {
+            visited.add(currentKey);
+            pending.push(...listInlineParts(current));
+        }
+    }
+    cache.set(key, result);
+
+    return result;
+}
+
+// R54: keeps a path finite where it runs through a recursive type. `root` is the type of the path's first place.
+// 1. A step through a reference that enters a type that already occurs earlier on the path becomes the summary `**`.
+//    It stands for that place and every place of the same type behind it, as in `node.*.next.Next.**`.
+// 2. A step into a box or a list that enters an inline-recursive type becomes the summary `box**` or `_**` right away.
+//    A value of such a type can move anywhere, so its summary must not depend on how deep the value sits.
+// 3. A step that enters the type of a summary earlier on the path ends in that summary: the deeper part is the summary
+//    itself. An inline summary only takes steps that stay in its own memory, without a reference step in between.
+export function normalizeSegments(root: Type, segments: string[], structures: Structures, arenaSites?: Map<string, Type>): string[] {
+    const output: string[] = [];
+    // `types[i]` is the type of the place that the first `i` output segments name.
+    const types: Type[] = [root];
+    for (const segment of segments) {
+        const current = types[types.length - 1] as Type;
+        const kind = getIndirectionKind(current, segment);
+        if (kind === null) {
+            output.push(segment);
+            types.push(stepType(current, segment, structures, arenaSites));
+            continue;
+        }
+        const entered = stepType(current, kind, structures, arenaSites);
+        const summary = getSummarySegment(kind);
+        let absorbedAt = -1;
+        for (let index = output.length - 1; index >= 0; index -= 1) {
+            const earlier = output[index] as string;
+            if (kind !== "*" && (earlier === "*" || earlier === "**")) {
+                break;
+            }
+            if (earlier === summary && isSameType(types[index + 1] as Type, entered)) {
+                absorbedAt = index;
+                break;
+            }
+        }
+        if (absorbedAt >= 0) {
+            output.length = absorbedAt + 1;
+            types.length = absorbedAt + 2;
+            continue;
+        }
+        const isRepeated = kind === "*" ? types.some((earlier) => isSameType(earlier, entered)) : isInlineRecursive(entered, structures);
+        output.push(isSummarySegment(segment) || isRepeated ? summary : kind);
+        types.push(entered);
+    }
+
+    return output;
+}
+
+// The paths inside a value of this type that hold references, relative to the value. "" is the value itself.
+// R54: a path into a recursive type ends in a summary, so the list stays finite.
+export function listReferencePaths(type: Type, structures: Structures, prefix = ""): string[] {
+    const paths: string[] = [];
+    const visited = new Set<string>();
+    const visit = (segments: string[], current: Type): void => {
+        const key = segments.join(".");
+        if (visited.has(key)) {
+            return;
+        }
+        visited.add(key);
+        // A value of a type parameter may be a reference, so it counts as one.
+        if (current.kind === "reference" || current.kind === "parameter" || current.kind === "slice") {
+            paths.push(key);
+            return;
+        }
+        const steps = current.kind === "box" ? ["box"] : current.kind === "list" ? ["_"] : current.kind === "structure" ? (structures.get(current.name) as StructureDeclaration).fields.map((field) => field.name) : [];
+        for (const step of steps) {
+            const next = normalizeSegments(type, [...segments, step], structures);
+            // A shorter path ended in a summary that the search has already entered.
+            if (next.length > segments.length) {
+                visit(next, stepType(current, next[next.length - 1] as string, structures));
+            }
+        }
+    };
+    visit([], type);
+
+    return paths.map((path) => (prefix === "" ? path : path === "" ? prefix : `${prefix}.${path}`));
 }
 
 export function getFieldType(type: Type, field: string, structures: Structures): Type | undefined {
@@ -839,16 +998,20 @@ export function checkTypes(program: Program): TypeResult {
         }
     };
 
-    // A structure cannot contain itself inline, only behind a reference.
-    const checkNotInline = (name: string, type: Type, line: number): void => {
+    // A structure cannot contain itself inline, only behind a reference or a box (R54).
+    const checkNotInline = (name: string, type: Type, line: number, visited = new Set<string>()): void => {
         if (type.kind !== "structure") {
             return;
         }
         if (type.name === name) {
             throw new TypeError(line, `'${name}' contains itself`);
         }
+        if (visited.has(type.name)) {
+            return;
+        }
+        visited.add(type.name);
         for (const field of (structures.get(type.name) as StructureDeclaration).fields) {
-            checkNotInline(name, field.type, line);
+            checkNotInline(name, field.type, line, visited);
         }
     };
 

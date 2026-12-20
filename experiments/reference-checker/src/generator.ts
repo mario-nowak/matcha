@@ -10,10 +10,10 @@ declare const process: { env: Record<string, string | undefined> };
 // Slice 10 is on unless `FUZZ_ARENAS=0`, so slice 9 can be fuzzed alone.
 const arenasEnabled = process.env.FUZZ_ARENAS !== "0";
 // The last slice whose operations appear. Slice 11 adds early exits and errors, 12 unions, 13 recursion,
-// 14 calls whose result names one field, 15 closures that capture places.
-const sliceLimit = Number(process.env.FUZZ_SLICES ?? 15);
+// 14 calls whose result names one field, 15 closures that capture places, 16 recursive types.
+const sliceLimit = Number(process.env.FUZZ_SLICES ?? 16);
 
-// `extra` picks an operation of slices 9 to 15 in a program that uses those features. Otherwise `kind` picks an older operation.
+// `extra` picks an operation of slices 9 to 16 in a program that uses those features. Otherwise `kind` picks an older operation.
 type Operation = { kind: number; first: number; second: number; third: number; extra: number };
 // `flavor` 0 gives the function a file parameter, 1 an arena parameter, and 2 makes it recursive, if the program uses those features.
 // `failMode` 0 and 1 make the function fallible in a program with errors.
@@ -34,15 +34,16 @@ type MatchState = { access: Access; place: Place; union: StructureDeclaration; a
 type Scope = { kind: ScopeKind; bindings: Binding[]; statements: Statement[]; thenStatements: Statement[]; exited: boolean; loop?: { binding: string; iterable: Expression; drain: boolean }; match?: MatchState };
 // `resources`: slice 9 operations. `arenas`: slice 10. `errors`: slice 11. `unions`: slice 12. `recursion`: slice 13.
 // `fieldResults`: slice 14 operations. `placeClosures`: slice 15 operations. `capturesPlaces`: closures capture places, as in
-// slice 15, instead of whole names, so that the closure types match the type pass.
-type Features = { explicitFrees: boolean; resources: boolean; arenas: boolean; errors: boolean; unions: boolean; recursion: boolean; fieldResults: boolean; placeClosures: boolean; capturesPlaces: boolean };
-type Context = { functions: FunctionDeclaration[]; arenaFunctions: FunctionDeclaration[]; recursiveFunctions: FunctionDeclaration[]; fieldResultFunctions: FunctionDeclaration[]; nameSource: NameSource; features: Features };
+// slice 15, instead of whole names, so that the closure types match the type pass. `recursiveTypes`: slice 16 operations.
+// `chainsInArenas`: slice 16 builds chains of nodes in an arena, otherwise in local `var` names.
+type Features = { explicitFrees: boolean; resources: boolean; arenas: boolean; errors: boolean; unions: boolean; recursion: boolean; fieldResults: boolean; placeClosures: boolean; capturesPlaces: boolean; recursiveTypes: boolean; chainsInArenas: boolean };
+type Context = { functions: FunctionDeclaration[]; arenaFunctions: FunctionDeclaration[]; recursiveFunctions: FunctionDeclaration[]; fieldResultFunctions: FunctionDeclaration[]; recursiveTypeFunctions: FunctionDeclaration[]; nameSource: NameSource; features: Features };
 // Only a function body can `return`, and only a fallible body can `fail;` or `try`. `self` is a recursive function's own declaration.
 // `parameters`: the parameters that are not owned. An early `return` builds its value from them, because the locals are released first.
 type Body = { kind: "program" | "function" | "closure"; fallible: boolean; self: FunctionDeclaration | null; parameters: Set<string> };
 // The value a body returns. With `arena`, the result is a `create` in that arena.
 type ResultRequest = { type: Type; arena: Place | null; seed: number };
-type FeatureSeeds = { explicit: number; resources: number; arenas: number; errors: number; unions: number; recursion: number; fieldResults: number; placeClosures: number };
+type FeatureSeeds = { explicit: number; resources: number; arenas: number; errors: number; unions: number; recursion: number; fieldResults: number; placeClosures: number; recursiveTypes: number };
 
 // `choices` decide every `?` when the interpreter runs the program.
 export type GeneratedProgram = { program: Program; source: string; choices: boolean[] };
@@ -60,10 +61,14 @@ const holdPercent = 30;
 const pointType: Type = { kind: "structure", name: "Point" };
 const lineType: Type = { kind: "structure", name: "Line" };
 const pairType: Type = { kind: "structure", name: "Pair" };
-const treeType: Type = { kind: "structure", name: "Tree" };
+const quadType: Type = { kind: "structure", name: "Quad" };
 const cursorType: Type = { kind: "structure", name: "Cursor" };
 const leverType: Type = { kind: "structure", name: "Lever" };
 const holderType: Type = { kind: "structure", name: "Holder" };
+const nodeType: Type = { kind: "structure", name: "Node" };
+const linkType: Type = { kind: "structure", name: "Link" };
+const treeType: Type = { kind: "structure", name: "Tree" };
+const forkType: Type = { kind: "structure", name: "Fork" };
 const fileType: Type = { kind: "file" };
 const arenaType: Type = { kind: "arena" };
 const boxOf = (target: Type): Type => ({ kind: "box", target });
@@ -81,20 +86,28 @@ const literalStructures: StructureDeclaration[] = [
     { name: "Lever", moving: true, union: false, fields: [{ name: "handle", type: writeOf(intType) }, { name: "spare", type: intType }], line: 0 },
     { name: "Holder", moving: true, union: false, fields: [{ name: "inner", type: boxOf(intType) }], line: 0 },
 ];
-// A node of a tree in an arena. Only programs with arenas declare it.
-const treeStructure: StructureDeclaration = { name: "Tree", moving: false, union: false, fields: [{ name: "left", type: readOf(pairType) }, { name: "right", type: readOf(pairType) }], line: 0 };
+// Two pairs in an arena. Only programs with arenas declare it.
+const quadStructure: StructureDeclaration = { name: "Quad", moving: false, union: false, fields: [{ name: "left", type: readOf(pairType) }, { name: "right", type: readOf(pairType) }], line: 0 };
 // Only programs with unions declare them. `Slot` owns memory in its `Boxed` case.
 const unionStructures: StructureDeclaration[] = [
     { name: "Shape", moving: false, union: true, fields: [{ name: "Circle", type: intType }, { name: "Spot", type: readOf(pointType) }], line: 0 },
     { name: "Slot", moving: true, union: true, fields: [{ name: "Count", type: intType }, { name: "Boxed", type: boxOf(intType) }, { name: "Spot", type: readOf(pointType) }], line: 0 },
 ];
-const structures: StructureDeclaration[] = [...literalStructures, treeStructure, ...unionStructures];
+// Slice 16: types that refer to themselves. `Node` and `Link` make a chain of references. `Tree` and `Fork` make an owned tree.
+const recursiveStructures: StructureDeclaration[] = [
+    { name: "Node", moving: false, union: false, fields: [{ name: "value", type: intType }, { name: "next", type: linkType }], line: 0 },
+    { name: "Link", moving: false, union: true, fields: [{ name: "End", type: intType }, { name: "Next", type: readOf(nodeType) }], line: 0 },
+    { name: "Tree", moving: true, union: true, fields: [{ name: "Leaf", type: intType }, { name: "Branch", type: boxOf(forkType) }], line: 0 },
+    { name: "Fork", moving: true, union: false, fields: [{ name: "left", type: treeType }, { name: "right", type: treeType }], line: 0 },
+];
+const structures: StructureDeclaration[] = [...literalStructures, quadStructure, ...unionStructures, ...recursiveStructures];
 
 const typeArgumentPalette: Type[] = [intType, pointType, readOf(pointType), pairType, boxOf(intType), readOf(intType), boxOf(readOf(intType)), writeOf(intType)];
 // The parser reads a written function type as owning, so a closure behind such a parameter cannot be copied out.
 const readCallType: Type = { kind: "function", parameters: [intType], result: intType, writes: false, owns: true };
 const writeCallType: Type = { kind: "function", parameters: [intType], result: { kind: "unit" }, writes: false, owns: true };
 const parameterPalette: Type[] = [readOf(readCallType), writeOf(writeCallType), intType, pointType, readOf(intType), writeOf(intType), readOf(pointType), writeOf(pointType), readOf(pairType), writeOf(pairType), pairType, writeOf(cursorType), readOf(cursorType), leverType, boxOf(intType), readOf(boxOf(pointType)), writeOf(boxOf(intType)), holderType, sliceOf("read", pointType), sliceOf("write", intType), writeOf(listOf(intType)), sliceOf("read", readOf(intType))];
+const recursiveParameterPalette: Type[] = [readOf(nodeType), writeOf(nodeType), readOf(treeType)];
 const listElementPalette: Type[] = [intType, pointType, readOf(intType), readOf(pointType)];
 const resultPalette: Type[] = [{ kind: "unit" }, intType, readOf(intType), readOf(pointType), writeOf(intType), writeOf(pointType), pairType, readOf(pairType), cursorType, boxOf(intType), readOf(intType)];
 const fileParameterPalette: Type[] = [fileType, readOf(fileType), writeOf(fileType), sliceOf("read", fileType)];
@@ -158,6 +171,20 @@ const fieldResultSource = [
 ].join("\n");
 const brokenFieldResultFunctions = new Set(["p9"]);
 
+// Slice 16: functions over recursive types. `n0` returns the last node of a chain under a transitive arrow (R55).
+// `n2` returns the next node under the plain arrow `n2a.*`, which the checker reads like `-> pair.*` for `pair.*.start`.
+// `n4` calls itself behind a `?`, because a chain can be a cycle. `t0` sums an owned tree, and `t1` returns a subtree.
+const recursiveTypeSource = [
+    "item n0(n0a: *Node): *Node -> n0a.*, n0a.*.* = { var n0b = n0a; while ? { match n0b.*.next { End(n0c) => { } Next(n0d) => { n0b = n0d.*; } } } return n0b; };",
+    "item n1(n1a: &Node, n1b: int): unit = { n1a.*.value = n1b; };",
+    "item n2(n2a: *Node): *Node -> n2a.*, n2a.*.* = { match n2a.*.next { End(n2b) => { } Next(n2c) => { return n2c.*; } } return n2a; };",
+    "item n3(n3a: *Node): int = { var n3b = n3a; var n3c = 0; while ? { n3c = n3c + n3b.*.value; match n3b.*.next { End(n3d) => { } Next(n3e) => { n3b = n3e.*; } } } return n3c; };",
+    "item n4(n4a: *Node): int = { match n4a.*.next { End(n4b) => { } Next(n4c) => { if ? { return n4(n4c.*) + 1; } } } return 1; };",
+    "item n5(n5a: &Node -> n5b.*, n5b: *Node): unit = { n5a.*.next = Link.Next(n5b); };",
+    "item t0(t0a: *Tree): int = { match t0a.* { Leaf(t0b) => { return t0b.*; } Branch(t0c) => { return t0(*t0c.*.*.left) + t0(*t0c.*.*.right); } } return 0; };",
+    "item t1(t1a: *Tree): *Tree -> t1a.* = { match t1a.* { Leaf(t1b) => { } Branch(t1c) => { if ? { return t1(*t1c.*.*.left); } return *t1c.*.*.right; } } return t1a; };",
+].join("\n");
+
 // The type parameter `T` of each template, as the type pass would resolve it.
 function resolveGeneric(declaration: FunctionDeclaration): FunctionDeclaration {
     const parameter = declaration.typeParameters[0];
@@ -187,6 +214,7 @@ let genericTemplates: FunctionDeclaration[] | null = null;
 let arenaTemplates: FunctionDeclaration[] | null = null;
 let recursiveTemplates: FunctionDeclaration[] | null = null;
 let fieldResultTemplates: FunctionDeclaration[] | null = null;
+let recursiveTypeTemplates: FunctionDeclaration[] | null = null;
 
 function listGenericTemplates(): FunctionDeclaration[] {
     genericTemplates ??= parseProgram(genericSource).functions.map(resolveGeneric);
@@ -210,6 +238,12 @@ function listFieldResultTemplates(): FunctionDeclaration[] {
     fieldResultTemplates ??= parseProgram(fieldResultSource).functions;
 
     return fieldResultTemplates;
+}
+
+function listRecursiveTypeTemplates(): FunctionDeclaration[] {
+    recursiveTypeTemplates ??= parseProgram(recursiveTypeSource).functions;
+
+    return recursiveTypeTemplates;
 }
 
 function mentionsArena(declaration: FunctionDeclaration): boolean {
@@ -323,7 +357,8 @@ function mentionsFile(type: Type): boolean {
 }
 
 // R37: an owner must be consumed before its scope ends. Files are owners in both modes, memory owners only with `explicit frees;`.
-function isOwner(type: Type, explicitFrees: boolean): boolean {
+// `seen`: the structures on the path, so a recursive type ends (R54).
+function isOwner(type: Type, explicitFrees: boolean, seen: ReadonlySet<string> = new Set()): boolean {
     if (containsFile(type)) {
         return true;
     }
@@ -339,31 +374,39 @@ function isOwner(type: Type, explicitFrees: boolean): boolean {
             return type.owns;
         case "parameter":
             return !type.copyable;
-        case "structure":
-            return findStructure(type.name).fields.some((field) => isOwner(field.type, true));
+        case "structure": {
+            if (seen.has(type.name)) {
+                return false;
+            }
+            const inner = new Set([...seen, type.name]);
+
+            return findStructure(type.name).fields.some((field) => isOwner(field.type, true, inner));
+        }
         default:
             return false;
     }
 }
 
-function listReferencePaths(type: Type, prefix = ""): string[] {
+// A structure that already occurs on the path adds no paths, so a recursive type ends (R54).
+function listReferencePaths(type: Type, prefix = "", seen: ReadonlySet<string> = new Set()): string[] {
     if (type.kind === "reference") {
         return [prefix];
     }
     if (type.kind === "box") {
-        return listReferencePaths(type.target, prefix === "" ? "box" : `${prefix}.box`);
+        return listReferencePaths(type.target, prefix === "" ? "box" : `${prefix}.box`, seen);
     }
     if (type.kind === "slice") {
         return [prefix];
     }
     if (type.kind === "list") {
-        return listReferencePaths(type.element, prefix === "" ? "_" : `${prefix}._`);
+        return listReferencePaths(type.element, prefix === "" ? "_" : `${prefix}._`, seen);
     }
-    if (type.kind !== "structure") {
+    if (type.kind !== "structure" || seen.has(type.name)) {
         return [];
     }
+    const inner = new Set([...seen, type.name]);
 
-    return findStructure(type.name).fields.flatMap((field) => listReferencePaths(field.type, prefix === "" ? field.name : `${prefix}.${field.name}`));
+    return findStructure(type.name).fields.flatMap((field) => listReferencePaths(field.type, prefix === "" ? field.name : `${prefix}.${field.name}`, inner));
 }
 
 // `writablePath`: every reference followed so far is a write reference.
@@ -1144,7 +1187,7 @@ function buildStatements(
 
         return { place: nameOf(binding.name), type: arenaType, writable: true };
     };
-    // Creates one to three leaves in an arena, then maybe a `Pair` over two of them, then maybe a `Tree` over two pairs.
+    // Creates one to three leaves in an arena, then maybe a `Pair` over two of them, then maybe a `Quad` over two pairs.
     const buildArenaTree = (operation: Operation, mutable: boolean): void => {
         const arena = findOrDeclareArena(operation);
         const arenaPath = formatPlace(arena.place);
@@ -1173,7 +1216,7 @@ function buildStatements(
                 { name: "left", value: { kind: "place", place: other } as Expression },
                 { name: "right", value: { kind: "place", place: nameOf(pair.name) } as Expression },
             ];
-            declare(false, { kind: "create", access: operation.second % 4 === 0 ? "write" : "read", arena: arena.place, value: { kind: "structure", typeName: "Tree", fields }, id: 0 }, operation.second % 4 === 0 ? writeOf(treeType) : readOf(treeType), arenaPath);
+            declare(false, { kind: "create", access: operation.second % 4 === 0 ? "write" : "read", arena: arena.place, value: { kind: "structure", typeName: "Quad", fields }, id: 0 }, operation.second % 4 === 0 ? writeOf(quadType) : readOf(quadType), arenaPath);
         }
     };
     const applyArenaOperation = (operation: Operation, mutable: boolean): void => {
@@ -1600,6 +1643,350 @@ function buildStatements(
         readPlace(first);
     };
 
+    // Slice 16: chains of `Node` and owned trees of `Tree`. A chain is built from its end to its head, in an arena or in local
+    // `var` names. The operations walk a chain, call the `n` functions, write a node while a reference to some node is still
+    // used, and free the arena, sometimes before a last read through a node.
+    const derefOf = (place: Place): Place => ({ kind: "dereference", of: place });
+    const fieldOf = (place: Place, field: string): Place => ({ kind: "field", of: place, field });
+    const valueOf = (place: Place): Expression => ({ kind: "place", place });
+    const borrowOf = (place: Place): Expression => ({ kind: "borrow", access: "read", place });
+    const callOf = (callee: string, values: Expression[]): Expression => ({ kind: "call", callee, arguments: values.map((value) => ({ moved: false, value })), id: 0 });
+    const linkOf = (caseName: "End" | "Next", value: Expression): Expression => ({ kind: "variant", typeName: "Link", caseName, value });
+    const arenaOf = (place: Place): string | undefined => findBinding(getRootName(place))?.arena;
+    const listNodePlaces = (writable: boolean): TypedPlace[] => (writable ? listWritablePlaces() : listPlaces()).filter((typed) => isSameType(typed.type, nodeType) && !hasIndex(typed.place));
+    const readNodeValue = (reference: Binding): void => {
+        declare(false, valueOf(fieldOf(derefOf(nameOf(reference.name)), "value")), intType);
+    };
+    // One to three nodes. The first one ends the chain or points at an existing node, each later one points at the one before.
+    // Returns the head. In an arena, the head is sometimes a `createMutable` result, so it can be written.
+    // An arena that was moved away is skipped.
+    const findChainArena = (operation: Operation): TypedPlace => {
+        const arena = pick(
+            listPlaces().filter((typed) => typed.type.kind === "arena" && !findBinding(getRootName(typed.place))?.consumed),
+            operation.second,
+        );
+
+        return arena ?? { place: nameOf(declare(true, { kind: "arena" }, arenaType).name), type: arenaType, writable: true };
+    };
+    const buildChain = (operation: Operation, mutable: boolean, writableHead: boolean, arena?: TypedPlace): TypedPlace | undefined => {
+        const pool = arena ?? (features.chainsInArenas ? findChainArena(operation) : undefined);
+        const arenaPath = pool ? formatPlace(pool.place) : undefined;
+        const existing = operation.third % 3 === 0 ? pick(listNodePlaces(false).filter((typed) => arenaOf(typed.place) === arenaPath), operation.third) : undefined;
+        let next = existing ? linkOf("Next", borrowOf(existing.place)) : linkOf("End", { kind: "literal", value: operation.first % 10 });
+        let head: TypedPlace | undefined;
+        const length = 1 + (operation.first % 3);
+        for (let index = 0; index < length; index += 1) {
+            const value: Expression = { kind: "structure", typeName: "Node", fields: [{ name: "value", value: { kind: "literal", value: (operation.second + index) % 10 } }, { name: "next", value: next }] };
+            if (pool) {
+                const access: Access = index === length - 1 && writableHead ? "write" : "read";
+                const node = declare(mutable, { kind: "create", access, arena: pool.place, value, id: 0 }, { kind: "reference", access, target: nodeType }, arenaPath);
+                head = { place: derefOf(nameOf(node.name)), type: nodeType, writable: access === "write" };
+                next = linkOf("Next", access === "read" ? valueOf(nameOf(node.name)) : borrowOf(head.place));
+            } else {
+                const node = declare(true, value, nodeType);
+                head = { place: nameOf(node.name), type: nodeType, writable: true };
+                next = linkOf("Next", borrowOf(head.place));
+            }
+        }
+
+        return head;
+    };
+    // `var c = *head; while ? { match c.*.next { End(e) => { } Next(n) => { c = n.*; } } }`. Sometimes the loop also sums the values.
+    // The cursor stays visible, so later operations keep using it.
+    const walkChain = (operation: Operation, mutable: boolean): Binding | undefined => {
+        const start = pick(listNodePlaces(false), operation.second) ?? buildChain(operation, mutable, false);
+        if (!start) {
+            return undefined;
+        }
+        const cursor = declare(true, borrowOf(start.place), readOf(nodeType), arenaOf(start.place));
+        const body: Statement[] = [];
+        if (operation.third % 2 === 0) {
+            const total = declare(true, { kind: "literal", value: 0 }, intType);
+            body.push({ kind: "assign", target: nameOf(total.name), value: { kind: "add", left: valueOf(nameOf(total.name)), right: valueOf(fieldOf(derefOf(nameOf(cursor.name)), "value")) }, line: 0 });
+        }
+        const end = nameSource.createName();
+        const step = nameSource.createName();
+        const arms: MatchArm[] = [
+            { caseName: "End", binding: end, body: [], line: 0, endLine: 0 },
+            { caseName: "Next", binding: step, body: [{ kind: "assign", target: nameOf(cursor.name), value: valueOf(derefOf(nameOf(step))), line: 0 }], line: 0, endLine: 0 },
+        ];
+        body.push({ kind: "match", access: "read", place: fieldOf(derefOf(nameOf(cursor.name)), "next"), arms, line: 0, endLine: 0 });
+        getCurrentScope().statements.push({ kind: "while", body, line: 0, endLine: 0 });
+
+        return cursor;
+    };
+    // A call of one of the `n` functions. A result that points into an arena is tagged with it.
+    const callChainFunction = (operation: Operation, mutable: boolean): Binding | undefined => {
+        const callee = pick(
+            context.recursiveTypeFunctions.filter((candidate) => candidate.name.startsWith("n")),
+            operation.second,
+        );
+        if (!callee) {
+            return undefined;
+        }
+        const needsWriter = callee.parameters.some((parameter) => isSameType(parameter.type, writeOf(nodeType)));
+        if (listNodePlaces(needsWriter).length === 0) {
+            buildChain(operation, mutable, needsWriter);
+        }
+        const callArguments = buildArguments(callee.parameters, new Map(), operation.third);
+        if (!callArguments) {
+            return undefined;
+        }
+        const call: Expression = { kind: "call", callee: callee.name, arguments: callArguments, id: 0 };
+        if (callee.resultType.kind === "unit") {
+            pushStatement({ kind: "expression", value: call, line: 0 });
+            return undefined;
+        }
+        const arena = callArguments.flatMap((argument) => listRootNames(argument.value)).map((name) => findBinding(name)?.arena).find((path) => path !== undefined);
+
+        return declare(mutable, call, callee.resultType, arena);
+    };
+    // A write to a node: its value, or sometimes its link. Then a read through a reference to some node that was taken before,
+    // so the write conflicts if that reference may point at the written node (R9).
+    const writeNode = (operation: Operation, mutable: boolean, kept?: Binding): void => {
+        const target = pick(listNodePlaces(true), operation.first) ?? buildChain(operation, mutable, true);
+        if (!target || !target.writable) {
+            return;
+        }
+        let reader = kept;
+        if (!reader && roll(80)) {
+            const source = pick(listNodePlaces(false), operation.third);
+            reader = source ? declare(false, borrowOf(source.place), readOf(nodeType), arenaOf(source.place)) : undefined;
+        }
+        const literal: Expression = { kind: "literal", value: operation.third % 10 };
+        if (operation.kind % 4 === 0) {
+            const other = pick(
+                listPlaces().filter((typed) => typed.place.kind === "name" && isSameType(typed.type, readOf(nodeType))),
+                operation.second,
+            );
+            pushStatement({ kind: "assign", target: fieldOf(target.place, "next"), value: other && roll(50) ? linkOf("Next", valueOf(other.place)) : linkOf("End", literal), line: 0 });
+        } else {
+            pushStatement({ kind: "assign", target: fieldOf(target.place, "value"), value: literal, line: 0 });
+        }
+        if (reader) {
+            readNodeValue(reader);
+        }
+    };
+    // Frees an arena with a chain in it. Sometimes a node is read afterwards, which is a use after free. Later operations
+    // leave the nodes of a freed arena alone.
+    const freeChainArena = (operation: Operation, mutable: boolean): void => {
+        if (!features.chainsInArenas) {
+            writeNode(operation, mutable, walkChain(operation, mutable));
+            return;
+        }
+        const isNodeCell = (binding: Binding, arenaName: string): boolean => binding.arena === arenaName && !binding.hidden && isSameType(binding.type, readOf(nodeType));
+        let arena = pick(
+            listBindings().filter((binding) => binding.type.kind === "arena" && canConsume(binding) && listBindings().some((cell) => isNodeCell(cell, binding.name))),
+            operation.second,
+        );
+        if (!arena) {
+            arena = declare(true, { kind: "arena" }, arenaType, undefined, false);
+            buildChain(operation, mutable, false, { place: nameOf(arena.name), type: arenaType, writable: true });
+            if (roll(50)) {
+                walkChain(operation, mutable);
+            }
+        }
+        const arenaName = arena.name;
+        const cells = listBindings().filter((binding) => isNodeCell(binding, arenaName));
+        releaseNow(arena);
+        const late = pick(cells, operation.third);
+        if (late && roll(30)) {
+            readNodeValue(late);
+        }
+        for (const binding of listBindings()) {
+            if (binding.arena === arenaName) {
+                binding.hidden = true;
+            }
+        }
+    };
+    // Generic calls with a recursive type as `T`: `g2(*a, *b)` with `T = Node`, `g3(*cursor)` with `T = *Node`, which follows
+    // the transitive arrow `g3a.*.*` (R55), and `g0(items(list))` with `T = *Node`.
+    const callGenericOnChain = (operation: Operation, mutable: boolean): void => {
+        const source = pick(listNodePlaces(false), operation.second) ?? buildChain(operation, mutable, false);
+        if (!source) {
+            return;
+        }
+        const arena = arenaOf(source.place);
+        let result: Binding;
+        switch (operation.third % 3) {
+            case 0: {
+                const other = pick(listNodePlaces(false), operation.third) ?? source;
+                result = declare(mutable, callOf("g2", [borrowOf(source.place), borrowOf(other.place)]), readOf(nodeType), arena ?? arenaOf(other.place));
+                break;
+            }
+            case 1: {
+                const holder = declare(false, borrowOf(source.place), readOf(nodeType), arena);
+                result = declare(mutable, callOf("g3", [borrowOf(nameOf(holder.name))]), readOf(nodeType), arena);
+                break;
+            }
+            default: {
+                const list = declare(false, { kind: "list", elements: [borrowOf(source.place)] }, listOf(readOf(nodeType)), arena);
+                result = declare(mutable, callOf("g0", [{ kind: "items", access: "read", place: nameOf(list.name) }]), readOf(nodeType), arena);
+                break;
+            }
+        }
+        if (roll(60)) {
+            readNodeValue(result);
+        }
+    };
+    const leafOf = (seed: number): Expression => ({ kind: "variant", typeName: "Tree", caseName: "Leaf", value: { kind: "literal", value: seed % 10 } });
+    // An owned tree, built from the leaves up. Rarely, an existing tree of the current scope is moved in as a subtree.
+    const buildTreeValue = (seed: number, depth: number): Expression => {
+        if (depth > 0) {
+            const existing = roll(15) ? pick(listBindings().filter((binding) => isSameType(binding.type, treeType) && canConsume(binding) && !binding.hidden), seed) : undefined;
+            if (existing) {
+                existing.consumed = true;
+                return valueOf(nameOf(existing.name));
+            }
+            if (depth >= 2 || seed % 3 === 0) {
+                return leafOf(seed);
+            }
+        }
+        const fork: Expression = { kind: "structure", typeName: "Fork", fields: [{ name: "left", value: buildTreeValue(seed * 7 + 1, depth + 1) }, { name: "right", value: buildTreeValue(seed * 13 + 2, depth + 1) }] };
+
+        return { kind: "variant", typeName: "Tree", caseName: "Branch", value: { kind: "box", value: fork } };
+    };
+    // A new value for a tree: an assignment in automatic mode, `replace` in explicit mode (R38). The old tree is freed later.
+    const replaceTree = (place: Place, value: Expression): void => {
+        if (isOwnerType(treeType)) {
+            declare(false, { kind: "replace", place, value }, treeType);
+        } else {
+            pushStatement({ kind: "assign", target: place, value, line: 0 });
+        }
+    };
+    // An owned tree in a `var`: a sum with `t0`, a `match`, a subtree from `t1` while the tree gets a new value or a write
+    // through `match &`, a `free` in explicit mode, or a generic call with `T = Tree`. A subtree is used before or after the
+    // change, so the change conflicts only sometimes (R9, R4).
+    const applyTreeOperation = (operation: Operation, mutable: boolean): void => {
+        const mode = operation.second % 6;
+        const existing = operation.first % 3 === 0 ? pick(listBindings().filter((binding) => isSameType(binding.type, treeType) && binding.mutable && !binding.consumed && !binding.hidden && !binding.external && binding.depth === scopes.length), operation.second) : undefined;
+        // A tree that a `defer` frees cannot be freed now, so the `free` mode declares its own.
+        const tree = existing && (mode !== 4 || canConsume(existing)) ? existing : declare(true, buildTreeValue(operation.third, 0), treeType, undefined, mode !== 4);
+        const place = nameOf(tree.name);
+        const sum = (value: Expression): void => {
+            declare(false, callOf("t0", [value]), intType);
+        };
+        const declareSubtree = (): Binding => declare(false, callOf("t1", [borrowOf(place)]), readOf(treeType));
+        // The arms of a `match` on the tree. `fork` is a reference to the box of a branch.
+        const createArms = (leafBody: (leaf: string) => Statement[], branchBody: (forkSide: (side: string) => Place) => Statement[]): MatchArm[] => {
+            const leaf = nameSource.createName();
+            const fork = nameSource.createName();
+
+            return [
+                { caseName: "Leaf", binding: leaf, body: leafBody(leaf), line: 0, endLine: 0 },
+                { caseName: "Branch", binding: fork, body: branchBody((side) => fieldOf(derefOf(derefOf(nameOf(fork))), side)), line: 0, endLine: 0 },
+            ];
+        };
+        switch (mode) {
+            case 0:
+                sum(borrowOf(place));
+                break;
+            case 1: {
+                const arms = createArms(
+                    (leaf) => [{ kind: "declare", mutable: false, name: nameSource.createName(), value: valueOf(derefOf(nameOf(leaf))), line: 0 }],
+                    (forkSide) => [{ kind: "declare", mutable: false, name: nameSource.createName(), value: callOf("t0", [borrowOf(forkSide(operation.third % 2 === 0 ? "left" : "right"))]), line: 0 }],
+                );
+                getCurrentScope().statements.push({ kind: "match", access: "read", place, arms, line: 0, endLine: 0 });
+                break;
+            }
+            case 2: {
+                const subtree = declareSubtree();
+                const isLate = roll(50);
+                if (!isLate) {
+                    sum(valueOf(nameOf(subtree.name)));
+                }
+                replaceTree(place, operation.first % 2 === 0 ? leafOf(operation.third) : buildTreeValue(operation.first, 0));
+                if (isLate) {
+                    sum(valueOf(nameOf(subtree.name)));
+                }
+                subtree.hidden = true;
+                break;
+            }
+            case 3: {
+                const subtree = roll(60) ? declareSubtree() : undefined;
+                // The new left subtree: an assignment in automatic mode, `replace` and `free` in explicit mode (R38).
+                const replaceLeft = (forkSide: (side: string) => Place): Statement[] => {
+                    if (!isOwnerType(treeType)) {
+                        return [{ kind: "assign", target: forkSide("left"), value: leafOf(operation.third), line: 0 }];
+                    }
+                    const old = nameSource.createName();
+
+                    return [
+                        { kind: "declare", mutable: false, name: old, value: { kind: "replace", place: forkSide("left"), value: leafOf(operation.third) }, line: 0 },
+                        { kind: "free", name: old, line: 0 },
+                    ];
+                };
+                const arms = createArms((leaf) => [{ kind: "assign", target: derefOf(nameOf(leaf)), value: { kind: "literal", value: operation.first % 10 }, line: 0 }], replaceLeft);
+                getCurrentScope().statements.push({ kind: "match", access: "write", place, arms, line: 0, endLine: 0 });
+                if (subtree && roll(70)) {
+                    sum(valueOf(nameOf(subtree.name)));
+                }
+                if (subtree) {
+                    subtree.hidden = true;
+                }
+                break;
+            }
+            case 4: {
+                if (!isOwnerType(treeType) || !canConsume(tree)) {
+                    sum(borrowOf(place));
+                    break;
+                }
+                const subtree = roll(50) ? declareSubtree() : undefined;
+                releaseNow(tree);
+                if (subtree && roll(40)) {
+                    sum(valueOf(nameOf(subtree.name)));
+                }
+                if (subtree) {
+                    subtree.hidden = true;
+                }
+                break;
+            }
+            default: {
+                const other = pick(
+                    listPlaces().filter((typed) => typed.place.kind === "name" && isSameType(typed.type, treeType)),
+                    operation.third,
+                );
+                const picked = declare(false, callOf("g2", [borrowOf(place), borrowOf(other?.place ?? place)]), readOf(treeType));
+                sum(valueOf(nameOf(picked.name)));
+                picked.hidden = true;
+                break;
+            }
+        }
+    };
+    const applyRecursiveTypeOperation = (operation: Operation, mutable: boolean): void => {
+        switch (operation.kind % 9) {
+            case 0:
+                buildChain(operation, mutable, operation.second % 3 === 0);
+                break;
+            case 1: {
+                const cursor = walkChain(operation, mutable);
+                if (cursor && roll(50)) {
+                    readNodeValue(cursor);
+                }
+                break;
+            }
+            case 2: {
+                const result = callChainFunction(operation, mutable);
+                if (result && isSameType(result.type, readOf(nodeType)) && roll(50)) {
+                    writeNode(operation, mutable, result);
+                }
+                break;
+            }
+            case 3:
+                writeNode(operation, mutable, roll(40) ? walkChain(operation, mutable) : undefined);
+                break;
+            case 4:
+                freeChainArena(operation, mutable);
+                break;
+            case 5:
+                callGenericOnChain(operation, mutable);
+                break;
+            default:
+                applyTreeOperation(operation, mutable);
+                break;
+        }
+    };
+
     // A recursive function starts with its base case, then calls itself.
     if (body.self) {
         emitExit("return", true, seed);
@@ -1638,6 +2025,10 @@ function buildStatements(
         }
         if (closureDepth === 0 && features.placeClosures && operation.extra >= 62 && operation.extra < 68) {
             applyPlaceClosureOperation(operation, mutable);
+            continue;
+        }
+        if (closureDepth === 0 && features.recursiveTypes && operation.extra >= 68 && operation.extra < 78) {
+            applyRecursiveTypeOperation(operation, mutable);
             continue;
         }
         switch (operation.kind) {
@@ -1904,8 +2295,10 @@ function buildStatements(
 
 function buildFunction(plan: FunctionPlan, index: number, context: Context): FunctionDeclaration {
     const { nameSource, features } = context;
+    // With slice 16, a function may also take a chain or a tree.
+    const palette = features.recursiveTypes ? [...parameterPalette, ...recursiveParameterPalette] : parameterPalette;
     const parameters: Parameter[] = plan.parameterTypes.map((typeIndex) => {
-        const type = parameterPalette[typeIndex % parameterPalette.length] as Type;
+        const type = palette[typeIndex % palette.length] as Type;
 
         return { name: nameSource.createName(), owned: type.kind !== "reference" && type.kind !== "slice" && isMoving(type), type, arrows: [] };
     });
@@ -1996,6 +2389,8 @@ function chooseFeatures(seeds: FeatureSeeds, options: ProgramOptions): Features 
         fieldResults: options.slices >= 14 && seeds.fieldResults < 25,
         placeClosures: options.slices >= 15 && seeds.placeClosures < 25,
         capturesPlaces: options.slices >= 15,
+        recursiveTypes: options.slices >= 16 && seeds.recursiveTypes < 25,
+        chainsInArenas: options.arenas && options.slices >= 16 && seeds.recursiveTypes % 4 !== 0,
     };
 }
 
@@ -2018,11 +2413,12 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
     // Some programs with slice 14 calls also get the function that returns the field its arrow does not name.
     const brokenFieldResultFunction = seeds.fieldResults === 1 ? "p9" : null;
     const fieldResultFunctions = features.fieldResults ? listFieldResultTemplates().filter((template) => !brokenFieldResultFunctions.has(template.name) || template.name === brokenFieldResultFunction) : [];
+    const recursiveTypeFunctions = features.recursiveTypes ? listRecursiveTypeTemplates() : [];
     const functions: FunctionDeclaration[] = [...generics];
     for (const [index, plan] of plans.entries()) {
-        functions.push(buildFunction(plan, index, { functions: [...functions], arenaFunctions, recursiveFunctions, fieldResultFunctions, nameSource, features }));
+        functions.push(buildFunction(plan, index, { functions: [...functions], arenaFunctions, recursiveFunctions, fieldResultFunctions, recursiveTypeFunctions, nameSource, features }));
     }
-    const built = buildStatements(operations, [], { functions, arenaFunctions, recursiveFunctions, fieldResultFunctions, nameSource, features }, choices.length + operations.length, 0, null, {
+    const built = buildStatements(operations, [], { functions, arenaFunctions, recursiveFunctions, fieldResultFunctions, recursiveTypeFunctions, nameSource, features }, choices.length + operations.length, 0, null, {
         kind: "program",
         fallible: features.errors,
         self: null,
@@ -2030,8 +2426,8 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
     });
     const source = formatProgram({
         explicitFrees: features.explicitFrees,
-        structures: [...literalStructures, ...(features.arenas ? [treeStructure] : []), ...(features.unions ? unionStructures : [])],
-        functions: [...generics, ...arenaFunctions, ...recursiveFunctions, ...fieldResultFunctions, ...functions.slice(generics.length)],
+        structures: [...literalStructures, ...(features.arenas ? [quadStructure] : []), ...(features.unions ? unionStructures : []), ...(features.recursiveTypes ? recursiveStructures : [])],
+        functions: [...generics, ...arenaFunctions, ...recursiveFunctions, ...fieldResultFunctions, ...recursiveTypeFunctions, ...functions.slice(generics.length)],
         body: built.statements,
     });
 
@@ -2071,6 +2467,7 @@ const featureSeedsArbitrary = fc.record({
     recursion: fc.noBias(fc.nat({ max: 99 })),
     fieldResults: fc.noBias(fc.nat({ max: 99 })),
     placeClosures: fc.noBias(fc.nat({ max: 99 })),
+    recursiveTypes: fc.noBias(fc.nat({ max: 99 })),
 });
 
 // `arenas: false` leaves out every slice 10 feature. `slices` leaves out the features of every later slice.

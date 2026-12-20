@@ -87,9 +87,52 @@ describe("generator", () => {
         }
     });
 
+    it("uses no recursive types when sampling random programs and slices is 15", () => {
+        fc.assert(
+            fc.property(createProgramArbitrary({ arenas: true, slices: 15 }), ({ source }) => {
+                expect(source).not.toMatch(/\bNode\b|\bFork\b|\bLink\./);
+            }),
+            { numRuns: 500 },
+        );
+    });
+
+    it("uses chains, walks and owned trees when sampling random programs", () => {
+        const sources = fc.sample(createProgramArbitrary({ arenas: true, slices: 16 }), { numRuns: 1000, seed: 1 }).map(({ source }) => source);
+        const patterns = [
+            // A chain in an arena, built from the end to the head.
+            /= create\((v\d+), Node \{ value = \d, next = Link\.End\(\d\) \}\);\n\s*(?:var|val) v\d+ = create(?:Mutable)?\(\1, Node \{ value = \d, next = Link\.Next\(v\d+\) \}\);/,
+            // A chain in local names.
+            /var (v\d+) = Node \{ value = \d, next = Link\.End\(\d\) \};\n\s*var v\d+ = Node \{ value = \d, next = Link\.Next\(\*\1\) \};/,
+            // A walk with `while ?` and `match`.
+            /var (v\d+) = \*v\d+(?:\.\*)?;\n(?:\s*var v\d+ = 0;\n)?\s*while \? \{\n(?:[^\n]*\n)?\s*match \1\.\*\.next \{\n\s*End\(v\d+\) => \{\n\s*\}\n\s*Next\((v\d+)\) => \{\n\s*\1 = \2\.\*;/,
+            // A write to a node, then a read through a reference to a node that was taken before.
+            /val (v\d+) = \*v\d+(?:\.\*)?;\n\s*v\d+(?:\.\*)?\.value = \d;\n\s*val v\d+ = \1\.\*\.value;/,
+            // A read of a node after its arena was freed.
+            /create\((v\d+), Node[\s\S]*?\n\s*free\(\1\);\n\s*val v\d+ = v\d+\.\*\.value;/,
+            // `last` and a function that walks a chain.
+            /= n0\(/,
+            /= n3\(/,
+            // A new value for a tree while a subtree reference is still used.
+            /val (v\d+) = t1\(\*(v\d+)\);\n\s*(?:\2 = Tree\.|val v\d+ = replace\(&\2, Tree\.)[^\n]*\n\s*val v\d+ = t0\(\1\);/,
+            // A write through `match &` into a tree.
+            /match &v\d+ \{\n\s*Leaf\((v\d+)\) => \{\n\s*\1\.\* = \d;/,
+            // A tree freed in explicit mode while a subtree reference exists.
+            /val v\d+ = t1\(\*(v\d+)\);\n\s*free\(\1\);/,
+            // Generic calls with a recursive type as `T`.
+            /= g3\(\*v\d+\);/,
+            /= g2\(\*v\d+, \*v\d+\);\n\s*val v\d+ = t0\(/,
+            // A generated function that takes a chain.
+            /^item f\d+\([^\n]*: [*&]Node\b/m,
+        ];
+
+        for (const pattern of patterns) {
+            expect(sources.some((source) => pattern.test(source))).toBe(true);
+        }
+    });
+
     it("uses no arena when sampling random programs and arenas are off", () => {
         fc.assert(
-            fc.property(createProgramArbitrary({ arenas: false }), ({ source }) => {
+            fc.property(createProgramArbitrary({ arenas: false, slices: 16 }), ({ source }) => {
                 expect(source).not.toMatch(/Arena|create\(|createMutable\(/);
             }),
             { numRuns: 500 },

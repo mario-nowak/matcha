@@ -20,7 +20,7 @@ A throwaway prototype that tests whether the reference rules in `docs/feature-de
 
 ## Slices
 
-Each slice goes through the whole loop before the next one starts. A slice is done when 1,000,000 generated programs find no hole. All fifteen are done. `FINDINGS.md` starts with a summary.
+Each slice goes through the whole loop before the next one starts. A slice is done when 1,000,000 generated programs find no hole. All sixteen are done. `FINDINGS.md` starts with a summary.
 
 1. Locals, `*`, `&`, blocks, and the lock rule
 2. Branches and loops
@@ -37,6 +37,7 @@ Each slice goes through the whole loop before the next one starts. A slice is do
 13. Recursion
 14. Precise call results
 15. Closures that capture places
+16. Recursive structures
 
 ## Use
 
