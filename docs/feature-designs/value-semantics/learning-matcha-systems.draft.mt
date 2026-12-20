@@ -940,11 +940,19 @@ item System = structure {
 
 // ## 20.1 Explicit or automatic frees (decided)
 
-// Decided on 2026-12-16: memory is freed automatically, and resources stay explicit (section 7).
-// The paper ports showed the cost of explicit frees: each `try` is an exit, and each exit had to account for each
-// owner with `defer` and `errdefer`. Freeing memory cannot fail and has no effects, so seeing it bought little.
-// Closing a resource has effects and can fail, so it stays visible, and the compiler still checks it.
-// The ports with explicit frees stay in this folder as a record of the other option.
+// Decided on 2026-12-20: memory is freed explicitly for now. Each owner must be consumed on each path,
+// by a move, `free(^x)`, or `close`. Resources stay explicit, as before (section 7).
+// This reverses the decision of 2026-12-16. Automatic frees can still come later, because that change only
+// relaxes rules: each program with explicit frees stays valid, and `free(^x)` stays as an early free.
+// The other direction would break each program, so explicit frees are the safer start.
+// Facts behind the decision:
+// 1. The prototype in `experiments/reference-checker` found both options sound (slices 1 to 10).
+// 2. `explicit-vs-automatic-frees.md` compares three programs: explicit frees cost 6% more lines,
+//    and 3% if `free` frees memory recursively. With an arena, the cost is 3 to 4%.
+// 3. The open cost is `errdefer` in functions that allocate more than once. The prototype does not test early exits
+//    yet, so that is the next thing to check.
+// History: on 2026-12-16, memory was freed automatically. The paper ports showed that each `try` is an exit,
+// and each exit had to account for each owner with `defer` and `errdefer`.
 
 // ## 20.2 Arenas
 
