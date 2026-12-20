@@ -1,23 +1,34 @@
 #!/usr/bin/env bash
 # Checks one Rust program for a writing task: first whether rustc accepts it, then whether the task's tests pass.
-# Usage: check-rust.sh <file.rs> [task number 1-5]. Works from any folder.
+# Usage: check-rust.sh [--round 2] <file.rs> [task number]. Works from any folder.
+# Round 1 (the default) uses the tests in writing/rust-tests, and `--round 2` uses those in writing-v2/rust-tests.
 # Without a task number, the script takes it from the file name, such as `task3.rs` or `task3-attempt2.rs`.
 # Without either, it only compiles the file on its own.
-# The writer's file is included into writing/rust-tests/taskN_test.rs with `include!`, so it holds items only:
+# The writer's file is included into rust-tests/taskN_test.rs with `include!`, so it holds items only:
 # no inner attributes such as `#![allow(...)]`. A `main` function is allowed and ignored.
 # Exits with 0 only if rustc accepts the program and every test passes.
 set -euo pipefail
+usage="usage: check-rust.sh [--round 2] <file.rs> [task number]"
+writing_dir="writing"
+if [ "${1:-}" = "--round" ]; then
+    case "${2:-}" in
+        1) writing_dir="writing" ;;
+        2) writing_dir="writing-v2" ;;
+        *) echo "$usage" >&2; exit 2 ;;
+    esac
+    shift 2
+fi
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-    echo "usage: check-rust.sh <file.rs> [task number 1-5]" >&2
+    echo "$usage" >&2
     exit 2
 fi
 file="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 task="${2:-}"
-if [ -z "$task" ] && [[ "$(basename "$file")" =~ ^task([1-5]) ]]; then
+if [ -z "$task" ] && [[ "$(basename "$file")" =~ ^task([1-9]) ]]; then
     task="${BASH_REMATCH[1]}"
 fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-tests_dir="$script_dir/../writing/rust-tests"
+tests_dir="$script_dir/../$writing_dir/rust-tests"
 build_dir="$(mktemp -d)"
 trap 'rm -rf "$build_dir"' EXIT
 rustc_flags=(--edition 2024 -A dead_code --out-dir "$build_dir")
@@ -50,7 +61,7 @@ cat "$build_dir/rustc.txt"
 
 # Step 2: the same code with the task's tests.
 if ! WRITER_FILE="$file" rustc "${rustc_flags[@]}" --test --crate-name task_tests "$test_file" 2>"$build_dir/tests.txt"; then
-    echo "tests: do not compile, so the program does not have the names or types that the task asks for"
+    echo "tests: do not compile, so the names, types or lifetimes of the program do not fit what the task asks for"
     cat "$build_dir/tests.txt"
     exit 1
 fi

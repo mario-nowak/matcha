@@ -434,6 +434,9 @@ item swap<T>(first: &T -> second.*.*, second: &T -> first.*.*): unit = ...;
 //    Its FINDINGS.md lists the holes it found and what they changed here.
 // 5. Explicit frees and automatic frees are both sound in the prototype. Explicit frees cost 3 to 6% more lines.
 //    See `explicit-vs-automatic-frees.md`.
+// 6. Matcha accepts "get or insert": return a reference from inside a loop, or else append and return the new element.
+//    Rust's current borrow checker rejects the natural code (E0499). A reference is in use only on the paths that read it.
+//    See `experiments/readability-test/results/findings.md`.
 
 // Left out for now
 

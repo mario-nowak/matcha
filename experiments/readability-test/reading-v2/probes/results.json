@@ -1,0 +1,810 @@
+{
+ "01": [
+  [
+   "ship",
+   "mt",
+   22,
+   "ship = Body { position = Point { x = 1, y = 1 }, velocity = Point { x = 1, y = 1 } };",
+   "checker: rejected by R9 at line 22: 'ship' is used while the write reference 'pilot' into it is still in use"
+  ],
+  [
+   "ship",
+   "rs",
+   26,
+   "ship = Body { position: Point { x: 1, y: 1 }, velocity: Point { x: 1, y: 1 } };",
+   "rustc: error[E0506]: cannot assign to `ship` because it is borrowed --> 01-ship.rs:26:5"
+  ],
+  [
+   "ship.position",
+   "mt",
+   22,
+   "ship.position = Point { x = 9, y = 9 };",
+   "checker: rejected by R9 at line 22: 'ship.position' is used while the write reference 'pilot' into it is still in use"
+  ],
+  [
+   "ship.position",
+   "rs",
+   26,
+   "ship.position = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `ship.position` because it is borrowed --> 01-ship-position.rs:26:5"
+  ],
+  [
+   "ship.velocity",
+   "mt",
+   22,
+   "ship.velocity = Point { x = 9, y = 9 };",
+   "checker: rejected by R9 at line 22: 'ship.velocity' is used while the write reference 'pilot' into it is still in use"
+  ],
+  [
+   "ship.velocity",
+   "rs",
+   26,
+   "ship.velocity = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `ship.velocity` because it is borrowed --> 01-ship-velocity.rs:26:5"
+  ],
+  [
+   "beacon",
+   "mt",
+   22,
+   "beacon = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "beacon",
+   "rs",
+   26,
+   "beacon = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "cap",
+   "mt",
+   22,
+   "cap = 9;",
+   "checker: accepted"
+  ],
+  [
+   "cap",
+   "rs",
+   26,
+   "cap = 9;",
+   "rustc: accepted"
+  ]
+ ],
+ "02": [
+  [
+   "home",
+   "mt",
+   19,
+   "home = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 19: 'home' is written while the read reference 'corner' into it is still in use"
+  ],
+  [
+   "home",
+   "rs",
+   22,
+   "home = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `home` because it is borrowed --> 02-home.rs:22:5"
+  ],
+  [
+   "shop",
+   "mt",
+   19,
+   "shop = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "shop",
+   "rs",
+   22,
+   "shop = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `shop` because it is borrowed --> 02-shop.rs:22:5"
+  ],
+  [
+   "park",
+   "mt",
+   19,
+   "park = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "park",
+   "rs",
+   22,
+   "park = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "homeLabel",
+   "mt",
+   19,
+   "homeLabel = Label { anchor = *park, size = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "homeLabel",
+   "rs",
+   22,
+   "home_label = Label { anchor: &park, size: 9 };",
+   "rustc: error[E0506]: cannot assign to `home_label` because it is borrowed --> 02-homeLabel.rs:22:5"
+  ],
+  [
+   "shopLabel",
+   "mt",
+   19,
+   "shopLabel = Label { anchor = *park, size = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "shopLabel",
+   "rs",
+   22,
+   "shop_label = Label { anchor: &park, size: 9 };",
+   "rustc: error[E0506]: cannot assign to `shop_label` because it is borrowed --> 02-shopLabel.rs:22:5"
+  ],
+  [
+   "layer",
+   "mt",
+   19,
+   "layer = Layer { top = *shopLabel, bottom = *shopLabel };",
+   "checker: accepted"
+  ],
+  [
+   "layer",
+   "rs",
+   22,
+   "layer = Layer { top: &shop_label, bottom: &shop_label };",
+   "rustc: accepted"
+  ]
+ ],
+ "03": [
+  [
+   "scores",
+   "mt",
+   14,
+   "append(scores, 9);",
+   "checker: rejected by R8 at line 14: 'scores' is written while the read reference 'view' into it is still in use"
+  ],
+  [
+   "scores",
+   "rs",
+   15,
+   "scores.push(9);",
+   "rustc: error[E0502]: cannot borrow `scores` as mutable because it is also borrowed as immutable --> 03-scores.rs:15:5"
+  ],
+  [
+   "bonus",
+   "mt",
+   14,
+   "bonus = 9;",
+   "checker: accepted"
+  ],
+  [
+   "bonus",
+   "rs",
+   15,
+   "bonus = 9;",
+   "rustc: accepted"
+  ],
+  [
+   "log",
+   "mt",
+   14,
+   "append(log, 9);",
+   "checker: accepted"
+  ],
+  [
+   "log",
+   "rs",
+   15,
+   "log.push(9);",
+   "rustc: accepted"
+  ],
+  [
+   "limit",
+   "mt",
+   14,
+   "limit = 9;",
+   "checker: rejected by R8 at line 14: 'limit' is written while the read reference 'boost.limit' into it is still in use"
+  ],
+  [
+   "limit",
+   "rs",
+   15,
+   "limit = 9;",
+   "rustc: error[E0506]: cannot assign to `limit` because it is borrowed --> 03-limit.rs:15:5"
+  ]
+ ],
+ "04": [
+  [
+   "first",
+   "mt",
+   18,
+   "first = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 18: 'first' is written while the read reference 'cursor.hint' into it is still in use"
+  ],
+  [
+   "first",
+   "rs",
+   20,
+   "first = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `first` because it is borrowed --> 04-first.rs:20:5"
+  ],
+  [
+   "second",
+   "mt",
+   18,
+   "second = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 18: 'second' is written while the read reference 'cursor.hint' into it is still in use"
+  ],
+  [
+   "second",
+   "rs",
+   20,
+   "second = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `second` because it is borrowed --> 04-second.rs:20:5"
+  ],
+  [
+   "third",
+   "mt",
+   18,
+   "third = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "third",
+   "rs",
+   20,
+   "third = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `third` because it is borrowed --> 04-third.rs:20:5"
+  ],
+  [
+   "note",
+   "mt",
+   18,
+   "note = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 18: 'note' is written while the read reference 'cursor.hint' into it is still in use"
+  ],
+  [
+   "note",
+   "rs",
+   20,
+   "note = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `note` because it is borrowed --> 04-note.rs:20:5"
+  ],
+  [
+   "guide",
+   "mt",
+   18,
+   "guide = *second;",
+   "checker: accepted"
+  ],
+  [
+   "guide",
+   "rs",
+   20,
+   "guide = &second;",
+   "rustc: accepted"
+  ]
+ ],
+ "05": [
+  [
+   "depot",
+   "mt",
+   23,
+   "depot = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 23: 'depot' is written while the read reference 'start' into it is still in use"
+  ],
+  [
+   "depot",
+   "rs",
+   27,
+   "depot = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `depot` because it is borrowed --> 05-depot.rs:27:5"
+  ],
+  [
+   "market",
+   "mt",
+   23,
+   "market = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 23: 'market' is written while the read reference 'start' into it is still in use"
+  ],
+  [
+   "market",
+   "rs",
+   27,
+   "market = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `market` because it is borrowed --> 05-market.rs:27:5"
+  ],
+  [
+   "harbor",
+   "mt",
+   23,
+   "harbor = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "harbor",
+   "rs",
+   27,
+   "harbor = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `harbor` because it is borrowed --> 05-harbor.rs:27:5"
+  ],
+  [
+   "route",
+   "mt",
+   23,
+   "route = Route { stops = List(*depot), length = 1 };",
+   "checker: accepted"
+  ],
+  [
+   "route",
+   "rs",
+   27,
+   "route = Route { stops: vec![&depot], length: 1 };",
+   "rustc: accepted"
+  ]
+ ],
+ "06": [
+  [
+   "north",
+   "mt",
+   25,
+   "north = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 25: 'north' is written while the read reference 'targets._' into it is still in use"
+  ],
+  [
+   "north",
+   "rs",
+   29,
+   "north = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `north` because it is borrowed --> 06-north.rs:29:5"
+  ],
+  [
+   "south",
+   "mt",
+   25,
+   "south = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 25: 'south' is written while the read reference 'targets._' into it is still in use"
+  ],
+  [
+   "south",
+   "rs",
+   29,
+   "south = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `south` because it is borrowed --> 06-south.rs:29:5"
+  ],
+  [
+   "zone",
+   "mt",
+   25,
+   "zone = Area { low = Point { x = 1, y = 1 }, high = Point { x = 2, y = 2 } };",
+   "checker: accepted"
+  ],
+  [
+   "zone",
+   "rs",
+   29,
+   "zone = Area { low: Point { x: 1, y: 1 }, high: Point { x: 2, y: 2 } };",
+   "rustc: accepted"
+  ],
+  [
+   "weights",
+   "mt",
+   25,
+   "append(weights, 9);",
+   "checker: accepted"
+  ],
+  [
+   "weights",
+   "rs",
+   29,
+   "weights.push(9);",
+   "rustc: accepted"
+  ],
+  [
+   "targets",
+   "mt",
+   25,
+   "append(targets, *south);",
+   "checker: rejected by R8 at line 25: 'targets' is written while the read reference 'chosen' into it is still in use"
+  ],
+  [
+   "targets",
+   "rs",
+   29,
+   "targets.push(&south);",
+   "rustc: error[E0502]: cannot borrow `targets` as mutable because it is also borrowed as immutable --> 06-targets.rs:29:5"
+  ],
+  [
+   "scale",
+   "mt",
+   25,
+   "scale = 9;",
+   "checker: accepted"
+  ],
+  [
+   "scale",
+   "rs",
+   29,
+   "scale = 9;",
+   "rustc: accepted"
+  ]
+ ],
+ "07": [
+  [
+   "cursor",
+   "mt",
+   20,
+   "cursor = Point { x = 9, y = 9 };",
+   "checker: rejected by R9 at line 20: 'cursor' is used while the write reference 'editor.target' into it is still in use"
+  ],
+  [
+   "cursor",
+   "rs",
+   24,
+   "cursor = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `cursor` because it is borrowed --> 07-cursor.rs:24:5"
+  ],
+  [
+   "ruler",
+   "mt",
+   20,
+   "ruler = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "ruler",
+   "rs",
+   24,
+   "ruler = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `ruler` because it is borrowed --> 07-ruler.rs:24:5"
+  ],
+  [
+   "spare",
+   "mt",
+   20,
+   "spare = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "spare",
+   "rs",
+   24,
+   "spare = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "step",
+   "mt",
+   20,
+   "step = 9;",
+   "checker: accepted"
+  ],
+  [
+   "step",
+   "rs",
+   24,
+   "step = 9;",
+   "rustc: accepted"
+  ]
+ ],
+ "08": [
+  [
+   "low",
+   "mt",
+   16,
+   "low = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 16: 'low' is written while the read reference 'bound' into it is still in use"
+  ],
+  [
+   "low",
+   "rs",
+   18,
+   "low = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `low` because it is borrowed --> 08-low.rs:18:5"
+  ],
+  [
+   "high",
+   "mt",
+   16,
+   "high = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 16: 'high' is written while the read reference 'bound' into it is still in use"
+  ],
+  [
+   "high",
+   "rs",
+   18,
+   "high = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `high` because it is borrowed --> 08-high.rs:18:5"
+  ],
+  [
+   "origin",
+   "mt",
+   16,
+   "origin = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "origin",
+   "rs",
+   18,
+   "origin = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "total",
+   "mt",
+   16,
+   "total = 9;",
+   "checker: accepted"
+  ],
+  [
+   "total",
+   "rs",
+   18,
+   "total = 9;",
+   "rustc: accepted"
+  ],
+  [
+   "bound",
+   "mt",
+   16,
+   "bound = *origin;",
+   "checker: rejected by R8 at line 16: 'bound' is written while the read reference 'clamp.bound' into it is still in use"
+  ],
+  [
+   "bound",
+   "rs",
+   18,
+   "bound = &origin;",
+   "rustc: accepted"
+  ]
+ ],
+ "09": [
+  [
+   "depot.counts",
+   "mt",
+   19,
+   "append(depot.counts, 9);",
+   "checker: rejected by R9 at line 19: 'depot.counts' is used while the write reference 'keeper' into it is still in use"
+  ],
+  [
+   "depot.counts",
+   "rs",
+   22,
+   "depot.counts.push(9);",
+   "rustc: error[E0499]: cannot borrow `depot.counts` as mutable more than once at a time --> 09-depot-counts.rs:22:5"
+  ],
+  [
+   "depot.total",
+   "mt",
+   19,
+   "depot.total = 9;",
+   "checker: rejected by R9 at line 19: 'depot.total' is used while the write reference 'keeper' into it is still in use"
+  ],
+  [
+   "depot.total",
+   "rs",
+   22,
+   "depot.total = 9;",
+   "rustc: error[E0506]: cannot assign to `depot.total` because it is borrowed --> 09-depot-total.rs:22:5"
+  ],
+  [
+   "spare",
+   "mt",
+   19,
+   "spare = Stock { counts = List(9), total = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "spare",
+   "rs",
+   22,
+   "spare = Stock { counts: vec![9], total: 9 };",
+   "rustc: accepted"
+  ]
+ ],
+ "10": [
+  [
+   "dock",
+   "mt",
+   19,
+   "dock = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "dock",
+   "rs",
+   22,
+   "dock = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `dock` because it is borrowed --> 10-dock.rs:22:5"
+  ],
+  [
+   "mill",
+   "mt",
+   19,
+   "mill = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 19: 'mill' is written while the read reference 'anchor' into it is still in use"
+  ],
+  [
+   "mill",
+   "rs",
+   22,
+   "mill = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `mill` because it is borrowed --> 10-mill.rs:22:5"
+  ],
+  [
+   "gate",
+   "mt",
+   19,
+   "gate = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "gate",
+   "rs",
+   22,
+   "gate = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "first",
+   "mt",
+   19,
+   "first = Pin { spot = *gate, weight = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "first",
+   "rs",
+   22,
+   "first = Pin { spot: &gate, weight: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "second",
+   "mt",
+   19,
+   "second = Pin { spot = *gate, weight = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "second",
+   "rs",
+   22,
+   "second = Pin { spot: &gate, weight: 9 };",
+   "rustc: accepted"
+  ]
+ ],
+ "11": [
+  [
+   "jobs",
+   "mt",
+   19,
+   "append(jobs, 9);",
+   "checker: accepted"
+  ],
+  [
+   "jobs",
+   "rs",
+   22,
+   "jobs.push(9);",
+   "rustc: error[E0499]: cannot borrow `jobs` as mutable more than once at a time --> 11-jobs.rs:22:5"
+  ],
+  [
+   "done",
+   "mt",
+   19,
+   "append(done, 9);",
+   "checker: accepted"
+  ],
+  [
+   "done",
+   "rs",
+   22,
+   "done.push(9);",
+   "rustc: accepted"
+  ],
+  [
+   "config",
+   "mt",
+   19,
+   "config = Settings { limit = 9, step = 9 };",
+   "checker: rejected by R8 at line 19: 'config' is written while the read reference 'batch.rules' into it is still in use"
+  ],
+  [
+   "config",
+   "rs",
+   22,
+   "config = Settings { limit: 9, step: 9 };",
+   "rustc: error[E0506]: cannot assign to `config` because it is borrowed --> 11-config.rs:22:5"
+  ],
+  [
+   "fallback",
+   "mt",
+   19,
+   "fallback = Settings { limit = 9, step = 9 };",
+   "checker: rejected by R8 at line 19: 'fallback' is written while the read reference 'batch.rules' into it is still in use"
+  ],
+  [
+   "fallback",
+   "rs",
+   22,
+   "fallback = Settings { limit: 9, step: 9 };",
+   "rustc: error[E0506]: cannot assign to `fallback` because it is borrowed --> 11-fallback.rs:22:5"
+  ]
+ ],
+ "12": [
+  [
+   "road",
+   "mt",
+   28,
+   "road = Segment { from = Point { x = 1, y = 1 }, to = Point { x = 2, y = 2 } };",
+   "checker: rejected by R8 at line 28: 'road' is written while the read reference 'focus' into it is still in use"
+  ],
+  [
+   "road",
+   "rs",
+   32,
+   "road = Segment { from: Point { x: 1, y: 1 }, to: Point { x: 2, y: 2 } };",
+   "rustc: error[E0506]: cannot assign to `road` because it is borrowed --> 12-road.rs:32:5"
+  ],
+  [
+   "road.from",
+   "mt",
+   28,
+   "road.from = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 28: 'road.from' is written while the read reference 'focus' into it is still in use"
+  ],
+  [
+   "road.from",
+   "rs",
+   32,
+   "road.from = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `road.from` because it is borrowed --> 12-road-from.rs:32:5"
+  ],
+  [
+   "road.to",
+   "mt",
+   28,
+   "road.to = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 28: 'road.to' is written while the read reference 'focus' into it is still in use"
+  ],
+  [
+   "road.to",
+   "rs",
+   32,
+   "road.to = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `road.to` because it is borrowed --> 12-road-to.rs:32:5"
+  ],
+  [
+   "rail",
+   "mt",
+   28,
+   "rail = Segment { from = Point { x = 1, y = 1 }, to = Point { x = 2, y = 2 } };",
+   "checker: rejected by R8 at line 28: 'rail' is written while the read reference 'focus' into it is still in use"
+  ],
+  [
+   "rail",
+   "rs",
+   32,
+   "rail = Segment { from: Point { x: 1, y: 1 }, to: Point { x: 2, y: 2 } };",
+   "rustc: error[E0506]: cannot assign to `rail` because it is borrowed --> 12-rail.rs:32:5"
+  ],
+  [
+   "frame",
+   "mt",
+   28,
+   "frame = Segment { from = Point { x = 1, y = 1 }, to = Point { x = 2, y = 2 } };",
+   "checker: accepted"
+  ],
+  [
+   "frame",
+   "rs",
+   32,
+   "frame = Segment { from: Point { x: 1, y: 1 }, to: Point { x: 2, y: 2 } };",
+   "rustc: accepted"
+  ]
+ ]
+}
