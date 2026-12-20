@@ -551,7 +551,7 @@
    "mt",
    16,
    "bound = *origin;",
-   "checker: rejected by R8 at line 16: 'bound' is written while the read reference 'clamp.bound' into it is still in use"
+   "checker: accepted"
   ],
   [
    "bound",

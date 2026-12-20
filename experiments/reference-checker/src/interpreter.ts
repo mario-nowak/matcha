@@ -1,5 +1,6 @@
 import type { Access, Expression, FunctionDeclaration, Place, Program, Statement } from "./ast.ts";
-import { findCaptures, type CaptureMode } from "./types.ts";
+import { findCapturedPlaces, formatCapturedPath } from "./captures.ts";
+import type { CaptureMode } from "./types.ts";
 
 // `leak`: memory or an open file loses its last owner without being freed or closed.
 export type Violation = { kind: "use-after-free" | "shared-write" | "unique-alias" | "use-after-move" | "double-free" | "leak"; line: number; message: string };
@@ -40,8 +41,9 @@ type ScalarValue =
 
 type ClosureExpression = Extract<Expression, { kind: "closure" }>;
 
-// A `read` or `write` capture has a tag on the captured cell. A `move` capture has no tag: the closure owns its cell.
-type Capture = { name: string; mode: CaptureMode; cell: Cell; tag: Tag | null };
+// A `read` or `write` capture has a tag on the cell its path resolved to at creation. A `move` capture has no tag: the closure owns its cell.
+// `path` is a captured path such as `stats.hits` or `counter.*`. A `move` capture's path is the whole name.
+type Capture = { path: string; mode: CaptureMode; cell: Cell; tag: Tag | null };
 
 type Value = ScalarValue | { kind: "structure"; fields: Map<string, Value> } | { kind: "union"; caseName: string; payload: Value };
 
@@ -49,8 +51,8 @@ type MemoryAccess = { step: number; cell: Cell; mode: Access; via: Tag | null; l
 
 type ResolvedPlace = { cell: Cell; via: Tag | null };
 
-// A name in a frame. Inside a closure call, a captured name resolves through the capture.
-type Binding = ResolvedPlace & { captured: boolean };
+// A name in a frame. Inside a closure call, a captured name has no cell of its own: each use resolves through the captured place it lies in.
+type Binding = { kind: "cell"; cell: Cell } | { kind: "captured"; placesByPath: Map<string, ResolvedPlace> };
 
 type StepViolation = Violation & { step: number };
 
@@ -140,10 +142,8 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         return binding;
     };
 
-    const findCell = (name: string): Cell => findBinding(name).cell;
-
     const bindCell = (frame: Map<string, Binding>, name: string, cell: Cell): void => {
-        frame.set(name, { cell, via: null, captured: false });
+        frame.set(name, { kind: "cell", cell });
     };
 
     const followReference = (value: Value, line: number): ResolvedPlace => {
@@ -476,19 +476,49 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         return element;
     };
 
-    // A closure may be called after a cell it captured was freed. Using the name then follows the freed cell.
-    const resolveName = (name: string, line: number): ResolvedPlace => {
-        const binding = findBinding(name);
-        if (binding.captured && binding.cell.freedStep !== null) {
-            stopWithViolation("use-after-free", line, `follows the capture of '${binding.cell.path}', which was freed ${binding.cell.freedReason}`);
+    // A closure may be called after a cell it captured was freed. Using the captured place then follows the freed cell.
+    const followCapture = (captured: ResolvedPlace, line: number): ResolvedPlace => {
+        if (captured.cell.freedStep !== null) {
+            stopWithViolation("use-after-free", line, `follows the capture of '${captured.cell.path}', which was freed ${captured.cell.freedReason}`);
         }
 
-        return { cell: binding.cell, via: binding.via };
+        return captured;
+    };
+
+    // findCapturedPlaces covers every use of a captured name, so a use outside the captured places is a bug in it.
+    const resolveName = (name: string, line: number): ResolvedPlace => {
+        const binding = findBinding(name);
+        if (binding.kind === "cell") {
+            return { cell: binding.cell, via: null };
+        }
+        const captured = binding.placesByPath.get(name);
+        if (!captured) {
+            throw new Error(`line ${line}: '${name}' is used outside the places the closure captured: ${[...binding.placesByPath.keys()].join(", ")}`);
+        }
+
+        return followCapture(captured, line);
+    };
+
+    // An index place is never a captured path itself: `values[0]` lies inside the captured `values`.
+    const findCapturedPlace = (place: Place): ResolvedPlace | null => {
+        if (place.kind === "name" || place.kind === "index") {
+            return null;
+        }
+        const binding = bindingsByName.get(findRootName(place));
+        if (binding?.kind !== "captured") {
+            return null;
+        }
+
+        return binding.placesByPath.get(formatCapturedPath(place)) ?? null;
     };
 
     const resolvePlace = (place: Place, mode: Access, line: number): ResolvedPlace => {
         if (place.kind === "name") {
             return resolveName(place.name, line);
+        }
+        const captured = findCapturedPlace(place);
+        if (captured) {
+            return followCapture(captured, line);
         }
         const inner = resolvePlace(place.of, mode, line);
         if (place.kind === "field") {
@@ -606,31 +636,33 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     };
 
     const holdsWritingClosure = (name: string): boolean => {
-        const content = bindingsByName.get(name)?.cell.content;
+        const binding = bindingsByName.get(name);
+        const content = binding?.kind === "captured" ? binding.placesByPath.get(name)?.cell.content : binding?.cell.content;
 
         return content !== undefined && !(content instanceof Map) && content.kind === "closure" && content.writes;
     };
 
-    // A `read` capture is `*name`, a `write` capture is `&name`, a `move` capture is `^name` into a cell the closure owns.
+    // A `read` capture of `counter.*` is `*counter.*`, a `write` capture is `&counter.*`. Each path is resolved here, once.
+    // A `move` capture is `^name` into a cell the closure owns.
     const createClosure = (code: ClosureExpression, line: number): Value => {
-        const modesByName = findCaptures(code, (name) => bindingsByName.has(name), holdsWritingClosure);
+        const modesByPath = findCapturedPlaces(code, (name) => bindingsByName.has(name), holdsWritingClosure);
         const captures: Capture[] = [];
-        for (const [name, mode] of modesByName) {
+        for (const [path, mode] of modesByPath) {
             if (mode === "move") {
-                const value = evaluate({ kind: "place", place: { kind: "name", name } }, line);
-                captures.push({ name, mode, cell: createCell(`${name} in the closure from line ${code.line}`, null, value), tag: null });
+                const value = evaluate({ kind: "place", place: { kind: "name", name: path } }, line);
+                captures.push({ path, mode, cell: createCell(`${path} in the closure from line ${code.line}`, null, value), tag: null });
             } else {
-                const reference = createReference(mode, { kind: "name", name }, line) as Extract<ScalarValue, { kind: "reference" }>;
-                captures.push({ name, mode, cell: reference.cell, tag: reference.tag });
+                const reference = createReference(mode, parseCapturedPath(path), line) as Extract<ScalarValue, { kind: "reference" }>;
+                captures.push({ path, mode, cell: reference.cell, tag: reference.tag });
             }
         }
 
-        return { kind: "closure", code, captures, writes: [...modesByName.values()].includes("write") };
+        return { kind: "closure", code, captures, writes: [...modesByPath.values()].includes("write") };
     };
 
     // Reaches the closure like `name.*` or `name` in the mode of its calls: `write` if it writes a capture.
     const reachClosure = (name: string, line: number): { place: ResolvedPlace; closure: Extract<ScalarValue, { kind: "closure" }> } => {
-        const held = readCellValue(findCell(name));
+        const held = readCellValue(resolveName(name, line).cell);
         const isReference = held.kind === "reference";
         const peeked = isReference ? readCellValue(held.cell) : held;
         if (peeked.kind !== "closure") {
@@ -659,7 +691,11 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             bindCell(frame, parameter.name, createCell(parameter.name, null, argumentValues[index] as Value));
         }
         for (const capture of closure.captures) {
-            frame.set(capture.name, { cell: capture.cell, via: capture.mode === "move" ? place.via : capture.tag, captured: true });
+            const root = findPathRoot(capture.path);
+            const binding = frame.get(root);
+            const placesByPath = binding?.kind === "captured" ? binding.placesByPath : new Map<string, ResolvedPlace>();
+            placesByPath.set(capture.path, { cell: capture.cell, via: capture.mode === "move" ? place.via : capture.tag });
+            frame.set(root, { kind: "captured", placesByPath });
         }
         const parameterCells = code.parameters.map((parameter) => findCellIn(frame, parameter.name));
         callDepth += 1;
@@ -940,11 +976,30 @@ function findLastLine(statements: Statement[]): number {
 
 function findCellIn(frame: Map<string, Binding>, name: string): Cell {
     const binding = frame.get(name);
-    if (!binding) {
-        throw new Error(`unknown name '${name}'`);
+    if (binding?.kind !== "cell") {
+        throw new Error(`no cell for the name '${name}'`);
     }
 
     return binding.cell;
+}
+
+function findRootName(place: Place): string {
+    return place.kind === "name" ? place.name : findRootName(place.of);
+}
+
+function findPathRoot(path: string): string {
+    return path.split(".")[0] as string;
+}
+
+// The inverse of formatCapturedPath: `counter.*` is a dereference of `counter`, `stats.hits` a field of `stats`.
+function parseCapturedPath(path: string): Place {
+    const [root, ...steps] = path.split(".");
+    let place: Place = { kind: "name", name: root as string };
+    for (const step of steps) {
+        place = step === "*" ? { kind: "dereference", of: place } : { kind: "field", of: place, field: step };
+    }
+
+    return place;
 }
 
 function createCell(path: string, container: Cell | null, value: Value): Cell {
@@ -1101,7 +1156,8 @@ function isSelfOrDescendant(candidate: Tag | null, ancestor: Tag): boolean {
 function collectFinalValues(program: Program, bindingsByName: Map<string, Binding>): Map<string, number> {
     const finalValues = new Map<string, number>();
     for (const statement of program.body) {
-        const cell = statement.kind === "declare" ? bindingsByName.get(statement.name)?.cell : undefined;
+        const binding = statement.kind === "declare" ? bindingsByName.get(statement.name) : undefined;
+        const cell = binding?.kind === "cell" ? binding.cell : undefined;
         if (cell && !(cell.content instanceof Map) && cell.content.kind === "int") {
             finalValues.set(cell.path, cell.content.value);
         }

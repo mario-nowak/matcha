@@ -2,7 +2,7 @@
 
 ## Summary (2026-12-20)
 
-All thirteen slices are done. Slices 9 to 13 were added on 2026-12-20: explicit frees and files, arenas, early exits and errors, unions, and recursion. Each slice ended with 1,000,000 generated programs, checked by the static checker and run by an independent interpreter, without a hole. Each one also caught a bug planted on purpose, which shows the test can find errors of that kind.
+All fifteen slices are done. Slices 9 to 15 were added on 2026-12-20: explicit frees and files, arenas, early exits and errors, unions, recursion, precise call results, and closures that capture places. Each slice ended with 1,000,000 generated programs, checked by the static checker and run by an independent interpreter, without a hole. Each one also caught a bug planted on purpose, which shows the test can find errors of that kind.
 
 ### Holes the fuzzer found, now fixed
 
@@ -329,4 +329,44 @@ In 2,000 generated programs:
 2. Payloads are only `int`, `Box<int>` and `*Point`. There is no `&` payload and no union inside a structure or list.
 3. An assignment of the same case keeps payload references valid in the interpreter, but the checker treats every assignment as a write to the whole union. That is stricter, not a hole.
 4. The generator never writes a function that returns an existing arena value under a plain arrow. So that part of R44 is tested only by hand-written tests.
+
+## Slices 14 and 15: precise call results and closures that capture places (2026-12-20)
+
+Status: done. 1,000,000 programs with all fifteen slices found no hole. Both slices came from the readability test in `experiments/readability-test`.
+
+### Slice 14: a call's result holds only what its arrows name (R52)
+
+The trigger was pair 09 of reading round 2. A function says `-> stock.*.counts`, and the caller passes `&keeper.*`. All three Matcha readers trusted the arrow, but the checker rejected `keeper.*.total = tally;` while the result was used.
+
+The cause was not the result's target, which already pointed only into `depot.counts`. The result also kept the reborrow's write loan on the holder `keeper`. The fix:
+1. A borrow passed to a call ends with the call.
+2. The holders that the result was reached through stay in use with a new loan kind, `keep`. Such a loan keeps a holder's own loans active, but conflicts with nothing itself.
+
+Pair 09 is now accepted, as the readers expected.
+
+### Slice 15: closures capture places (R53)
+
+A closure now captures each path it uses, such as `counter.*` or `stats.hits`, instead of whole names, as Rust has done since its 2021 edition. `src/captures.ts` computes the paths, and the checker and the interpreter both use it.
+
+Results:
+1. A closure can write through a captured `val` write reference without `[^…]`.
+2. Two closures over different fields of one structure no longer conflict.
+3. The interpreter agent found a bug in `captures.ts`: a field after an index stayed in the path (`s[0].x` gave `s.x`). Now an index ends the path.
+
+### Checking the test itself
+
+| Planted bug | Found after |
+|---|---|
+| Captured targets hold only `keep` loans (slice 15) | 87 programs |
+| Write captures hold shared loans (slice 15) | 57 programs |
+| Each argument borrow ends before the next argument (slice 14, in a copy without field arrows) | 1,781 programs |
+| Call results keep no holders in use (slice 14) | 855,253 programs |
+
+The last one was found, but late. The generator rarely builds a case where a kept holder matters.
+
+### Left out and weak spots
+
+1. A direct borrow such as `&keeper.*.count` still locks `keeper` while it is used. Only a borrow passed through a call ends early.
+2. A result still keeps every holder it was reached through, also those beyond the named field. Dropping that may be sound, but it is untested.
+3. Field arrows come only from ten written functions in the generator.
 

@@ -1,17 +1,19 @@
 import fc from "fast-check";
 import { getRootName, intType, isSameType, substituteType, type Access, type Argument, type Arrow, type Expression, type FunctionDeclaration, type MatchArm, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 import { parseProgram } from "./parser.ts";
-import { findCaptures } from "./types.ts";
+import { findCaptures, type CaptureMode } from "./types.ts";
+import { findCapturedPlaces } from "./captures.ts";
 import { formatPlace, formatProgram } from "./printer.ts";
 
 declare const process: { env: Record<string, string | undefined> };
 
 // Slice 10 is on unless `FUZZ_ARENAS=0`, so slice 9 can be fuzzed alone.
 const arenasEnabled = process.env.FUZZ_ARENAS !== "0";
-// The last slice whose operations appear. Slice 11 adds early exits and errors, 12 unions, 13 recursion.
-const sliceLimit = Number(process.env.FUZZ_SLICES ?? 13);
+// The last slice whose operations appear. Slice 11 adds early exits and errors, 12 unions, 13 recursion,
+// 14 calls whose result names one field, 15 closures that capture places.
+const sliceLimit = Number(process.env.FUZZ_SLICES ?? 15);
 
-// `extra` picks an operation of slices 9 to 13 in a program that uses those features. Otherwise `kind` picks an older operation.
+// `extra` picks an operation of slices 9 to 15 in a program that uses those features. Otherwise `kind` picks an older operation.
 type Operation = { kind: number; first: number; second: number; third: number; extra: number };
 // `flavor` 0 gives the function a file parameter, 1 an arena parameter, and 2 makes it recursive, if the program uses those features.
 // `failMode` 0 and 1 make the function fallible in a program with errors.
@@ -31,14 +33,16 @@ type MatchState = { access: Access; place: Place; union: StructureDeclaration; a
 // `exited`: the scope ends with `return` or `fail;`, so its names need no release at its end.
 type Scope = { kind: ScopeKind; bindings: Binding[]; statements: Statement[]; thenStatements: Statement[]; exited: boolean; loop?: { binding: string; iterable: Expression; drain: boolean }; match?: MatchState };
 // `resources`: slice 9 operations. `arenas`: slice 10. `errors`: slice 11. `unions`: slice 12. `recursion`: slice 13.
-type Features = { explicitFrees: boolean; resources: boolean; arenas: boolean; errors: boolean; unions: boolean; recursion: boolean };
-type Context = { functions: FunctionDeclaration[]; arenaFunctions: FunctionDeclaration[]; recursiveFunctions: FunctionDeclaration[]; nameSource: NameSource; features: Features };
+// `fieldResults`: slice 14 operations. `placeClosures`: slice 15 operations. `capturesPlaces`: closures capture places, as in
+// slice 15, instead of whole names, so that the closure types match the type pass.
+type Features = { explicitFrees: boolean; resources: boolean; arenas: boolean; errors: boolean; unions: boolean; recursion: boolean; fieldResults: boolean; placeClosures: boolean; capturesPlaces: boolean };
+type Context = { functions: FunctionDeclaration[]; arenaFunctions: FunctionDeclaration[]; recursiveFunctions: FunctionDeclaration[]; fieldResultFunctions: FunctionDeclaration[]; nameSource: NameSource; features: Features };
 // Only a function body can `return`, and only a fallible body can `fail;` or `try`. `self` is a recursive function's own declaration.
 // `parameters`: the parameters that are not owned. An early `return` builds its value from them, because the locals are released first.
 type Body = { kind: "program" | "function" | "closure"; fallible: boolean; self: FunctionDeclaration | null; parameters: Set<string> };
 // The value a body returns. With `arena`, the result is a `create` in that arena.
 type ResultRequest = { type: Type; arena: Place | null; seed: number };
-type FeatureSeeds = { explicit: number; resources: number; arenas: number; errors: number; unions: number; recursion: number };
+type FeatureSeeds = { explicit: number; resources: number; arenas: number; errors: number; unions: number; recursion: number; fieldResults: number; placeClosures: number };
 
 // `choices` decide every `?` when the interpreter runs the program.
 export type GeneratedProgram = { program: Program; source: string; choices: boolean[] };
@@ -54,6 +58,7 @@ const errorDeferPercent = 30;
 const holdPercent = 30;
 
 const pointType: Type = { kind: "structure", name: "Point" };
+const lineType: Type = { kind: "structure", name: "Line" };
 const pairType: Type = { kind: "structure", name: "Pair" };
 const treeType: Type = { kind: "structure", name: "Tree" };
 const cursorType: Type = { kind: "structure", name: "Cursor" };
@@ -137,6 +142,22 @@ const recursiveSource = [
 ].join("\n");
 const brokenRecursiveFunctions = new Set(["r5"]);
 
+// Slice 14: functions whose result arrow names one field of a structure behind a parameter. After the call, the result keeps
+// only that field in use (R52). `p6` and `p7` also write another field during the call. `p9` returns the other field, to test R21.
+const fieldResultSource = [
+    "item p0(p0a: &Point): &int -> p0a.*.x = { return &p0a.*.x; };",
+    "item p1(p1a: *Point): *int -> p1a.*.y = { return *p1a.*.y; };",
+    "item p2(p2a: &Line): &Point -> p2a.*.from = { return &p2a.*.from; };",
+    "item p3(p3a: *Line): *int -> p3a.*.to.y = { return *p3a.*.to.y; };",
+    "item p4(p4a: &Cursor): &int -> p4a.*.count = { return &p4a.*.count; };",
+    "item p5(p5a: *Cursor): *int -> p5a.*.target.* = { return p5a.*.target; };",
+    "item p6(p6a: &Point, p6b: int): &int -> p6a.*.y = { p6a.*.x = p6b; return &p6a.*.y; };",
+    "item p7(p7a: &Point, p7b: *Point): *int -> p7b.*.x = { p7a.*.y = 1; return *p7b.*.x; };",
+    "item p8(p8a: &Line): *int -> p8a.*.to.x = { return *p8a.*.to.x; };",
+    "item p9(p9a: &Point): &int -> p9a.*.x = { return &p9a.*.y; };",
+].join("\n");
+const brokenFieldResultFunctions = new Set(["p9"]);
+
 // The type parameter `T` of each template, as the type pass would resolve it.
 function resolveGeneric(declaration: FunctionDeclaration): FunctionDeclaration {
     const parameter = declaration.typeParameters[0];
@@ -165,6 +186,7 @@ function resolveGeneric(declaration: FunctionDeclaration): FunctionDeclaration {
 let genericTemplates: FunctionDeclaration[] | null = null;
 let arenaTemplates: FunctionDeclaration[] | null = null;
 let recursiveTemplates: FunctionDeclaration[] | null = null;
+let fieldResultTemplates: FunctionDeclaration[] | null = null;
 
 function listGenericTemplates(): FunctionDeclaration[] {
     genericTemplates ??= parseProgram(genericSource).functions.map(resolveGeneric);
@@ -182,6 +204,12 @@ function listRecursiveTemplates(): FunctionDeclaration[] {
     recursiveTemplates ??= parseProgram(recursiveSource).functions;
 
     return recursiveTemplates;
+}
+
+function listFieldResultTemplates(): FunctionDeclaration[] {
+    fieldResultTemplates ??= parseProgram(fieldResultSource).functions;
+
+    return fieldResultTemplates;
 }
 
 function mentionsArena(declaration: FunctionDeclaration): boolean {
@@ -207,6 +235,38 @@ function listRootNames(expression: Expression): string[] {
         default:
             return [];
     }
+}
+
+// The fields that a result arrow keeps in use: `x` for `p0a.*.x`, `to.y` for `p3a.*.to.y`, `target` for `p5a.*.target.*`.
+function listKeptFields(arrowPath: string): string[] {
+    const segments = arrowPath.split(".").slice(2);
+    const end = segments.indexOf("*");
+
+    return end === -1 ? segments : segments.slice(0, end);
+}
+
+function hasIndex(place: Place): boolean {
+    return place.kind === "index" || (place.kind !== "name" && hasIndex(place.of));
+}
+
+// Overlapping paths: one is the other, or lies inside it (R12).
+function isOverlapping(left: Place, right: Place): boolean {
+    const [shorter, longer] = [formatPlace(left), formatPlace(right)].sort((a, b) => a.length - b.length) as [string, string];
+
+    return longer === shorter || longer.startsWith(`${shorter}.`);
+}
+
+// The modes of a closure's captures. Until slice 15, a closure captures whole names (R31). From slice 15, it captures places (R53).
+function listCaptureModes(closure: Extract<Expression, { kind: "closure" }>, outerBindings: Binding[], capturesPlaces: boolean): CaptureMode[] {
+    const outerNames = new Set(outerBindings.map((binding) => binding.name));
+    const writesWhenCalled = (name: string): boolean => {
+        const type = outerBindings.find((binding) => binding.name === name)?.type;
+
+        return (type?.kind === "function" && type.writes) || (type?.kind === "reference" && type.access === "write" && type.target.kind === "function");
+    };
+    const find = capturesPlaces ? findCapturedPlaces : findCaptures;
+
+    return [...find(closure, (name) => outerNames.has(name), writesWhenCalled).values()];
 }
 
 function pick<T>(items: T[], index: number): T | undefined {
@@ -1285,6 +1345,261 @@ function buildStatements(
         }
     };
 
+    // A simple value of a type for the operations of slices 14 and 15: literals, so the value reads no place that a reference
+    // of the operation still holds. A reference points at a new `var`.
+    const buildSimpleValue = (type: Type, seed: number): Expression | undefined => {
+        if (type.kind === "int") {
+            return { kind: "literal", value: seed % 10 };
+        }
+        if (type.kind === "structure" && !isUnion(type)) {
+            const fields: { name: string; value: Expression }[] = [];
+            for (const [index, field] of findStructure(type.name).fields.entries()) {
+                const value = buildSimpleValue(field.type, seed + index);
+                if (!value) {
+                    return undefined;
+                }
+                fields.push({ name: field.name, value });
+            }
+
+            return { kind: "structure", typeName: type.name, fields };
+        }
+        if (type.kind === "reference") {
+            const target = buildSimpleValue(type.target, seed);
+
+            return target ? { kind: "borrow", access: type.access, place: nameOf(declare(true, target, type.target).name) } : undefined;
+        }
+
+        return pick(listValuesOfType(type, seed), seed);
+    };
+    const assignSimpleValue = (typed: TypedPlace, seed: number): void => {
+        const value = buildSimpleValue(typed.type, seed);
+        if (value) {
+            pushStatement({ kind: "assign", target: typed.place, value, line: 0 });
+        }
+    };
+    const readPlace = (typed: TypedPlace): void => {
+        declare(false, { kind: "place", place: typed.place }, typed.type);
+    };
+    // `writable`: the base can be written. The places behind a write reference in it can be written anyway.
+    const listPlacesUnder = (base: Place, type: Type, writable: boolean): TypedPlace[] => {
+        const places: TypedPlace[] = [];
+        expandPlace(base, type, writable, true, places);
+
+        return places.filter((typed) => !isOwnerType(typed.type) && typed.type.kind !== "function");
+    };
+    // The structure that a reference parameter of a slice 14 function points at: an existing place, or a new `var`.
+    // Sometimes the argument goes through a reference to it, which is a reborrow such as `&v5.*`.
+    type FieldResultTarget = { base: Place; type: Type; writable: boolean; holder: Binding | null };
+    const holders: Binding[] = [];
+    const chooseFieldResultTarget = (access: Access, type: Type, seed: number): FieldResultTarget | undefined => {
+        if (type.kind !== "structure") {
+            return undefined;
+        }
+        const existing = (access === "write" ? listWritablePlaces() : listPlaces()).filter((typed) => isSameType(typed.type, type) && canBorrow(typed) && !hasIndex(typed.place));
+        // A place behind a reference, such as a `&Point` parameter, makes the argument a reborrow: `&v0.*`.
+        let chosen = seed % 3 === 0 ? pick(existing.filter((typed) => hasDereference(typed.place)), seed) ?? pick(existing, seed) : undefined;
+        if (!chosen) {
+            const literal = buildSimpleValue(type, seed);
+            if (!literal) {
+                return undefined;
+            }
+            chosen = { place: nameOf(declare(true, literal, type).name), type, writable: true };
+        }
+        if (roll(40)) {
+            // A `var` write reference mostly, so the code can reuse it or give it a new target later.
+            const holder = declare(access === "write" ? !roll(25) : roll(50), { kind: "borrow", access, place: chosen.place }, { kind: "reference", access, target: type });
+            holders.push(holder);
+
+            return { base: { kind: "dereference", of: nameOf(holder.name) }, type, writable: access === "write", holder };
+        }
+
+        return { base: chosen.place, type, writable: chosen.writable, holder: null };
+    };
+    // Slice 14: a call whose result arrow names one field, such as `val v3 = p0(&v2.*);`. While the result is still in use,
+    // the code writes another field of the same value (allowed by R52), the named field or the whole value (rejected), or gives
+    // the reference that the argument went through a new target. Then it uses the result, and then reuses the reference.
+    const applyFieldResultOperation = (operation: Operation): void => {
+        const callee = pick(context.fieldResultFunctions, operation.second);
+        const arrow = callee?.resultArrows[0];
+        if (!callee || !arrow) {
+            return;
+        }
+        const subjectName = arrow.path.split(".")[0];
+        let subject: FieldResultTarget | undefined;
+        const callArguments: Argument[] = [];
+        for (const [index, parameter] of callee.parameters.entries()) {
+            const seed = operation.first + index * 11;
+            if (parameter.type.kind !== "reference") {
+                const value = buildSimpleValue(parameter.type, seed);
+                if (!value) {
+                    return;
+                }
+                callArguments.push({ moved: false, value });
+                continue;
+            }
+            const target = chooseFieldResultTarget(parameter.type.access, parameter.type.target, seed);
+            if (!target) {
+                return;
+            }
+            callArguments.push({ moved: false, value: { kind: "borrow", access: parameter.type.access, place: target.base } });
+            if (parameter.name === subjectName) {
+                subject = target;
+            }
+        }
+        if (!subject) {
+            return;
+        }
+        const held = declare(false, { kind: "call", callee: callee.name, arguments: callArguments, id: 0 }, callee.resultType);
+        const keptPlace = listKeptFields(arrow.path).reduce((place: Place, field): Place => ({ kind: "field", of: place, field }), subject.base);
+        const under = listPlacesUnder(subject.base, subject.type, subject.writable);
+        const kept = under.filter((typed) => isOverlapping(typed.place, keptPlace) && formatPlace(typed.place).length >= formatPlace(keptPlace).length);
+        const disjoint = under.filter((typed) => !isOverlapping(typed.place, keptPlace) && formatPlace(typed.place) !== formatPlace(subject.base));
+        const writeOrRead = (typed: TypedPlace | undefined): void => {
+            if (typed && typed.writable) {
+                assignSimpleValue(typed, operation.third);
+            } else if (typed) {
+                readPlace(typed);
+            }
+        };
+        // Out of 20: 11 another field, 2 the named field, 1 the whole value, 2 a new target for the reference, 4 nothing.
+        const variant = (operation.kind + operation.third) % 20;
+        if (variant <= 10) {
+            writeOrRead(pick(disjoint, operation.second));
+        } else if (variant <= 12) {
+            writeOrRead(pick(kept, operation.second));
+        } else if (variant === 13 && subject.writable) {
+            assignSimpleValue({ place: subject.base, type: subject.type, writable: true }, operation.third);
+        } else if (variant <= 15 && subject.holder?.mutable) {
+            const holderType = subject.holder.type as Extract<Type, { kind: "reference" }>;
+            const literal = buildSimpleValue(holderType.target, operation.third);
+            if (literal) {
+                const fresh = declare(true, literal, holderType.target);
+                pushStatement({ kind: "assign", target: nameOf(subject.holder.name), value: { kind: "borrow", access: holderType.access, place: nameOf(fresh.name) }, line: 0 });
+            }
+        }
+        const use = pick(
+            listPlacesUnder(nameOf(held.name), held.type, false).filter((typed) => typed.type.kind === "int" && hasDereference(typed.place)),
+            operation.second,
+        );
+        if (use && use.writable && roll(50)) {
+            assignSimpleValue(use, operation.third + 1);
+        } else if (use) {
+            readPlace(use);
+        }
+        // Later operations leave the result and the references alone, so the statements above decide the verdict.
+        held.hidden = true;
+        if (subject.holder && roll(60)) {
+            writeOrRead(pick(kept, operation.third));
+        }
+        for (const holder of holders) {
+            holder.hidden = true;
+        }
+    };
+
+    // Slice 15: closures that capture places. The root is a counter behind a write reference (`v1.* = v1.* + v4`), a structure,
+    // a structure behind a write reference, or an existing place. One closure writes a leaf. A second one writes or reads another
+    // leaf, or rarely the same one (rejected). Between the calls, the code uses a third leaf, reads the written leaf (rejected),
+    // or gives the root a new value: a new target for a reference (allowed), or a new structure (rejected).
+    const applyPlaceClosureOperation = (operation: Operation, mutable: boolean): void => {
+        const structureType = operation.third % 2 === 0 ? pointType : lineType;
+        const setup = operation.second % 4;
+        let base: TypedPlace | undefined;
+        let holder: Binding | null = null;
+        let root: Binding | null = null;
+        if (setup === 3) {
+            base = pick(
+                listWritablePlaces().filter((typed) => (typed.type.kind === "int" || isSameType(typed.type, pointType) || isSameType(typed.type, lineType)) && typed.place.kind !== "name" && !hasIndex(typed.place)),
+                operation.first,
+            );
+        }
+        if (!base && setup === 0) {
+            const counter = declare(true, { kind: "literal", value: operation.first % 10 }, intType);
+            holder = declare(mutable || roll(20), { kind: "borrow", access: "write", place: nameOf(counter.name) }, writeOf(intType));
+            base = { place: { kind: "dereference", of: nameOf(holder.name) }, type: intType, writable: true };
+        }
+        if (!base) {
+            const literal = buildSimpleValue(structureType, operation.third);
+            if (!literal) {
+                return;
+            }
+            root = declare(true, literal, structureType);
+            base = { place: nameOf(root.name), type: structureType, writable: true };
+            if (setup === 2) {
+                holder = declare(mutable || roll(20), { kind: "borrow", access: "write", place: base.place }, writeOf(structureType));
+                base = { place: { kind: "dereference", of: nameOf(holder.name) }, type: structureType, writable: true };
+                root = null;
+            }
+        }
+        const leaves = listPlacesUnder(base.place, base.type, base.writable).filter((typed) => typed.type.kind === "int" && typed.writable);
+        const first = pick(leaves, operation.first);
+        if (!first) {
+            return;
+        }
+        // Out of 20: 6 use a third leaf between the calls, 1 reads the written leaf, 4 give the root a new value, 7 do nothing,
+        // 2 let the second closure share the leaf of the first.
+        const mode = (operation.kind + operation.third) % 20;
+        const isShared = mode >= 18;
+        const others = leaves.filter((typed) => formatPlace(typed.place) !== formatPlace(first.place));
+        const second = isShared || others.length === 0 ? first : (pick(others, operation.second) as TypedPlace);
+        const third = pick(
+            others.filter((typed) => formatPlace(typed.place) !== formatPlace(second.place)),
+            operation.third,
+        );
+        const declareClosure = (closure: Extract<Expression, { kind: "closure" }>, result: Type): Binding => {
+            const writes = listCaptureModes(closure, listBindings(), features.capturesPlaces).some((captureMode) => captureMode === "write");
+
+            return declare(writes, closure, { kind: "function", parameters: closure.parameters.map((parameter) => parameter.type), result, writes, owns: false });
+        };
+        const declareWriter = (target: Place, withParameter: boolean): Binding => {
+            const parameter = withParameter ? nameSource.createName() : null;
+            const amount: Expression = parameter ? { kind: "place", place: nameOf(parameter) } : { kind: "literal", value: 1 };
+            const body: Statement[] = [{ kind: "assign", target, value: { kind: "add", left: { kind: "place", place: target }, right: amount }, line: 0 }];
+
+            return declareClosure({ kind: "closure", moves: [], parameters: parameter ? [{ name: parameter, type: intType }] : [], body, result: null, line: 0, endLine: 0 }, { kind: "unit" });
+        };
+        const callClosure = (closure: Binding, seed: number): void => {
+            const type = closure.type as Extract<Type, { kind: "function" }>;
+            const callArguments: Argument[] = type.parameters.map((_, index) => ({ moved: false, value: { kind: "literal", value: (seed + index) % 10 } }));
+            pushCallResult({ kind: "call", callee: closure.name, arguments: callArguments, id: 0 }, type.result, false);
+        };
+        const writer = declareWriter(first.place, operation.first % 3 !== 0);
+        // With one leaf only, a second closure shares it, so it comes only in the rejected mode.
+        const secondKind = others.length === 0 && !isShared ? 3 : operation.first % 4;
+        let partner: Binding | null = null;
+        if (secondKind <= 1) {
+            partner = declareWriter(second.place, secondKind === 0);
+        } else if (secondKind === 2) {
+            partner = declareClosure({ kind: "closure", moves: [], parameters: [], body: [], result: { kind: "place", place: second.place }, line: 0, endLine: 0 }, intType);
+        }
+        callClosure(writer, operation.second);
+        if (partner) {
+            callClosure(partner, operation.third);
+        }
+        if (mode <= 5 && third) {
+            if (roll(50)) {
+                assignSimpleValue(third, operation.second);
+            } else {
+                readPlace(third);
+            }
+        } else if (mode === 6) {
+            readPlace(first);
+        } else if (mode >= 7 && mode <= 10 && holder?.mutable) {
+            const holderType = holder.type as Extract<Type, { kind: "reference" }>;
+            const fresh = buildSimpleValue(holderType.target, operation.second);
+            if (fresh) {
+                const target = declare(true, fresh, holderType.target);
+                pushStatement({ kind: "assign", target: nameOf(holder.name), value: { kind: "borrow", access: "write", place: nameOf(target.name) }, line: 0 });
+            }
+        } else if (mode >= 7 && mode <= 10 && root) {
+            assignSimpleValue({ place: nameOf(root.name), type: root.type, writable: true }, operation.second);
+        }
+        callClosure(writer, operation.third + 1);
+        if (partner && roll(50)) {
+            callClosure(partner, operation.first);
+        }
+        readPlace(first);
+    };
+
     // A recursive function starts with its base case, then calls itself.
     if (body.self) {
         emitExit("return", true, seed);
@@ -1315,6 +1630,14 @@ function buildStatements(
         }
         if (closureDepth === 0 && features.recursion && operation.extra >= 46 && operation.extra < 56) {
             applyRecursionOperation(operation, mutable);
+            continue;
+        }
+        if (closureDepth === 0 && features.fieldResults && operation.extra >= 56 && operation.extra < 62) {
+            applyFieldResultOperation(operation);
+            continue;
+        }
+        if (closureDepth === 0 && features.placeClosures && operation.extra >= 62 && operation.extra < 68) {
+            applyPlaceClosureOperation(operation, mutable);
             continue;
         }
         switch (operation.kind) {
@@ -1348,17 +1671,7 @@ function buildStatements(
                     line: 0,
                     endLine: 0,
                 };
-                const outerNames = new Set(outerBindings.map((binding) => binding.name));
-                const captures = findCaptures(
-                    closure,
-                    (name) => outerNames.has(name),
-                    (name) => {
-                        const type = outerBindings.find((binding) => binding.name === name)?.type;
-
-                        return (type?.kind === "function" && type.writes) || (type?.kind === "reference" && type.access === "write" && type.target.kind === "function");
-                    },
-                );
-                const writes = [...captures.values()].some((mode) => mode === "write");
+                const writes = listCaptureModes(closure, outerBindings, features.capturesPlaces).some((mode) => mode === "write");
                 declare(true, closure, { kind: "function", parameters: parameters.map((parameter) => parameter.type), result: built.result ? resultType : { kind: "unit" }, writes, owns: closure.moves.length > 0 });
                 break;
             }
@@ -1680,6 +1993,9 @@ function chooseFeatures(seeds: FeatureSeeds, options: ProgramOptions): Features 
         errors: options.slices >= 11 && seeds.errors < 25,
         unions: options.slices >= 12 && seeds.unions < 25,
         recursion: options.slices >= 13 && seeds.recursion < 25,
+        fieldResults: options.slices >= 14 && seeds.fieldResults < 25,
+        placeClosures: options.slices >= 15 && seeds.placeClosures < 25,
+        capturesPlaces: options.slices >= 15,
     };
 }
 
@@ -1699,11 +2015,14 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
               (template) => (!template.fallible || features.errors) && (allowsArenas || !mentionsArena(template)) && (!brokenRecursiveFunctions.has(template.name) || template.name === brokenRecursiveFunction),
           )
         : [];
+    // Some programs with slice 14 calls also get the function that returns the field its arrow does not name.
+    const brokenFieldResultFunction = seeds.fieldResults === 1 ? "p9" : null;
+    const fieldResultFunctions = features.fieldResults ? listFieldResultTemplates().filter((template) => !brokenFieldResultFunctions.has(template.name) || template.name === brokenFieldResultFunction) : [];
     const functions: FunctionDeclaration[] = [...generics];
     for (const [index, plan] of plans.entries()) {
-        functions.push(buildFunction(plan, index, { functions: [...functions], arenaFunctions, recursiveFunctions, nameSource, features }));
+        functions.push(buildFunction(plan, index, { functions: [...functions], arenaFunctions, recursiveFunctions, fieldResultFunctions, nameSource, features }));
     }
-    const built = buildStatements(operations, [], { functions, arenaFunctions, recursiveFunctions, nameSource, features }, choices.length + operations.length, 0, null, {
+    const built = buildStatements(operations, [], { functions, arenaFunctions, recursiveFunctions, fieldResultFunctions, nameSource, features }, choices.length + operations.length, 0, null, {
         kind: "program",
         fallible: features.errors,
         self: null,
@@ -1712,7 +2031,7 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
     const source = formatProgram({
         explicitFrees: features.explicitFrees,
         structures: [...literalStructures, ...(features.arenas ? [treeStructure] : []), ...(features.unions ? unionStructures : [])],
-        functions: [...generics, ...arenaFunctions, ...recursiveFunctions, ...functions.slice(generics.length)],
+        functions: [...generics, ...arenaFunctions, ...recursiveFunctions, ...fieldResultFunctions, ...functions.slice(generics.length)],
         body: built.statements,
     });
 
@@ -1750,6 +2069,8 @@ const featureSeedsArbitrary = fc.record({
     errors: fc.noBias(fc.nat({ max: 99 })),
     unions: fc.noBias(fc.nat({ max: 99 })),
     recursion: fc.noBias(fc.nat({ max: 99 })),
+    fieldResults: fc.noBias(fc.nat({ max: 99 })),
+    placeClosures: fc.noBias(fc.nat({ max: 99 })),
 });
 
 // `arenas: false` leaves out every slice 10 feature. `slices` leaves out the features of every later slice.

@@ -716,6 +716,58 @@ describe("interpreter", () => {
             ]);
         });
     });
+
+    describe("closures capture places", () => {
+        const statsLines = ["item Stats = structure { hits: int; misses: int; };", "var stats = Stats { hits = 0, misses = 0 };"];
+
+        it("reports no violations and changes both fields when two closures that write different fields of one structure are called in turn", () => {
+            const lines = [
+                ...statsLines,
+                "var countHit = () => { stats.hits = stats.hits + 1; };",
+                "var countMiss = () => { stats.misses = stats.misses + 1; };",
+                "countHit();",
+                "countMiss();",
+                "countHit();",
+                "val hits = stats.hits;",
+                "val misses = stats.misses;",
+            ];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["hits", 2], ["misses", 1]]));
+        });
+
+        it("reports no violations and changes the target when a closure writes through a captured write reference held by a val", () => {
+            const lines = ["var total = 0;", "val counter = &total;", "var add = (n: int) => { counter.* = counter.* + n; };", "add(2);", "add(3);", "val after = counter.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["total", 5], ["after", 5]]));
+        });
+
+        it("writes the old target when a closure that captured a dereferenced reference is called after the reference got a new target", () => {
+            const lines = ["var first = 0;", "var second = 0;", "var counter = &first;", "var bump = () => { counter.* = counter.* + 1; };", "counter = &second;", "bump();", "bump();"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["first", 2], ["second", 0]]));
+        });
+
+        it("reports a shared write when a closure captures a field for writing while a read reference to that field is still used", () => {
+            const lines = [...statsLines, "val seen = *stats.hits;", "var countHit = () => {", "    stats.hits = stats.hits + 1;", "};", "countHit();", "val before = seen.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "shared-write", line: 4, message: "line 4: writes 'stats.hits' while the read reference to 'stats.hits' from line 3 is still used" },
+                { kind: "shared-write", line: 5, message: "line 5: writes 'stats.hits' while the read reference to 'stats.hits' from line 3 is still used" },
+            ]);
+        });
+    });
+
     describe("generics", () => {
         const firstLines = ["item first<T: Copyable>(items: []T): T -> items[_].* = {", "    return items[0];", "};"];
 

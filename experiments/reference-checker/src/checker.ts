@@ -1,11 +1,14 @@
 import { formatType, getRootName, isSameType, substituteType, type Expression, type FunctionDeclaration, type Place, type Program, type Statement, type Type } from "./ast.ts";
-import { checkTypes, findCaptures, getFieldType, isMovingType, listReferencePaths, mustConsume, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
+import { findCapturedPlaces } from "./captures.ts";
+import { checkTypes, getFieldType, isMovingType, listReferencePaths, mustConsume, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
 
 export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10" | "R21" | "R22" | "R33" | "R37" | "R38" | "R39" | "R40" | "R41" | "R42" | "R43" | "R44";
 
 export type CheckResult = { accepted: true } | { accepted: false; rule: Rule; line: number; message: string };
 
-type LoanKind = "shared" | "unique";
+// R52: a `keep` loan only keeps a holder in use (R7). It conflicts with no access and no free. A call result holds it on
+// the holders its arguments were reached through: it does not point into them, but it keeps their loans in use.
+type LoanKind = "shared" | "unique" | "keep";
 type Loan = { kind: LoanKind; cell: string };
 // A name that holds a reference: where it may point, the loans it holds, and the holders it was reached through.
 type Holder = { targets: Set<string>; loans: Loan[]; parents: Set<string> };
@@ -35,7 +38,8 @@ type Node =
     | { kind: "parameterCheck"; line: number; successors: number[] };
 
 // What a node needs to know beyond its state. `declaration` is the function whose body is checked, if any.
-// `captures` is set while a closure body is checked: the outer names it captures.
+// `captures` is set while a closure body is checked: the outer names that its captured places start at (R53).
+// `capturedCells` are the cells of the captured places in the body, such as `counter.*` or `boxed.box`.
 // `arenaSites` has the type of every new place in an arena: `#<id>` for a `create` site, `#c<id>` for a call with a `new` arrow.
 type Environment = {
     names: Map<string, NameInfo>;
@@ -44,7 +48,8 @@ type Environment = {
     arenaSites: Map<string, Type>;
     explicitFrees: boolean;
     declaration: FunctionDeclaration | null;
-    captures?: Map<string, CaptureMode>;
+    captures?: Set<string>;
+    capturedCells?: string[];
 };
 
 type Mode = "propagate" | "record" | "check";
@@ -508,7 +513,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const exempt = new Set([...via, ...collectAncestors(via), ...[...via].flatMap(listArenaSources)]);
         for (const temporary of temporaries) {
             for (const loan of temporary.loans) {
-                if (!isOverlapping(loan.cell, cell)) {
+                if (loan.kind === "keep" || !isOverlapping(loan.cell, cell)) {
                     continue;
                 }
                 if (loan.kind === "unique") {
@@ -524,7 +529,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 continue;
             }
             for (const loan of holder.loans) {
-                if (!isOverlapping(loan.cell, cell)) {
+                if (loan.kind === "keep" || !isOverlapping(loan.cell, cell)) {
                     continue;
                 }
                 if (loan.kind === "unique") {
@@ -1103,8 +1108,10 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         return current;
     };
 
-    // The loans of an argument that are not on its own targets: the loans on the holders it was reached through.
-    const listPathLoans = (value: Value): Loan[] => [...value.values()].flatMap((holder) => holder.loans.filter((loan) => !holder.targets.has(loan.cell)));
+    // R52: the holders an argument was reached through, as `keep` loans. Its own loans end with the call. A reference that
+    // survives the call points where an arrow says, and only keeps these holders in use (R7).
+    const listPathKeeps = (value: Value): Loan[] =>
+        [...value.values()].flatMap((holder) => holder.loans.filter((loan) => !holder.targets.has(loan.cell)).map((loan) => ({ kind: "keep" as const, cell: loan.cell })));
 
     const listParents = (value: Value): string[] => [...value.values()].flatMap((holder) => [...holder.parents]);
 
@@ -1181,26 +1188,34 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         return result;
     };
 
-    // Creating a closure borrows every capture once, or moves it in. The closure holds these loans at `closure.name`.
+    // R53: creating a closure borrows every captured place once, like `*path` or `&path`, or moves a `[^name]` in.
+    // The path is resolved here, once: the closure points at the cells it reaches now. Like a call result (R52), it holds
+    // only `keep` loans on the holders it was reached through, because it never follows them again.
+    // The closure holds these loans at `closure.<path>`, with `/` for `.`, so that the key stays inside the closure's value.
     const evaluateClosure = (expression: Extract<Expression, { kind: "closure" }>): Value => {
         const captures = findClosureCaptures(environment, expression);
         const value: Value = new Map();
-        for (const [name, mode] of captures) {
-            const place: Place = { kind: "name", name };
+        for (const [path, mode] of captures) {
             if (mode === "move") {
-                for (const [relative, holder] of evaluateExpression({ kind: "place", place })) {
-                    value.set(relative === "" ? name : `${name}.${relative}`, holder);
+                for (const [relative, holder] of evaluateExpression({ kind: "place", place: { kind: "name", name: path } })) {
+                    value.set(relative === "" ? path : `${path}.${relative}`, holder);
                     holdTemporary(holder);
                 }
                 continue;
             }
+            const place = parseCapturedPath(path);
             requireNotConsumed(place);
             if (mode === "write" && !isWritablePlace(place)) {
-                reject("R2", `the closure writes '${name}', which is a val`);
+                reject("R2", `the closure writes '${path}', which is a val, a field of a val, or behind a read reference`);
             }
-            accessCell(name, mode, new Set());
-            const holder: Holder = { targets: new Set([name]), loans: [{ kind: mode === "write" ? "unique" : "shared", cell: name }], parents: new Set() };
-            value.set(name, holder);
+            const resolved = resolvePlace(place, mode);
+            for (const cell of resolved.cells) {
+                accessCell(cell, mode, resolved.via);
+            }
+            const kind: LoanKind = mode === "write" ? "unique" : "shared";
+            const loans: Loan[] = [...[...resolved.cells].map((cell) => ({ kind, cell })), ...resolved.holders.map((cell) => ({ kind: "keep" as const, cell }))];
+            const holder: Holder = { targets: new Set(resolved.cells), loans, parents: new Set(resolved.holders) };
+            value.set(path.replaceAll(".", "/"), holder);
             holdTemporary(holder);
         }
 
@@ -1217,6 +1232,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const declaredTypes = new Map(callee.parameters.map((parameter) => [parameter.name, parameter.type]));
         const parameterTypes = new Map(callee.parameters.map((parameter) => [parameter.name, substituteType(parameter.type, typeArguments)]));
         const resultType = substituteType(callee.resultType, typeArguments);
+        // R52: the borrows of the arguments end when the call returns. Until then they are held like a value under construction.
+        const temporariesBeforeArguments = temporaries.length;
         const argumentValues = new Map<string, Value>();
         for (const [index, argument] of expression.arguments.entries()) {
             const value = evaluateExpression(argument.value);
@@ -1235,7 +1252,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                     cells.add(cell);
                 }
                 const argumentValue = argumentValues.get(getRoot(path)) as Value;
-                loans.push(...listPathLoans(argumentValue));
+                loans.push(...listPathKeeps(argumentValue));
                 for (const parent of listParents(argumentValue)) {
                     parents.add(parent);
                 }
@@ -1289,6 +1306,10 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             const kind = getAccessAt(resultType, relative);
             result.set(relative, { targets: contribution.cells, loans: [...[...contribution.cells].map((cell) => ({ kind, cell })), ...contribution.loans], parents: contribution.parents });
         }
+        temporaries.splice(temporariesBeforeArguments);
+        if (isChecking) {
+            inUse = computeNamesInUse();
+        }
 
         return result;
     };
@@ -1314,7 +1335,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 if (node.names.includes(getRoot(holderKey)) || !inUse.has(holderKey)) {
                     continue;
                 }
-                const loan = holder.loans.find((candidate) => node.names.some((freedName) => isWithinInline(candidate.cell, freedName)));
+                const loan = holder.loans.find((candidate) => candidate.kind !== "keep" && node.names.some((freedName) => isWithinInline(candidate.cell, freedName)));
                 if (loan) {
                     throw new Rejection("R10", context.findNextUseLine(holderKey), `'${holderKey}' points into '${loan.cell}', which is freed at the end of its block`);
                 }
@@ -1357,8 +1378,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const declaration = environment.declaration as FunctionDeclaration;
         for (const [relative, holder] of value) {
             const arrows = declaration.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`));
-            // A closure's result may point into its captures.
-            const allowed = [...arrows.filter((arrow) => !arrow.fresh).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]), ...(environment.captures?.keys() ?? [])];
+            // A closure's result may point into its captured places.
+            const allowed = [...arrows.filter((arrow) => !arrow.fresh).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]), ...(environment.capturedCells ?? [])];
             // R44: under a `new` arrow, the result may point into the places that this body created in the arena: `arena.#<id>`.
             const arenas = arrows.filter((arrow) => arrow.fresh).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]);
             const isCreatedPlace = (candidate: string): boolean =>
@@ -1557,7 +1578,39 @@ function findClosureCaptures(environment: Environment, closure: Extract<Expressi
         return (type?.kind === "function" && type.writes) || (type?.kind === "reference" && type.access === "write" && type.target.kind === "function");
     };
 
-    return findCaptures(closure, isOuter, writesWhenCalled);
+    return findCapturedPlaces(closure, isOuter, writesWhenCalled);
+}
+
+// A captured path such as `stats.hits` or `counter.*` as a place. `*` follows a reference or enters a box.
+function parseCapturedPath(path: string): Place {
+    const [root, ...segments] = path.split(".");
+    let place: Place = { kind: "name", name: root as string };
+    for (const segment of segments) {
+        place = segment === "*" ? { kind: "dereference", of: place } : { kind: "field", of: place, field: segment };
+    }
+
+    return place;
+}
+
+// The cell of a captured path in the closure body, where its root stands for an unknown outer value: `*` on a box is `box`.
+function findCapturedCell(environment: Environment, path: string): string {
+    const [root, ...segments] = path.split(".");
+    let type = (environment.names.get(root as string) as NameInfo).type;
+    let cell = root as string;
+    for (const segment of segments) {
+        if (segment === "*" && type.kind === "box") {
+            type = type.target;
+            cell = `${cell}.box`;
+        } else if (segment === "*") {
+            type = type.kind === "reference" ? type.target : { kind: "unit" };
+            cell = `${cell}.*`;
+        } else {
+            type = getFieldType(type, segment, environment.structures) ?? { kind: "unit" };
+            cell = `${cell}.${segment}`;
+        }
+    }
+
+    return cell;
 }
 
 // Finds every closure literal, also inside function bodies and other closures.
@@ -1675,9 +1728,12 @@ function collectClosures(program: Program): Extract<Expression, { kind: "closure
     return closures;
 }
 
-// A closure body is checked like a function body. Its captures stand for unknown outer places, like parameters.
+// R53: a closure body is checked like a function body. Each captured path stands for an unknown outer place, like a
+// parameter: the root of the path is a parameter of its declared type, and the body reaches the place through it.
+// The body reaches nothing else of the root, because `findCapturedPlaces` lists every place it uses.
 function checkClosure(environment: Environment, closure: Extract<Expression, { kind: "closure" }>): CheckResult {
-    const captures = findClosureCaptures(environment, closure);
+    const capturedPaths = [...findClosureCaptures(environment, closure).keys()];
+    const captures = new Set(capturedPaths.map(getRoot));
     const declaration: FunctionDeclaration = {
         name: `the closure on line ${closure.line}`,
         typeParameters: [],
@@ -1691,10 +1747,10 @@ function checkClosure(environment: Environment, closure: Extract<Expression, { k
         resultLine: closure.endLine,
         endLine: closure.endLine,
     };
-    const closureEnvironment: Environment = { ...environment, declaration, captures };
+    const closureEnvironment: Environment = { ...environment, declaration, captures, capturedCells: capturedPaths.map((path) => findCapturedCell(environment, path)) };
     const capturedParameters: FunctionDeclaration = {
         ...declaration,
-        parameters: [...declaration.parameters, ...[...captures.keys()].map((name) => ({ name, owned: false, type: (environment.names.get(name) as NameInfo).type, arrows: [] }))],
+        parameters: [...declaration.parameters, ...[...captures].map((name) => ({ name, owned: false, type: (environment.names.get(name) as NameInfo).type, arrows: [] }))],
     };
 
     // A closure parameter is passed by value without '^', so the closure body owns it. A capture is not owned by the body.

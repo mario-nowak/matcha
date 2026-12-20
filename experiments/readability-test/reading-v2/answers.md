@@ -715,3 +715,18 @@ Each probe copies the program up to and including the `// MARK` line (Matcha lin
 | `frame` | `frame = Segment { from = Point { x = 1, y = 1 }, to = Point { x = 2, y = 2 } };` | accepted | `frame = Segment { from: Point { x: 1, y: 1 }, to: Point { x: 2, y: 2 } };` | accepted | - |
 
 Result: Both languages agree. After the loop, `focus` points into `road` (no iteration, or the `else` path) or into `rail`. `frame` is the window argument, which does not flow into the result. After the `// MARK` line, `focus` gets a new value that points into `rail` only, so the later writes to `road` are fine.
+
+## Update after slices 14 and 15 of the prototype (2026-12-20)
+
+The prototype changed twice after round 2. Slice 14: a call's result keeps in use only what its arrows name, so a reborrow such as `&keeper.*` ends with the call. Slice 15: closures capture places, not whole names. The Matcha key changes in two pairs. The Rust key does not change. `probes/results.json` holds the new probe results.
+
+| Pair | Question | Before | After |
+|---|---|---|---|
+| 09 | 1. Accepted? | no | **yes** (`keeper.*.total = tally;` is now allowed while `held` is used) |
+| 09 | 2. First error line | 27 | **-** |
+| 08 | 3. Places | `low`, `high`, `bound` | **`low`, `high`** (the closure now captures the place behind `bound`, not the name) |
+
+So pair 09 now has different verdicts: Matcha accepts it, Rust rejects it on line 30.
+
+Question 3 of pair 09 stays `depot` (both fields) in Matcha. A direct write to `depot.total` still conflicts, but with `keeper`, which is used later. A write through `keeper` (line 27) no longer conflicts with `held`.
+

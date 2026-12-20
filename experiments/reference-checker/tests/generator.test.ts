@@ -45,6 +45,48 @@ describe("generator", () => {
         }
     });
 
+    it("uses no field result calls and no closures over places when sampling random programs and slices is 13", () => {
+        fc.assert(
+            fc.property(createProgramArbitrary({ arenas: true, slices: 13 }), ({ source }) => {
+                expect(source).not.toMatch(/\bitem p\d\(|=> \{ (v\d+(?:\.[\w*]+)*) = \1 \+ /);
+            }),
+            { numRuns: 500 },
+        );
+    });
+
+    it("uses no closures over places when sampling random programs and slices is 14", () => {
+        fc.assert(
+            fc.property(createProgramArbitrary({ arenas: true, slices: 14 }), ({ source }) => {
+                expect(source).not.toMatch(/=> \{ (v\d+(?:\.[\w*]+)*) = \1 \+ /);
+            }),
+            { numRuns: 500 },
+        );
+    });
+
+    it("uses field result calls and closures over places when sampling random programs", () => {
+        const sources = fc.sample(createProgramArbitrary({ arenas: true, slices: 15 }), { numRuns: 1000, seed: 1 }).map(({ source }) => source);
+        const patterns = [
+            // A reborrow argument, then a write to another field of the same value, then a use of the result.
+            /val (v\d+) = p0\(&(v\d+)\.\*\);\n\s*\2\.\*\.y = \d;\n\s*(?:val v\d+ = )?\1\.\*/,
+            // A direct argument.
+            /= p\d\(&v\d+[,)]/,
+            // A new target for the reference that the argument went through.
+            /= p\d\(&(v\d+)\.\*[,)][\s\S]*?\n\s*\1 = &v\d+;/,
+            // A closure that writes through a captured `val` write reference.
+            /val (v\d+) = &v\d+;\n\s*var v\d+ = \(v\d+: int\) => \{ \1\.\* = \1\.\* \+ v\d+; \};/,
+            // Closures over different fields of one structure.
+            /=> \{ (v\d+)\.x = \1\.x \+ [^\n]*\n\s*var v\d+ = \(\w*:? ?\w*\) => \{ \1\.y = \1\.y \+ /,
+            // A closure that reads a field while another one writes a different field.
+            /=> \{ (v\d+)\.x = \1\.x \+ [^\n]*\n\s*val v\d+ = \(\) => \1\.y;/,
+            // A closure over a path, a new value for the root name, then a later call.
+            /var (v\d+) = &v\d+;\n\s*var (v\d+) = \(\w*:? ?\w*\) => \{ \1\.\*[.\w]* = [^\n]*\n(?:[^\n]*\n)*?\s*\1 = &v\d+;\n\s*\2\(\d?\);/,
+        ];
+
+        for (const pattern of patterns) {
+            expect(sources.some((source) => pattern.test(source))).toBe(true);
+        }
+    });
+
     it("uses no arena when sampling random programs and arenas are off", () => {
         fc.assert(
             fc.property(createProgramArbitrary({ arenas: false }), ({ source }) => {

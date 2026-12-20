@@ -34,3 +34,23 @@ In these cases, the readers read the arrow the way it is written, and the checke
 - The smaller Matcha model answered `none` in pair 12 (the key is `road`, `rail`).
 - The smaller Rust model took pair 08 as an error, missed two places in pair 02, added one in pair 10, and also answered `none` in pair 12.
 - Rust's shared lifetimes (one `'a` for a whole structure) cost the smaller Rust model points, but not the two larger Rust readers. Both larger readers knew the rule and listed the extra places on purpose.
+
+## Scores after slices 14 and 15 (2026-12-20)
+
+The readers' answers stay the same. Only the Matcha key changes, as `answers.md` explains.
+
+| Reader | Before | After | Change |
+|---|---|---|---|
+| Matcha A | 30 | 31 | +2 for pair 09 (questions 1 and 2), −1 for pair 08 (question 3) |
+| Matcha B | 31 | 32 | the same |
+| Matcha, smaller model | 30 | 31 | the same |
+| Rust A, B, smaller model | 36, 34, 30 | unchanged | – |
+
+The averages are now 31.3 for Matcha and 33.3 for Rust.
+
+**What slice 14 fixed.** All three Matcha readers took pair 09 as accepted. The checker now agrees with them.
+
+**What it did not fix.** In pairs 01, 07 and 09, the readers still named only the field the arrow names, for example `ship.velocity`. But the original write reference (`pilot = &ship`, `keeper = &depot`) is still used later, and it locks the whole value. That is true in Rust too, and the Rust readers saw it. This miss is not about arrows. It is about an outer write reference that stays in use.
+
+**What slice 15 changed against the readers.** In pair 08, the readers had named `bound`, which was right under the old capture rule. Under the new rule the closure no longer locks `bound`.
+

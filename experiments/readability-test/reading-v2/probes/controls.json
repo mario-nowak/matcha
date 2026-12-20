@@ -39,7 +39,6 @@
  "08|low|rs": "rustc: accepted",
  "08|high|mt": "checker: accepted",
  "08|high|rs": "rustc: accepted",
- "08|bound|mt": "checker: accepted",
  "09|depot.counts|mt": "checker: accepted",
  "09|depot.counts|rs": "rustc: accepted",
  "09|depot.total|mt": "checker: accepted",

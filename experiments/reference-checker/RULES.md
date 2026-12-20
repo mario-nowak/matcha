@@ -262,3 +262,83 @@ A function may call itself. Nothing in the syntax changes.
 ### Decisions
 
 1. No change to the checker was needed. The type pass knows every function before it checks a body, so a body can call its own function.
+
+## Slice 14: precise results of calls
+
+### The language of slice 14
+
+No new syntax. A call returns a reference, and the reference points where it points. Only the checker changes.
+
+### Rules
+
+- **R52. A call's result holds only what its arrows name.**
+  - A borrow passed to a call ends when the call returns. That includes a reborrow such as `&keeper.*`.
+  - Afterwards, the result keeps in use only the places that its arrows resolve to (R21, R24). It also keeps the holders it was reached through in use (R7), but it holds no lock on them.
+  - References that the callee stored through parameter arrows (R22) follow the same rule. They belong to the places they were stored in, not to the result.
+  - The call itself still reads everything the arguments reach (R23). The arguments still need their accesses until the call returns (R8, R9).
+  - Example. `reserve(stock: &Stock, amount: int): &int -> stock.*.counts`, called as `val held = reserve(&keeper.*, 3);`, keeps `depot.counts` in use, but not `depot.total`. So `keeper.*.total = 5;` is allowed while `held` is still used. `keeper.*.counts` and `*keeper.*` are rejected (R9). `depot.total = 5;` is rejected too: `held` keeps `keeper` in use, and `keeper` is a write reference to all of `depot`.
+
+### Decisions
+
+1. The checker records the link from a result to a holder as a `keep` loan. A `keep` loan keeps the holder in use (R7), so the holder's own loans stay in use. It conflicts with no access and no free. So R13 still makes `keeper.*.total = 5` a write to `keeper`, but no loan on `keeper` conflicts with it.
+2. The borrows of the arguments are held until the call returns, like a value under construction (R19). A later argument of the same call still conflicts with them. A later argument of an outer call does not: `pair(reserve(&keeper.*, 3), *keeper.*.total)` is accepted, and `pair(reserve(&keeper.*, 3), *keeper.*.count)` is rejected (R9).
+3. The holders that a result keeps in use come from the whole argument that an arrow names, not only from the path to the named field. Holders that an arrow follows inside the argument's targets, such as `-> values[_].*`, are not kept, as before.
+4. While the result is in use, a holder it was reached through can get a new value, be moved, or end with its block. The result does not point at the holder, so nothing breaks. A name that the holder was moved into still conflicts with the result's own loans.
+
+### Why R52 is sound
+
+1. After a call returns, a reference from the call survives in two ways only: in the result, or stored behind a write reference parameter. The parameters and locals of the callee end with the call, and an argument passed with `^` is consumed by the callee (R37). So no run-time reference is left of an argument borrow such as `&keeper.*`, and its loans can end. References that the caller still holds keep their own loans.
+2. R21 checks in the body that every reference in the result points within a place that a result arrow names. R22 checks the same for every reference that the body stores behind a write reference parameter. The checker resolves those arrows with the targets of the arguments. So every surviving reference points within the targets of its holder, and the holder has a loan on each target with the kind of the reference (shared or unique).
+3. These loans alone protect the targets. Every other access to an overlapping place conflicts with them (R8, R9, R12), unless it goes through the surviving reference itself or through a reference derived from it. A name that a reborrowed holder was moved or copied into still conflicts, because it is neither.
+4. The holders on the path need no lock. The result points past them, and following the result reads only the result. A holder matters only through its own loans, for example `keeper` on all of `depot`, and those stay in use through the `keep` loan (R7). This is as strict as before for every access that does not go through the holder.
+5. An access through the result does not conflict with the loans of a holder it was reached through, as before. That is right: the result was derived from that holder, so the holder's lock is against other names only.
+6. A write reference passed by value, as in `put(&shelf, writer)`, is moved into the call (R3), so `writer` cannot be used again (R4). If the callee stores it behind `&shelf` with the arrow `-> value.*`, the holder `shelf.slot` gets a unique loan on the target of `writer`. The write lock moves from `writer` to `shelf.slot`, and no second write reference appears. A reborrow `&writer.*` instead keeps `writer`, but `shelf.slot` has a unique loan on the same target, so `writer.* = 5` is rejected while `shelf` is in use (R9).
+7. A generic result of type `T`, where `T` is a reference at the call, gets the loan kind of the type that the call gives `T`. R36 resolves `.*` on `T` with the declared signature, so `pass(^writer)` with `T = &int` gives a unique loan on the target of `writer`. A value that the callee stores into a `&List<T>` gets the same kind of loan at `list._`.
+
+### Left out
+
+- A direct borrow such as `&keeper.*.count` still locks `keeper` with its own access kind. So `keeper.*.total = 5` is rejected while it is in use, although the same borrow through a call is allowed. R52 could apply to direct borrows too.
+- A call through a closure is unchanged. Slice 15 changes closures.
+- A result still keeps its holders in use. Without that, the case in `experiments/readability-test/reading-v2/answers.md` ("Found while building the programs") would be accepted: `first(items(planner.*.stops))` keeps `planner` in use, so `append(route.stops, *harbor)` is rejected while the result is used. Point 4 above suggests that this is sound too, but the prototype does not test it.
+
+## Slice 15: closures capture places
+
+### The language of slice 15
+
+No new syntax. A closure captures the places it uses, not whole names.
+
+1. `findCapturedPlaces` in `src/captures.ts` gives each captured path and its mode, such as `{ "counter.*": "write" }` for `(n: int) => { counter.* = counter.* + n; }`.
+2. A path is a name followed by fields and `*`. `*` follows a reference or enters a box. An index ends a path: `values[0]` captures `values`.
+3. A path inside another captured path is left out, and the outer path gets the stronger mode. `[^name]` still moves the whole name in.
+4. The closure resolves each path once, when it is created. A closure over `counter.*` points at the old target of `counter`, also after `counter` gets a new value.
+
+### Rules
+
+- **R53. Closures capture places.** This replaces the name rule of R31. The rest of R31 stays.
+  - A closure captures each path that `findCapturedPlaces` returns.
+  - Creating the closure borrows each path like `*path` or `&path`. So R2 applies: `&counter.*` is allowed when `counter` is a write reference, even a `val`.
+  - The closure holds those loans until its last use, as before. Like a call result (R52), it holds only `keep` loans on the holders it was reached through.
+  - In the closure body, each captured path stands for an unknown outer place, as a parameter does. R33 still applies: the body cannot move a captured value out, and cannot store a new reference into a captured place.
+  - A call through a closure reads everything its captured places reach (R34).
+  - Two closures with disjoint paths, such as `stats.hits` and `stats.misses`, do not conflict. Two closures that write the same path conflict (R9).
+  - Example. After `var bump = () => { counter.* = counter.* + 1; };`, the code may give `counter` a new target and still call `bump`. A write to the old target is rejected while `bump` is still called (R9). So is a new value for `stats` while a closure over `stats.hits` is still called.
+
+### Decisions
+
+1. The checker stores the loans of a captured path at `closure.<path>`, with `/` for `.`, such as `bump.counter/*`. The key must not contain a `*` segment, or the loans would not count as part of the closure's value.
+2. In the closure body, the root of each captured path is a parameter of its declared type, as in slice 7. The body reaches a captured place through that parameter, for example `counter.*` through the unknown holder `counter`. The body reaches nothing else of the root, because `findCapturedPlaces` lists every place that the body uses.
+3. The result of a closure may point into its captured places only. `*` on a box is the cell `box` there, as everywhere in the checker.
+4. The type pass uses the same captured paths for the `writes` flag of a closure type. So a closure that writes only through `counter.*` writes, and a call needs a `var` or a write reference (R32).
+5. In the checker and in the type pass, a call of a name that holds a write reference to a writing closure counts as a write to that name. Before this slice, the type pass counted it as a read. The interpreter still counts it as a read, so the checker is stricter there, but not unsound.
+
+### Why R53 is sound
+
+1. At run time, a closure holds one reference for each captured path, resolved when it is created. That is the same as a structure value built from the borrows `*path` and `&path`. The checker builds the same loans, and holds them for the closure's lifetime (R7), as for any value with references inside.
+2. The holders on a path need no lock, for the reason of R52: the closure points past them and never follows them again. A holder matters only through its own loans, and the `keep` loan keeps those in use. So the holder can get a new target while the closure is used.
+3. Two captured paths of one closure are borrowed while the closure is under construction (R19). If they overlap and one writes, the second borrow conflicts with the first.
+4. The body cannot reach the root by another way. Every place it uses lies inside a captured path. So the body sees each captured place as one unknown place, and the two sides of the closure agree on what it touches.
+
+### Left out
+
+- A direct borrow such as `&counter.*` still locks `counter` with its own access kind, as noted for R52. A closure over `counter.*` does not.
+- A closure cannot capture a place behind an index. `values[0]` captures all of `values`, because the checker cannot tell indexes apart.
