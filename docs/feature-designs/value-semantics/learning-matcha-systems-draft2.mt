@@ -40,6 +40,8 @@ origin_writer.*.x = 7;         // Writes to `origin`.
 // - A live `*` reference: the place can be read, but not written. Many readers are fine.
 // - A live `&` reference: the place cannot be read or written through any other name.
 // Other places stay free: a reference to `line.from` does not block `line.to`.
+// "In use" lasts until the last read of the reference's value: also later in the same statement,
+// and also through other references, such as a reference to the reference.
 var cursor = Point { x = 0, y = 0 };
 val cursor_reader = *cursor;
 // cursor.x = 1;                   // error: `cursor_reader` is still in use
@@ -138,9 +140,11 @@ item Selection = structure {
 item select(selection: &Selection { target -> point.* }, point: *Point): unit = { selection.*.target = point; };
 var selection = Selection { target = *left };
 select(&selection, *right);
-// right.x = 4;                    // error: `selection.target` points into `right` now
-left.x = 4;                        // OK: `selection.target` no longer points into `left`.
-val selected_x = selection.target.*.x; // The last use of `selection`. `right` is free again.
+// right.x = 4;                    // error: `selection.target` may point into `right` now
+// left.x = 4;                     // error: `selection.target` may still point into `left`
+val selected_x = selection.target.*.x; // The last use of `selection`. `left` and `right` are free again.
+// An arrow says where the field may point after the call. It adds a target and never replaces one,
+// because the body may store on some paths only. (Changed on 2026-12-20, see the prototype's FINDINGS.md.)
 // `append` on a `List` of references has the same form.
 
 // The arguments of one call follow the same rule: a place passed with `&` cannot be passed a second time.
@@ -148,6 +152,9 @@ item copyX(target: &Point, source: *Point): unit = { target.*.x = source.*.x; };
 copyX(&left, *right);              // OK: two different places.
 // copyX(&left, *left);            // error: `left` is passed with `&` and with `*` in one call
 getRightmost(*left, *left);        // OK: many readers are fine.
+// The references inside a value that is still being built are in use until the statement ends,
+// so `Lever { handle = &target, spare = target }` is an error too.
+// A call may read everything its arguments reach, so a call counts as a use of all of it.
 
 // Passing a `&` reference moves it. To keep it, pass a new reference to its target: `&writer.*`.
 val left_writer = &left;
@@ -266,6 +273,7 @@ addToTotal(1);                     // The last use. `total` is free again.
 val countSquareCorners = [^square] () => countCorners(*square); // The closure owns `square` now.
 // countCorners(*square);          // error: `square` was moved into `countSquareCorners`
 // A closure that owns something, or captures a `&`, is moving too: an assignment moves it.
+// A closure body cannot move a captured value out. That would need closures that can be called only once.
 
 // A function sees only the closure's type. The sign on the parameter says what it may do with the closure:
 // `*` calls closures that only read, `&` also calls closures that write, `^` owns it and may call it once.
@@ -345,6 +353,8 @@ item swap<T>(first: &T -> second.*.*, second: &T -> first.*.*): unit = ...;
 // 1. Matcha needs unsafe code anyway (allocators, C interop).
 // 2. So `Box` and `List` are library code, not built-ins.
 // 3. Smaller language, and data structures as explicit as in Zig.
+// 4. A prototype in `experiments/reference-checker` tests these rules with generated programs.
+//    Its FINDINGS.md lists the holes it found and what they changed here.
 
 // Left out for now
 
