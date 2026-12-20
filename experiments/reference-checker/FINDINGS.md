@@ -137,3 +137,28 @@ A reference to `points[1]` blocks a write to `points[0]`, because both are `poin
 ### Holes found
 
 None. The `[_]` rule from the draft works as written. The function `first(values: []Point): *Point -> values[_]` from the generics discussion checks and calls as expected.
+
+## Slice 7: closures (2026-12-20)
+
+Status: done. 1,000,000 generated programs found no hole after the fix below.
+
+### What changed
+
+1. Creating a closure borrows each capture, or moves it in. The closure value holds the loans at the path `closure.name`, like a structure holds references in its fields.
+2. A closure body is checked like a function body, with its captures as unknown outside places.
+3. The interpreter resolves a captured name in the body to the captured cell, through the capture's tag. Every access in the body is then checked against the rest of the program.
+
+### Hole found
+
+1. **A closure body moved a captured value out.** `(n: int) => { var stolen = boxed; }` only borrows `boxed`, but the body moved the box out of it. Inside the body check, a capture looked like a by-value parameter, which may be moved. The fuzzer found this in the first 20,000 programs. Fix: a closure body cannot move a captured value out (R33). Rust handles this with closures that can be called only once (`FnOnce`), which the draft discussed as `^() => unit`. The prototype leaves those out.
+
+### Checking the test itself
+
+1. Coverage: in 20,000 programs, 1,188 are accepted and create a closure, and 186 of them call one.
+2. A planted bug: when creating a closure took no loans on its captures, the fuzzer found a hole after 950 programs.
+
+### Result for the design
+
+The draft's closure model holds: inferred captures, `*` and `&` parameters for read and write calls, and results that point into the closure. Two parts were left out on purpose, and the prototype uses a stricter rule for each: arrows in function types, and closures that can be called once.
+
+The model also confirms the earlier idea that closures are sugar. Every closure rule here is a structure rule (captures are fields holding references) plus a function rule (the body is checked against its captures like parameters).

@@ -31,9 +31,26 @@ export function formatExpression(expression: Expression): string {
             return `List(${expression.elements.map(formatExpression).join(", ")})`;
         case "items":
             return `${expression.access === "read" ? "items" : "mutableItems"}(${formatPlace(expression.place)})`;
+        case "closure":
+            return formatClosure(expression);
         case "call":
             return `${expression.callee}(${expression.arguments.map((argument) => (argument.moved ? "^" : "") + formatExpression(argument.value)).join(", ")})`;
     }
+}
+
+function formatClosure(expression: Extract<Expression, { kind: "closure" }>): string {
+    const moves = expression.moves.length > 0 ? `[${expression.moves.map((name) => `^${name}`).join(", ")}] ` : "";
+    const parameters = `(${expression.parameters.map((parameter) => `${parameter.name}: ${formatType(parameter.type)}`).join(", ")})`;
+    if (expression.body.length === 0 && expression.result) {
+        return `${moves}${parameters} => ${formatExpression(expression.result)}`;
+    }
+    const lines: string[] = [];
+    formatStatements(expression.body, "    ", lines);
+    if (expression.result) {
+        lines.push(`    return ${formatExpression(expression.result)};`);
+    }
+
+    return `${moves}${parameters} => { ${lines.map((line) => line.trim()).join(" ")} }`;
 }
 
 function formatStatements(statements: Statement[], indent: string, lines: string[]): void {

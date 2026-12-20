@@ -1,7 +1,7 @@
 import { getRootName, isSameType, type Expression, type FunctionDeclaration, type Place, type Program, type Statement, type Type } from "./ast.ts";
-import { checkTypes, getFieldType, isMovingType, listReferencePaths, type Functions, type NameInfo, type Structures } from "./types.ts";
+import { checkTypes, findCaptures, getFieldType, isMovingType, listReferencePaths, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
 
-export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10" | "R21" | "R22";
+export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10" | "R21" | "R22" | "R33";
 
 export type CheckResult = { accepted: true } | { accepted: false; rule: Rule; line: number; message: string };
 
@@ -24,7 +24,8 @@ type Node =
     | { kind: "parameterCheck"; line: number; successors: number[] };
 
 // What a node needs to know beyond its state. `declaration` is the function whose body is checked, if any.
-type Environment = { names: Map<string, NameInfo>; structures: Structures; functions: Functions; declaration: FunctionDeclaration | null };
+// `captures` is set while a closure body is checked: the outer names it captures.
+type Environment = { names: Map<string, NameInfo>; structures: Structures; functions: Functions; declaration: FunctionDeclaration | null; captures?: Map<string, CaptureMode> };
 
 type Mode = "propagate" | "record" | "check";
 type ResolvedPlace = { cells: Set<string>; via: Set<string>; holders: string[] };
@@ -65,7 +66,8 @@ function stepType(type: Type, segment: string, structures: Structures): Type {
         return type.element;
     }
 
-    return getFieldType(type, segment, structures) as Type;
+    // A closure has no visible fields. Its captures sit at `closure.name` but have no type here.
+    return getFieldType(type, segment, structures) ?? { kind: "unit" };
 }
 
 function getRoot(path: string): string {
@@ -132,7 +134,7 @@ function buildGraph(body: Statement[], declaration: FunctionDeclaration | null, 
                 return addNode({ kind: "statement", statement, line: statement.line, successors: [next] });
             case "for": {
                 // R29: the slice stays in a hidden name for the whole loop. Each iteration borrows `hidden[_]`.
-                const hidden = `__for${statement.line}`;
+                const hidden = `__for${statement.id}`;
                 const exitFree = addNode({ kind: "free", names: [hidden], line: statement.endLine, successors: [next] });
                 const head = addNode({ kind: "junction", line: statement.line, successors: [] });
                 const bodyNames = [statement.binding, ...statement.body.flatMap((inner) => (inner.kind === "declare" ? [inner.name] : []))];
@@ -564,6 +566,9 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 if (isMove) {
                     if (expression.place.kind !== "name") {
                         reject("R3", "a moving value cannot be moved out of a field or a place behind a reference");
+                    } else if (environment.captures?.has(expression.place.name)) {
+                        // A capture lives outside the closure body. Moving it out would leave the closure, or its owner, empty.
+                        reject("R3", `the closure cannot move the captured value '${expression.place.name}' out`);
                     } else {
                         state.consumed.add(expression.place.name);
                     }
@@ -588,6 +593,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             }
             case "call":
                 return evaluateCall(expression);
+            case "closure":
+                return evaluateClosure(expression);
             case "box": {
                 const value: Value = new Map();
                 for (const [relative, holder] of evaluateExpression(expression.value)) {
@@ -775,7 +782,81 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     };
 
     // A call is checked with the callee's signature only.
+    // R33: calling a closure that writes its captures is a write to the closure. The call reads everything its captures
+    // reach, and its result points into the closure.
+    const evaluateClosureCall = (expression: Extract<Expression, { kind: "call" }>): Value => {
+        for (const argument of expression.arguments) {
+            const value = evaluateExpression(argument.value);
+            for (const holder of value.values()) {
+                holdTemporary(holder);
+            }
+            markReachableUses(value);
+        }
+        const nameType = (names.get(expression.callee) as NameInfo).type;
+        const closureType = (nameType.kind === "reference" ? nameType.target : nameType) as Extract<Type, { kind: "function" }>;
+        const place: Place = nameType.kind === "reference" ? { kind: "dereference", of: { kind: "name", name: expression.callee } } : { kind: "name", name: expression.callee };
+        const accessMode = closureType.writes ? "write" : "read";
+        if (accessMode === "write" && !isWritablePlace(place)) {
+            reject("R2", `calling '${expression.callee}' writes its captures, so it needs a var or a write reference`);
+        }
+        const resolved = resolvePlace(place, accessMode);
+        for (const cell of resolved.cells) {
+            markUse(cell);
+            accessCell(cell, accessMode, resolved.via);
+        }
+        markReachableUses(readValue(resolved.cells));
+        const targets = new Set<string>(resolved.cells);
+        const pending = [...resolved.cells];
+        while (pending.length > 0) {
+            const cell = pending.pop() as string;
+            for (const key of listHoldersWithin(cell)) {
+                for (const target of (state.holders.get(key) as Holder).targets) {
+                    if (!targets.has(target)) {
+                        targets.add(target);
+                        pending.push(target);
+                    }
+                }
+            }
+        }
+        const result: Value = new Map();
+        for (const relative of listReferencePaths(closureType.result, structures)) {
+            const kind = getAccessAt(closureType.result, relative);
+            result.set(relative, { targets: new Set(targets), loans: [...targets].map((cell) => ({ kind, cell })), parents: new Set(resolved.holders) });
+        }
+
+        return result;
+    };
+
+    // Creating a closure borrows every capture once, or moves it in. The closure holds these loans at `closure.name`.
+    const evaluateClosure = (expression: Extract<Expression, { kind: "closure" }>): Value => {
+        const captures = findClosureCaptures(environment, expression);
+        const value: Value = new Map();
+        for (const [name, mode] of captures) {
+            const place: Place = { kind: "name", name };
+            if (mode === "move") {
+                for (const [relative, holder] of evaluateExpression({ kind: "place", place })) {
+                    value.set(relative === "" ? name : `${name}.${relative}`, holder);
+                    holdTemporary(holder);
+                }
+                continue;
+            }
+            requireNotConsumed(place);
+            if (mode === "write" && !isWritablePlace(place)) {
+                reject("R2", `the closure writes '${name}', which is a val`);
+            }
+            accessCell(name, mode, new Set());
+            const holder: Holder = { targets: new Set([name]), loans: [{ kind: mode === "write" ? "unique" : "shared", cell: name }], parents: new Set() };
+            value.set(name, holder);
+            holdTemporary(holder);
+        }
+
+        return value;
+    };
+
     const evaluateCall = (expression: Extract<Expression, { kind: "call" }>): Value => {
+        if (!functions.has(expression.callee)) {
+            return evaluateClosureCall(expression);
+        }
         const callee = functions.get(expression.callee) as FunctionDeclaration;
         const parameterTypes = new Map(callee.parameters.map((parameter) => [parameter.name, parameter.type]));
         const argumentValues = new Map<string, Value>();
@@ -870,9 +951,11 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const value = evaluateExpression(node.value);
         const declaration = environment.declaration as FunctionDeclaration;
         for (const [relative, holder] of value) {
-            const allowed = declaration.resultArrows
-                .filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`))
-                .flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]);
+            // A closure's result may point into its captures.
+            const allowed = [
+                ...declaration.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)]),
+                ...(environment.captures?.keys() ?? []),
+            ];
             const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithin(candidate, place)));
             if (target !== undefined) {
                 reject("R21", `the result may point into '${target}', which no arrow of '${declaration.name}' allows`);
@@ -885,6 +968,14 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         // R22: a reference behind a write reference parameter points where it pointed before, or where an arrow allows.
         const declaration = environment.declaration as FunctionDeclaration;
         for (const [key, holder] of state.holders) {
+            // R33: a closure body cannot store a new reference into a captured place. Its signature has no arrows for that.
+            if (environment.captures?.has(getRoot(key))) {
+                const target = [...holder.targets].find((candidate) => !isWithin(candidate, `${key}.*`));
+                if (target !== undefined) {
+                    reject("R33", `the closure stores a reference to '${target}' in the captured place '${key}'`);
+                }
+                continue;
+            }
             const parameter = declaration.parameters.find((candidate) => key.startsWith(`${candidate.name}.*`));
             if (!parameter) {
                 continue;
@@ -973,6 +1064,145 @@ function resolveArrowInCallee(environment: Environment, path: string): Set<strin
     return new Set([current]);
 }
 
+function collectDeclaredNames(statements: Statement[], names: Set<string>): void {
+    for (const statement of statements) {
+        if (statement.kind === "declare") {
+            names.add(statement.name);
+        } else if (statement.kind === "for") {
+            names.add(statement.binding);
+            names.add(`__for${statement.id}`);
+            collectDeclaredNames(statement.body, names);
+        } else if (statement.kind === "block" || statement.kind === "while") {
+            collectDeclaredNames(statement.body, names);
+        } else if (statement.kind === "if") {
+            collectDeclaredNames(statement.then, names);
+            collectDeclaredNames(statement.otherwise ?? [], names);
+        }
+    }
+}
+
+function findClosureCaptures(environment: Environment, closure: Extract<Expression, { kind: "closure" }>): Map<string, CaptureMode> {
+    const inside = new Set(closure.parameters.map((parameter) => parameter.name));
+    collectDeclaredNames(closure.body, inside);
+    const isOuter = (name: string): boolean => environment.names.has(name) && !inside.has(name) && !environment.functions.has(name);
+    const writesWhenCalled = (name: string): boolean => {
+        const type = environment.names.get(name)?.type;
+
+        return (type?.kind === "function" && type.writes) || (type?.kind === "reference" && type.access === "write" && type.target.kind === "function");
+    };
+
+    return findCaptures(closure, isOuter, writesWhenCalled);
+}
+
+// Finds every closure literal, also inside function bodies and other closures.
+function collectClosures(program: Program): Extract<Expression, { kind: "closure" }>[] {
+    const closures: Extract<Expression, { kind: "closure" }>[] = [];
+    const visitPlace = (place: Place): void => {
+        if (place.kind === "index") {
+            visitExpression(place.index);
+        }
+        if (place.kind !== "name") {
+            visitPlace(place.of);
+        }
+    };
+    const visitExpression = (expression: Expression): void => {
+        switch (expression.kind) {
+            case "add":
+                visitExpression(expression.left);
+                visitExpression(expression.right);
+                return;
+            case "place":
+            case "borrow":
+            case "items":
+                visitPlace(expression.place);
+                return;
+            case "structure":
+                expression.fields.forEach((field) => visitExpression(field.value));
+                return;
+            case "box":
+                visitExpression(expression.value);
+                return;
+            case "list":
+                expression.elements.forEach(visitExpression);
+                return;
+            case "call":
+                expression.arguments.forEach((argument) => visitExpression(argument.value));
+                return;
+            case "closure":
+                closures.push(expression);
+                visitStatements(expression.body);
+                if (expression.result) {
+                    visitExpression(expression.result);
+                }
+                return;
+            case "literal":
+                return;
+        }
+    };
+    const visitStatements = (statements: Statement[]): void => {
+        for (const statement of statements) {
+            switch (statement.kind) {
+                case "declare":
+                case "expression":
+                    visitExpression(statement.value);
+                    break;
+                case "assign":
+                    visitPlace(statement.target);
+                    visitExpression(statement.value);
+                    break;
+                case "append":
+                    visitPlace(statement.list);
+                    visitExpression(statement.value);
+                    break;
+                case "for":
+                    visitExpression(statement.iterable);
+                    visitStatements(statement.body);
+                    break;
+                case "block":
+                case "while":
+                    visitStatements(statement.body);
+                    break;
+                case "if":
+                    visitStatements(statement.then);
+                    visitStatements(statement.otherwise ?? []);
+                    break;
+            }
+        }
+    };
+    for (const declaration of program.functions) {
+        visitStatements(declaration.body);
+        if (declaration.result) {
+            visitExpression(declaration.result);
+        }
+    }
+    visitStatements(program.body);
+
+    return closures;
+}
+
+// A closure body is checked like a function body. Its captures stand for unknown outer places, like parameters.
+function checkClosure(environment: Environment, closure: Extract<Expression, { kind: "closure" }>): CheckResult {
+    const captures = findClosureCaptures(environment, closure);
+    const declaration: FunctionDeclaration = {
+        name: `the closure on line ${closure.line}`,
+        parameters: closure.parameters.map((parameter) => ({ name: parameter.name, owned: false, type: parameter.type, arrows: [] })),
+        resultType: { kind: "unit" },
+        resultArrows: [],
+        body: closure.body,
+        result: closure.result,
+        line: closure.line,
+        resultLine: closure.endLine,
+        endLine: closure.endLine,
+    };
+    const closureEnvironment: Environment = { ...environment, declaration, captures };
+    const capturedParameters: FunctionDeclaration = {
+        ...declaration,
+        parameters: [...declaration.parameters, ...[...captures.keys()].map((name) => ({ name, owned: false, type: (environment.names.get(name) as NameInfo).type, arrows: [] }))],
+    };
+
+    return checkUnit(closureEnvironment, buildGraph(closure.body, declaration, environment.names), createParameterState(closureEnvironment, capturedParameters));
+}
+
 // Inside a function, every reference that a parameter can reach points at an unknown place of its own.
 function createParameterState(environment: Environment, declaration: FunctionDeclaration): State {
     const holders = new Map<string, Holder>();
@@ -1014,6 +1244,13 @@ export function checkProgram(program: Program): CheckResult {
     for (const declaration of program.functions) {
         const environment: Environment = { names, structures, functions, declaration };
         const result = checkUnit(environment, buildGraph(declaration.body, declaration, names), createParameterState(environment, declaration));
+        if (!result.accepted) {
+            return result;
+        }
+    }
+
+    for (const closure of collectClosures(program)) {
+        const result = checkClosure({ names, structures, functions, declaration: null }, closure);
         if (!result.accepted) {
             return result;
         }

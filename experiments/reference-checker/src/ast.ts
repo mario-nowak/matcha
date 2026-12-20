@@ -9,7 +9,10 @@ export type Type =
     | { kind: "box"; target: Type }
     // `List<T>` owns a growable buffer. `[]T` and `[&]T` are slices: references to the elements of a list.
     | { kind: "list"; element: Type }
-    | { kind: "slice"; access: Access; element: Type };
+    | { kind: "slice"; access: Access; element: Type }
+    // A closure. `writes`: a call writes a capture, so it needs write access. `owns`: it owns moved values.
+    // A written function type such as `(int) => unit` has neither. A parameter's sign says what it may do.
+    | { kind: "function"; parameters: Type[]; result: Type; writes: boolean; owns: boolean };
 
 // `slice[index]` names one element. The checker cannot tell indexes apart, so every element is the same place.
 export type Place = { kind: "name"; name: string } | { kind: "dereference"; of: Place } | { kind: "field"; of: Place; field: string } | { kind: "index"; of: Place; index: Expression };
@@ -24,7 +27,9 @@ export type Expression =
     | { kind: "box"; value: Expression }
     | { kind: "list"; elements: Expression[] }
     // `items(list)` and `mutableItems(list)` borrow the elements of a list as a slice.
-    | { kind: "items"; access: Access; place: Place };
+    | { kind: "items"; access: Access; place: Place }
+    // `[^name] (x: int) => expression` or `=> { statements return expression; }`. Captures are inferred.
+    | { kind: "closure"; moves: string[]; parameters: { name: string; type: Type }[]; body: Statement[]; result: Expression | null; line: number; endLine: number };
 
 // `^place` passes a value to a `^` parameter. For a moving value it is a move.
 export type Argument = { moved: boolean; value: Expression };
@@ -40,7 +45,8 @@ export type Statement =
     // `append(list, value)` may move the buffer to a larger one.
     | { kind: "append"; list: Place; value: Expression; line: number }
     // `for binding in slice { }` binds a reference to each element: `*T` from `[]T`, `&T` from `[&]T`.
-    | { kind: "for"; binding: string; iterable: Expression; body: Statement[]; line: number; endLine: number };
+    // `id` is unique per loop. The checker names the loop's hidden slice after it.
+    | { kind: "for"; binding: string; iterable: Expression; body: Statement[]; line: number; endLine: number; id: number };
 
 // An arrow says where a reference may point after the function: `-> point.*.x`. `field` limits it to one field.
 export type Arrow = { field: string | null; path: string };
@@ -83,6 +89,15 @@ export function isSameType(left: Type, right: Type): boolean {
     if (left.kind === "slice" || right.kind === "slice") {
         return left.kind === "slice" && right.kind === "slice" && left.access === right.access && isSameType(left.element, right.element);
     }
+    if (left.kind === "function" || right.kind === "function") {
+        return (
+            left.kind === "function" &&
+            right.kind === "function" &&
+            left.parameters.length === right.parameters.length &&
+            left.parameters.every((parameter, index) => isSameType(parameter, right.parameters[index] as Type)) &&
+            isSameType(left.result, right.result)
+        );
+    }
 
     return left.access === right.access && isSameType(left.target, right.target);
 }
@@ -102,6 +117,9 @@ export function formatType(type: Type): string {
     }
     if (type.kind === "slice") {
         return `[${type.access === "write" ? "&" : ""}]${formatType(type.element)}`;
+    }
+    if (type.kind === "function") {
+        return `(${type.parameters.map(formatType).join(", ")}) => ${formatType(type.result)}`;
     }
 
     return (type.access === "read" ? "*" : "&") + formatType(type.target);

@@ -32,8 +32,8 @@ function tokenize(source: string): Token[] {
                 index += 1;
             }
             tokens.push({ text: source.slice(start, index), kind: "identifier", line });
-        } else if (source.startsWith("->", index)) {
-            tokens.push({ text: "->", kind: "symbol", line });
+        } else if (source.startsWith("->", index) || source.startsWith("=>", index)) {
+            tokens.push({ text: source.slice(index, index + 2), kind: "symbol", line });
             index += 2;
         } else if (symbols.has(character)) {
             tokens.push({ text: character, kind: "symbol", line });
@@ -50,6 +50,7 @@ function tokenize(source: string): Token[] {
 export function parseProgram(source: string): Program {
     const tokens = tokenize(source);
     let position = 0;
+    let loopCount = 0;
 
     const peek = (): Token => tokens[position] as Token;
     const peekAfter = (): Token => (tokens[position + 1] ?? tokens[tokens.length - 1]) as Token;
@@ -105,6 +106,9 @@ export function parseProgram(source: string): Program {
             next();
 
             return { kind: "borrow", access: token.text === "*" ? "read" : "write", place: parsePlace() };
+        }
+        if (isClosureStart()) {
+            return parseClosure();
         }
         if (isSymbol("(")) {
             next();
@@ -182,6 +186,68 @@ export function parseProgram(source: string): Program {
         return { kind: "place", place: parsePlace() };
     };
 
+    // `[^a] (x: int) => ...` or `(x: int) => ...` or `() => ...`. A plain `(` starts a grouped expression.
+    const isClosureStart = (): boolean => {
+        if (isSymbol("[")) {
+            return true;
+        }
+        if (!isSymbol("(")) {
+            return false;
+        }
+        const after = peekAfter();
+        const second = tokens[position + 2];
+
+        return (after.kind === "symbol" && after.text === ")") || (after.kind === "identifier" && second?.kind === "symbol" && second.text === ":");
+    };
+
+    const parseClosure = (): Expression => {
+        const start = peek();
+        const moves: string[] = [];
+        if (isSymbol("[")) {
+            next();
+            while (!isSymbol("]")) {
+                expectSymbol("^");
+                moves.push(expectIdentifier().text);
+                if (!isSymbol("]")) {
+                    expectSymbol(",");
+                }
+            }
+            expectSymbol("]");
+        }
+        expectSymbol("(");
+        const parameters: { name: string; type: Type }[] = [];
+        while (!isSymbol(")")) {
+            const name = expectIdentifier().text;
+            expectSymbol(":");
+            parameters.push({ name, type: parseType() });
+            if (!isSymbol(")")) {
+                expectSymbol(",");
+            }
+        }
+        expectSymbol(")");
+        expectSymbol("=>");
+        if (!isSymbol("{")) {
+            const result = parseExpression();
+
+            return { kind: "closure", moves, parameters, body: [], result, line: start.line, endLine: start.line };
+        }
+        expectSymbol("{");
+        const body: Statement[] = [];
+        let result: Expression | null = null;
+        while (!isSymbol("}")) {
+            if (isKeyword("return")) {
+                next();
+                result = parseExpression();
+                expectSymbol(";");
+                break;
+            }
+            body.push(parseStatement());
+        }
+        const end = expectSymbol("}");
+
+        return { kind: "closure", moves, parameters, body, result, line: start.line, endLine: end.line };
+    };
+
     const parseExpression = (): Expression => {
         let expression = parseTerm();
         while (isSymbol("+")) {
@@ -254,7 +320,9 @@ export function parseProgram(source: string): Program {
             const iterable = parseExpression();
             const { body, endLine } = parseBody();
 
-            return { kind: "for", binding, iterable, body, line: token.line, endLine };
+            loopCount += 1;
+
+            return { kind: "for", binding, iterable, body, line: token.line, endLine, id: loopCount };
         }
         if (token.kind === "identifier" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
             const value = parseExpression();
@@ -284,6 +352,20 @@ export function parseProgram(source: string): Program {
             const access = next().text === "*" ? "read" : "write";
 
             return { kind: "reference", access, target: parseType() };
+        }
+        if (isSymbol("(")) {
+            next();
+            const parameters: Type[] = [];
+            while (!isSymbol(")")) {
+                parameters.push(parseType());
+                if (!isSymbol(")")) {
+                    expectSymbol(",");
+                }
+            }
+            expectSymbol(")");
+            expectSymbol("=>");
+
+            return { kind: "function", parameters, result: parseType(), writes: false, owns: false };
         }
         if (isSymbol("[")) {
             next();

@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { intType, isSameType, type Arrow, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 import { parseProgram } from "./parser.ts";
+import { findCaptures } from "./types.ts";
 import { formatProgram } from "./printer.ts";
 
 type Operation = { kind: number; first: number; second: number; third: number };
@@ -37,7 +38,9 @@ const structures: StructureDeclaration[] = [
     { name: "Holder", moving: true, fields: [{ name: "inner", type: boxOf(intType) }], line: 0 },
 ];
 
-const parameterPalette: Type[] = [intType, pointType, readOf(intType), writeOf(intType), readOf(pointType), writeOf(pointType), readOf(pairType), writeOf(pairType), pairType, writeOf(cursorType), readOf(cursorType), leverType, boxOf(intType), readOf(boxOf(pointType)), writeOf(boxOf(intType)), holderType, sliceOf("read", pointType), sliceOf("write", intType), writeOf(listOf(intType)), sliceOf("read", readOf(intType))];
+const readCallType: Type = { kind: "function", parameters: [intType], result: intType, writes: false, owns: false };
+const writeCallType: Type = { kind: "function", parameters: [intType], result: { kind: "unit" }, writes: false, owns: false };
+const parameterPalette: Type[] = [readOf(readCallType), writeOf(writeCallType), intType, pointType, readOf(intType), writeOf(intType), readOf(pointType), writeOf(pointType), readOf(pairType), writeOf(pairType), pairType, writeOf(cursorType), readOf(cursorType), leverType, boxOf(intType), readOf(boxOf(pointType)), writeOf(boxOf(intType)), holderType, sliceOf("read", pointType), sliceOf("write", intType), writeOf(listOf(intType)), sliceOf("read", readOf(intType))];
 const listElementPalette: Type[] = [intType, pointType, readOf(intType), readOf(pointType)];
 const resultPalette: Type[] = [{ kind: "unit" }, intType, readOf(intType), readOf(pointType), writeOf(intType), writeOf(pointType), pairType, readOf(pairType), cursorType, boxOf(intType), readOf(intType)];
 
@@ -50,6 +53,10 @@ function findStructure(name: string): StructureDeclaration {
 }
 
 function isMoving(type: Type): boolean {
+    if (type.kind === "function") {
+        return type.writes || type.owns;
+    }
+
     return (
         (type.kind === "reference" && type.access === "write") ||
         (type.kind === "slice" && type.access === "write") ||
@@ -155,7 +162,7 @@ function listPlacesOfBindings(bindings: Binding[]): TypedPlace[] {
 }
 
 // Builds a sequence of statements from operations. Main code and function bodies use the same builder.
-function buildStatements(operations: Operation[], initialBindings: Binding[], functions: FunctionDeclaration[], nameSource: NameSource): { statements: Statement[]; bindings: Binding[] } {
+function buildStatements(operations: Operation[], initialBindings: Binding[], functions: FunctionDeclaration[], nameSource: NameSource, closureDepth = 0): { statements: Statement[]; bindings: Binding[] } {
     const createScope = (kind: ScopeKind, thenStatements: Statement[] = []): Scope => ({ kind, bindings: [], statements: [], thenStatements });
     const scopes: Scope[] = [{ ...createScope("block"), bindings: [...initialBindings] }];
 
@@ -221,6 +228,9 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
 
             return values;
         }
+        if (type.kind === "function") {
+            return values;
+        }
         const target = type.target;
         const sources = type.access === "write" ? listWritablePlaces() : places;
         for (const typed of sources) {
@@ -275,7 +285,7 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                 break;
             case "for": {
                 const loop = closed.loop as { binding: string; iterable: Expression };
-                parent.statements.push({ kind: "for", binding: loop.binding, iterable: loop.iterable, body: closed.statements, line: 0, endLine: 0 });
+                parent.statements.push({ kind: "for", binding: loop.binding, iterable: loop.iterable, body: closed.statements, line: 0, endLine: 0, id: 0 });
                 break;
             }
         }
@@ -286,9 +296,78 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
         }
     };
 
-    for (const operation of operations) {
+    // A closure takes the operations that follow it as its body, so the loop walks an index.
+    let operationIndex = 0;
+    while (operationIndex < operations.length) {
+        const operation = operations[operationIndex] as Operation;
+        operationIndex += 1;
         const mutable = operation.first % 2 === 0;
         switch (operation.kind) {
+            case 24: {
+                if (closureDepth >= 1) {
+                    break;
+                }
+                const bodyLength = operation.first % 4;
+                const bodyOperations = operations.slice(operationIndex, operationIndex + bodyLength);
+                operationIndex += bodyLength;
+                const outerBindings = scopes.flatMap((scope) => scope.bindings);
+                const parameters = operation.second % 2 === 0 ? [{ name: nameSource.createName(), type: intType }] : [];
+                const built = buildStatements(bodyOperations, [...outerBindings, ...parameters.map((parameter) => ({ ...parameter, mutable: false }))], functions, nameSource, closureDepth + 1);
+                const innerPlaces = listPlacesOfBindings(built.bindings);
+                const resultKind = operation.third % 3;
+                const resultType: Type = resultKind === 0 ? { kind: "unit" } : resultKind === 1 ? intType : readOf(intType);
+                const result = resultKind === 0 ? null : (pick(listResultCandidates(resultType, innerPlaces), operation.third) ?? null);
+                const movable = outerBindings.filter((binding) => binding.type.kind === "box" || binding.type.kind === "list");
+                const moved = operation.third % 5 === 0 ? pick(movable, operation.second) : undefined;
+                const closure: Extract<Expression, { kind: "closure" }> = {
+                    kind: "closure",
+                    moves: moved ? [moved.name] : [],
+                    parameters,
+                    body: built.statements,
+                    result,
+                    line: 0,
+                    endLine: 0,
+                };
+                const outerNames = new Set(outerBindings.map((binding) => binding.name));
+                const captures = findCaptures(
+                    closure,
+                    (name) => outerNames.has(name),
+                    (name) => {
+                        const type = outerBindings.find((binding) => binding.name === name)?.type;
+
+                        return (type?.kind === "function" && type.writes) || (type?.kind === "reference" && type.access === "write" && type.target.kind === "function");
+                    },
+                );
+                const writes = [...captures.values()].some((mode) => mode === "write");
+                declare(true, closure, { kind: "function", parameters: parameters.map((parameter) => parameter.type), result: result ? resultType : { kind: "unit" }, writes, owns: closure.moves.length > 0 });
+                break;
+            }
+            case 25: {
+                const callable = listPlaces().filter((typed) => typed.place.kind === "name" && (typed.type.kind === "function" || (typed.type.kind === "reference" && typed.type.target.kind === "function")));
+                const chosen = pick(callable, operation.second);
+                if (!chosen || chosen.place.kind !== "name") {
+                    break;
+                }
+                const closureType = (chosen.type.kind === "reference" ? chosen.type.target : chosen.type) as Extract<Type, { kind: "function" }>;
+                const callArguments: { moved: boolean; value: Expression }[] = [];
+                for (const [index, parameterType] of closureType.parameters.entries()) {
+                    const value = pick(listValuesOfType(parameterType, operation.third + index), operation.third + index);
+                    if (!value) {
+                        break;
+                    }
+                    callArguments.push({ moved: false, value });
+                }
+                if (callArguments.length !== closureType.parameters.length) {
+                    break;
+                }
+                const call: Expression = { kind: "call", callee: chosen.place.name, arguments: callArguments };
+                if (closureType.result.kind === "unit") {
+                    getCurrentScope().statements.push({ kind: "expression", value: call, line: 0 });
+                } else {
+                    declare(mutable, call, closureType.result);
+                }
+                break;
+            }
             case 0:
                 openScope("block");
                 break;
@@ -506,7 +585,7 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
 
 // Without `noBias`, fast-check prefers 0 and 1, which open scopes and leave them empty.
 const operationArbitrary = fc.record({
-    kind: fc.noBias(fc.nat({ max: 23 })),
+    kind: fc.noBias(fc.nat({ max: 25 })),
     first: fc.noBias(fc.nat({ max: 60 })),
     second: fc.noBias(fc.nat({ max: 60 })),
     third: fc.noBias(fc.nat({ max: 60 })),

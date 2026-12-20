@@ -594,4 +594,114 @@ describe("interpreter", () => {
             expect(result.finalValues).toEqual(new Map());
         });
     });
+
+    describe("closures", () => {
+        it("reports no violations and computes the result when a closure that reads a captured int is called later", () => {
+            const lines = ["var base = 10;", "val addBase = (n: int) => base + n;", "val unrelated = 1;", "val sum = addBase(5);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["base", 10], ["unrelated", 1], ["sum", 15]]));
+        });
+
+        it("reports no violations and changes the captured name when a closure that writes it is called twice", () => {
+            const lines = ["var total = 0;", "var add = (amount: int) => { total = total + amount; };", "add(2);", "add(3);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["total", 5]]));
+        });
+
+        it("reports a shared write when a captured name is written before the closure is called", () => {
+            const lines = ["var x = 1;", "val readX = () => x;", "x = 2;", "val y = readX();"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 3 }]);
+            expect(result.finalValues).toEqual(new Map([["x", 2], ["y", 2]]));
+        });
+
+        it("reports a unique alias when a name captured for writing is read directly before the closure is called", () => {
+            const lines = ["var x = 1;", "var bump = () => { x = x + 1; };", "val y = x;", "bump();"];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "unique-alias", line: 3 }]);
+        });
+
+        it("reports a use after free at the closure when a closure that captures a block local is called after the block", () => {
+            const lines = ["var a = 0;", "var readLocal = () => a;", "{", "    var b = 1;", "    readLocal = () => b;", "}", "val c = readLocal();"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-free", line: 5, message: "line 5: follows the capture of 'b', which was freed at the end of the block on line 6" }]);
+        });
+
+        it("reports a use after move when a box moved into a closure is followed outside", () => {
+            const lines = ["val b = Box(5);", "val readBox = [^b] () => b.* + 1;", "val c = b.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-move", line: 3, message: "line 3: follows the box in 'b', which was moved out on line 2" }]);
+        });
+
+        it("reports no violations when a closure follows the box it moved in", () => {
+            const lines = ["val b = Box(5);", "val readBox = [^b] () => b.* + 1;", "val c = readBox();", "val d = readBox();"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["c", 6], ["d", 6]]));
+        });
+
+        it("reports a use after free when a reference into a box a closure owns is followed after the closure is dropped", () => {
+            const lines = ["var a = 1;", "var r = *a;", "{", "    val b = Box(2);", "    val peek = [^b] () => *b.*;", "    r = peek();", "}", "val c = r.*;"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([
+                { kind: "use-after-free", line: 8, message: "line 8: follows a reference to 'box 1 from line 4', which was freed with the box in 'b in the closure from line 5' at the end of the block on line 7" },
+            ]);
+        });
+
+        it("reports a use after move when an owning closure is called after it was moved", () => {
+            const lines = ["val b = Box(1);", "val readBox = [^b] () => b.*;", "val moved = readBox;", "val c = readBox();"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-move", line: 4, message: "line 4: calls the closure in 'readBox', which was moved out on line 3" }]);
+        });
+
+        it("reports no violations and changes the captured name when a closure is passed by reference to a function that calls it", () => {
+            const lines = ["item applyFive(action: &(int) => unit): unit = {", "    action(5);", "};", "var total = 0;", "var add = (amount: int) => { total = total + amount; };", "applyFive(&add);", "applyFive(&add);"];
+
+            const result = runLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["total", 10]]));
+        });
+
+        it("reports a unique alias and a shared write when a function gets a read reference to a name that the closure it calls through a reference writes", () => {
+            const lines = [
+                "item applyAndRead(action: &(int) => unit, source: *int): int = {",
+                "    action(5);",
+                "    return source.*;",
+                "};",
+                "var total = 0;",
+                "var add = (amount: int) => { total = total + amount; };",
+                "val after = applyAndRead(&add, *total);",
+                "add(1);",
+            ];
+
+            const result = runLines(lines);
+
+            expect(summarize(result.violations)).toEqual([
+                { kind: "unique-alias", line: 7 },
+                { kind: "shared-write", line: 6 },
+                { kind: "unique-alias", line: 3 },
+            ]);
+        });
+    });
 });

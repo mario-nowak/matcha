@@ -1,4 +1,5 @@
 import type { Access, Expression, FunctionDeclaration, Place, Program, Statement } from "./ast.ts";
+import { findCaptures, type CaptureMode } from "./types.ts";
 
 export type Violation = { kind: "use-after-free" | "shared-write" | "unique-alias" | "use-after-move" | "double-free"; line: number; message: string };
 
@@ -20,19 +21,29 @@ type Tag = { id: number; kind: "shared" | "unique"; cell: Cell; parent: Tag | nu
 // A box owns its heap cell. The heap cell has no container, so it never overlaps the cell that holds the box.
 // A list owns its buffer cell in the same way. The buffer's sub-cells are the elements.
 // A slice remembers the buffer and its element cells from when it was created. Its tag is on the buffer.
+// A closure keeps its captures from when it was created. Like a box heap, a cell it owns has no container.
 type ScalarValue =
     | { kind: "int"; value: number }
     | { kind: "unit" }
     | { kind: "reference"; cell: Cell; tag: Tag }
     | { kind: "box"; heap: Cell }
     | { kind: "list"; buffer: Cell }
-    | { kind: "slice"; buffer: Cell; elements: Cell[]; tag: Tag };
+    | { kind: "slice"; buffer: Cell; elements: Cell[]; tag: Tag }
+    | { kind: "closure"; code: ClosureExpression; captures: Capture[]; writes: boolean };
+
+type ClosureExpression = Extract<Expression, { kind: "closure" }>;
+
+// A `read` or `write` capture has a tag on the captured cell. A `move` capture has no tag: the closure owns its cell.
+type Capture = { name: string; mode: CaptureMode; cell: Cell; tag: Tag | null };
 
 type Value = ScalarValue | { kind: "structure"; fields: Map<string, Value> };
 
 type MemoryAccess = { step: number; cell: Cell; mode: Access; via: Tag | null; line: number };
 
 type ResolvedPlace = { cell: Cell; via: Tag | null };
+
+// A name in a frame. Inside a closure call, a captured name resolves through the capture.
+type Binding = ResolvedPlace & { captured: boolean };
 
 type StepViolation = Violation & { step: number };
 
@@ -57,9 +68,9 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     let nextBufferNumber = 1;
     let callDepth = 0;
     const functionsByName = new Map(program.functions.map((declaration) => [declaration.name, declaration]));
-    const topLevelCellsByName = new Map<string, Cell>();
+    const topLevelBindingsByName = new Map<string, Binding>();
     // Each call gets fresh cells for its parameters and locals. Function bodies see only their own frame.
-    let cellsByName = topLevelCellsByName;
+    let bindingsByName = topLevelBindingsByName;
     const accesses: MemoryAccess[] = [];
     const tags: Tag[] = [];
     const lastUseStepByTag = new Map<Tag, number>();
@@ -83,13 +94,19 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         }
     };
 
-    const findCell = (name: string): Cell => {
-        const cell = cellsByName.get(name);
-        if (!cell) {
+    const findBinding = (name: string): Binding => {
+        const binding = bindingsByName.get(name);
+        if (!binding) {
             throw new Error(`unknown name '${name}'`);
         }
 
-        return cell;
+        return binding;
+    };
+
+    const findCell = (name: string): Cell => findBinding(name).cell;
+
+    const bindCell = (frame: Map<string, Binding>, name: string, cell: Cell): void => {
+        frame.set(name, { cell, via: null, captured: false });
     };
 
     const followReference = (value: Value, line: number): ResolvedPlace => {
@@ -133,7 +150,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         if (cell.content instanceof Map) {
             return { kind: "structure", fields: new Map([...cell.content].map(([field, subCell]) => [field, moveCellValue(subCell, line)])) };
         }
-        if (cell.content.kind === "box" || cell.content.kind === "list") {
+        if (getOwnedCells(cell.content).length > 0) {
             if (cell.movedOutLine !== null) {
                 stopWithViolation("use-after-move", line, `reads the ${cell.content.kind} in '${cell.path}', which was moved out on line ${cell.movedOutLine}`);
             }
@@ -148,7 +165,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         dropBoxesIn(cell, step, line, reason);
     };
 
-    // Drops every box and list in the cell that was not moved out. A dropped heap cell or buffer drops the boxes and lists inside it too.
+    // Drops every box, list and owning closure in the cell that was not moved out. A dropped owned cell drops what it owns too.
     const dropBoxesIn = (cell: Cell, step: number, line: number, reason: string): void => {
         if (cell.content instanceof Map) {
             for (const subCell of cell.content.values()) {
@@ -157,15 +174,16 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
 
             return;
         }
-        if ((cell.content.kind !== "box" && cell.content.kind !== "list") || cell.movedOutLine !== null) {
+        if (cell.movedOutLine !== null) {
             return;
         }
-        const owned = cell.content.kind === "box" ? cell.content.heap : cell.content.buffer;
-        if (owned.freedStep !== null) {
-            stopWithViolation("double-free", line, `drops the ${cell.content.kind} in '${cell.path}', but '${owned.path}' was already freed ${owned.freedReason}`);
+        for (const owned of getOwnedCells(cell.content)) {
+            if (owned.freedStep !== null) {
+                stopWithViolation("double-free", line, `drops the ${cell.content.kind} in '${cell.path}', but '${owned.path}' was already freed ${owned.freedReason}`);
+            }
+            markFreed(owned, step, `with the ${cell.content.kind} in '${cell.path}' ${reason}`);
+            dropBoxesIn(owned, step, line, reason);
         }
-        markFreed(owned, step, `with the ${cell.content.kind} in '${cell.path}' ${reason}`);
-        dropBoxesIn(owned, step, line, reason);
     };
 
     // A list has no tag, so its buffer is reached with the tag of the place that holds the list.
@@ -227,9 +245,19 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         return element;
     };
 
+    // A closure may be called after a cell it captured was freed. Using the name then follows the freed cell.
+    const resolveName = (name: string, line: number): ResolvedPlace => {
+        const binding = findBinding(name);
+        if (binding.captured && binding.cell.freedStep !== null) {
+            stopWithViolation("use-after-free", line, `follows the capture of '${binding.cell.path}', which was freed ${binding.cell.freedReason}`);
+        }
+
+        return { cell: binding.cell, via: binding.via };
+    };
+
     const resolvePlace = (place: Place, mode: Access, line: number): ResolvedPlace => {
         if (place.kind === "name") {
-            return { cell: findCell(place.name), via: null };
+            return resolveName(place.name, line);
         }
         const inner = resolvePlace(place.of, mode, line);
         if (place.kind === "field") {
@@ -313,31 +341,102 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                 return { kind: "list", buffer: createBuffer(line, expression.elements.map((element) => evaluate(element, line))) };
             case "items":
                 return createSlice(expression.access, expression.place, line);
-            case "call":
-                return callFunction(findFunction(expression.callee), expression.arguments.map((argument) => evaluate(argument.value, line)));
+            case "closure":
+                return createClosure(expression, line);
+            case "call": {
+                const declaration = functionsByName.get(expression.callee);
+                const argumentValues = expression.arguments.map((argument) => evaluate(argument.value, line));
+
+                return declaration ? callFunction(declaration, argumentValues) : callClosure(expression.callee, argumentValues, line);
+            }
         }
     };
 
-    const findFunction = (name: string): FunctionDeclaration => {
-        const declaration = functionsByName.get(name);
-        if (!declaration) {
-            throw new Error(`unknown function '${name}'`);
+    const holdsWritingClosure = (name: string): boolean => {
+        const content = bindingsByName.get(name)?.cell.content;
+
+        return content !== undefined && !(content instanceof Map) && content.kind === "closure" && content.writes;
+    };
+
+    // A `read` capture is `*name`, a `write` capture is `&name`, a `move` capture is `^name` into a cell the closure owns.
+    const createClosure = (code: ClosureExpression, line: number): Value => {
+        const modesByName = findCaptures(code, (name) => bindingsByName.has(name), holdsWritingClosure);
+        const captures: Capture[] = [];
+        for (const [name, mode] of modesByName) {
+            if (mode === "move") {
+                const value = evaluate({ kind: "place", place: { kind: "name", name } }, line);
+                captures.push({ name, mode, cell: createCell(`${name} in the closure from line ${code.line}`, null, value), tag: null });
+            } else {
+                const reference = createReference(mode, { kind: "name", name }, line) as Extract<ScalarValue, { kind: "reference" }>;
+                captures.push({ name, mode, cell: reference.cell, tag: reference.tag });
+            }
         }
 
-        return declaration;
+        return { kind: "closure", code, captures, writes: [...modesByName.values()].includes("write") };
+    };
+
+    // Reaches the closure like `name.*` or `name` in the mode of its calls: `write` if it writes a capture.
+    const reachClosure = (name: string, line: number): { place: ResolvedPlace; closure: Extract<ScalarValue, { kind: "closure" }> } => {
+        const held = readCellValue(findCell(name));
+        const isReference = held.kind === "reference";
+        const peeked = isReference ? readCellValue(held.cell) : held;
+        if (peeked.kind !== "closure") {
+            throw new Error(`line ${line}: '${name}' holds no closure`);
+        }
+        const mode: Access = peeked.writes ? "write" : "read";
+        const place = resolvePlace(isReference ? { kind: "dereference", of: { kind: "name", name } } : { kind: "name", name }, mode, line);
+        recordAccess(place, mode, line);
+        if (place.cell.movedOutLine !== null) {
+            stopWithViolation("use-after-move", line, `calls the closure in '${place.cell.path}', which was moved out on line ${place.cell.movedOutLine}`);
+        }
+
+        return { place, closure: readCellValue(place.cell) as Extract<ScalarValue, { kind: "closure" }> };
+    };
+
+    // Cells the closure owns are reached with the tag that reached the closure, like the heap cell of a box.
+    const callClosure = (name: string, argumentValues: Value[], line: number): Value => {
+        if (callDepth >= maxCallDepth) {
+            throw new RecursionLimit();
+        }
+        const { place, closure } = reachClosure(name, line);
+        const code = closure.code;
+        const callerBindingsByName = bindingsByName;
+        const frame = new Map<string, Binding>();
+        for (const [index, parameter] of code.parameters.entries()) {
+            bindCell(frame, parameter.name, createCell(parameter.name, null, argumentValues[index] as Value));
+        }
+        for (const capture of closure.captures) {
+            frame.set(capture.name, { cell: capture.cell, via: capture.mode === "move" ? place.via : capture.tag, captured: true });
+        }
+        callDepth += 1;
+        bindingsByName = frame;
+        try {
+            execute(code.body);
+            const result: Value = code.result ? evaluate(code.result, code.endLine) : { kind: "unit" };
+            const freedStep = takeStep();
+            const frameNames = [...code.parameters.map((parameter) => parameter.name), ...code.body.flatMap((inner) => (inner.kind === "declare" ? [inner.name] : []))];
+            for (const frameName of frameNames) {
+                freeCell(findCell(frameName), freedStep, code.endLine, `at the end of the block on line ${code.endLine}`);
+            }
+
+            return result;
+        } finally {
+            bindingsByName = callerBindingsByName;
+            callDepth -= 1;
+        }
     };
 
     const callFunction = (declaration: FunctionDeclaration, argumentValues: Value[]): Value => {
         if (callDepth >= maxCallDepth) {
             throw new RecursionLimit();
         }
-        const callerCellsByName = cellsByName;
-        const frame = new Map<string, Cell>();
+        const callerBindingsByName = bindingsByName;
+        const frame = new Map<string, Binding>();
         for (const [index, parameter] of declaration.parameters.entries()) {
-            frame.set(parameter.name, createCell(parameter.name, null, argumentValues[index] as Value));
+            bindCell(frame, parameter.name, createCell(parameter.name, null, argumentValues[index] as Value));
         }
         callDepth += 1;
-        cellsByName = frame;
+        bindingsByName = frame;
         try {
             execute(declaration.body);
             const result: Value = declaration.result ? evaluate(declaration.result, declaration.resultLine) : { kind: "unit" };
@@ -349,7 +448,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
 
             return result;
         } finally {
-            cellsByName = callerCellsByName;
+            bindingsByName = callerBindingsByName;
             callDepth -= 1;
         }
     };
@@ -359,7 +458,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             switch (statement.kind) {
                 case "declare": {
                     const value = evaluate(statement.value, statement.line);
-                    cellsByName.set(statement.name, createCell(statement.name, null, value));
+                    bindCell(bindingsByName, statement.name, createCell(statement.name, null, value));
                     break;
                 }
                 case "assign": {
@@ -425,7 +524,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             followSlice(slice, line);
             const element: ResolvedPlace = { cell: findElementCell(slice, index, line), via: slice.tag };
             recordAccess(element, access, line);
-            cellsByName.set(binding, createCell(binding, null, { kind: "reference", cell: element.cell, tag: createTag(access, element, line) }));
+            bindCell(bindingsByName, binding, createCell(binding, null, { kind: "reference", cell: element.cell, tag: createTag(access, element, line) }));
             execute(body);
             const freedStep = takeStep();
             freeCell(findCell(binding), freedStep, endLine, `at the end of the iteration on line ${endLine}`);
@@ -460,7 +559,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
 
     return {
         violations: violations.map(({ kind, line, message }) => ({ kind, line, message })),
-        finalValues: collectFinalValues(program, topLevelCellsByName),
+        finalValues: collectFinalValues(program, topLevelBindingsByName),
     };
 }
 
@@ -534,6 +633,20 @@ function copyCell(source: Cell, path: string, container: Cell | null): Cell {
     return copy;
 }
 
+function getOwnedCells(content: ScalarValue): Cell[] {
+    if (content.kind === "box") {
+        return [content.heap];
+    }
+    if (content.kind === "list") {
+        return [content.buffer];
+    }
+    if (content.kind === "closure") {
+        return content.captures.flatMap((capture) => (capture.mode === "move" ? [capture.cell] : []));
+    }
+
+    return [];
+}
+
 function findSubCell(cell: Cell, field: string): Cell {
     const subCell = cell.content instanceof Map ? cell.content.get(field) : undefined;
     if (!subCell) {
@@ -605,10 +718,10 @@ function isSelfOrDescendant(candidate: Tag | null, ancestor: Tag): boolean {
     return false;
 }
 
-function collectFinalValues(program: Program, cellsByName: Map<string, Cell>): Map<string, number> {
+function collectFinalValues(program: Program, bindingsByName: Map<string, Binding>): Map<string, number> {
     const finalValues = new Map<string, number>();
     for (const statement of program.body) {
-        const cell = statement.kind === "declare" ? cellsByName.get(statement.name) : undefined;
+        const cell = statement.kind === "declare" ? bindingsByName.get(statement.name)?.cell : undefined;
         if (cell && !(cell.content instanceof Map) && cell.content.kind === "int") {
             finalValues.set(cell.path, cell.content.value);
         }

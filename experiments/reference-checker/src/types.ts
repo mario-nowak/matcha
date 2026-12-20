@@ -18,7 +18,123 @@ export function isMovingType(type: Type, structures: Structures): boolean {
         return structures.get(type.name)?.moving ?? false;
     }
 
+    if (type.kind === "function") {
+        // A closure that writes a capture holds a write reference, and one that owns moved values owns them.
+        return type.writes || type.owns;
+    }
+
     return type.kind === "box" || type.kind === "list" || (type.kind === "slice" && type.access === "write");
+}
+
+export type CaptureMode = "read" | "write" | "move";
+
+function getPlaceRoot(place: Place): string {
+    return place.kind === "name" ? place.name : getPlaceRoot(place.of);
+}
+
+// R31: a closure captures every outer name it uses. It captures with `&` a name it writes, and with `*` a name it only reads.
+// `isOuter` says whether a name belongs to the code around the closure. `writesWhenCalled` says whether calling a name writes it.
+export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, isOuter: (name: string) => boolean, writesWhenCalled: (name: string) => boolean): Map<string, CaptureMode> {
+    const captures = new Map<string, CaptureMode>();
+    const note = (name: string, mode: "read" | "write"): void => {
+        if (!isOuter(name) || captures.get(name) === "write" || captures.get(name) === "move") {
+            return;
+        }
+        captures.set(name, mode);
+    };
+    const visitPlace = (place: Place, mode: "read" | "write"): void => {
+        note(getPlaceRoot(place), mode);
+        if (place.kind === "index") {
+            visitExpression(place.index);
+        }
+        if (place.kind !== "name") {
+            visitInner(place.of);
+        }
+    };
+    const visitInner = (place: Place): void => {
+        if (place.kind === "index") {
+            visitExpression(place.index);
+        }
+        if (place.kind !== "name") {
+            visitInner(place.of);
+        }
+    };
+    const visitExpression = (expression: Expression): void => {
+        switch (expression.kind) {
+            case "literal":
+                return;
+            case "add":
+                visitExpression(expression.left);
+                visitExpression(expression.right);
+                return;
+            case "place":
+                visitPlace(expression.place, "read");
+                return;
+            case "borrow":
+                visitPlace(expression.place, expression.access);
+                return;
+            case "items":
+                visitPlace(expression.place, expression.access);
+                return;
+            case "structure":
+                expression.fields.forEach((field) => visitExpression(field.value));
+                return;
+            case "box":
+                visitExpression(expression.value);
+                return;
+            case "list":
+                expression.elements.forEach(visitExpression);
+                return;
+            case "call":
+                note(expression.callee, writesWhenCalled(expression.callee) ? "write" : "read");
+                expression.arguments.forEach((argument) => visitExpression(argument.value));
+                return;
+            case "closure":
+                for (const [name, mode] of findCaptures(expression, isOuter, writesWhenCalled)) {
+                    note(name, mode === "read" ? "read" : "write");
+                }
+                return;
+        }
+    };
+    const visitStatements = (statements: Statement[]): void => {
+        for (const statement of statements) {
+            switch (statement.kind) {
+                case "declare":
+                case "expression":
+                    visitExpression(statement.value);
+                    break;
+                case "assign":
+                    visitExpression(statement.value);
+                    visitPlace(statement.target, "write");
+                    break;
+                case "append":
+                    visitExpression(statement.value);
+                    visitPlace(statement.list, "write");
+                    break;
+                case "for":
+                    visitExpression(statement.iterable);
+                    visitStatements(statement.body);
+                    break;
+                case "block":
+                case "while":
+                    visitStatements(statement.body);
+                    break;
+                case "if":
+                    visitStatements(statement.then);
+                    visitStatements(statement.otherwise ?? []);
+                    break;
+            }
+        }
+    };
+    for (const name of closure.moves) {
+        captures.set(name, "move");
+    }
+    visitStatements(closure.body);
+    if (closure.result) {
+        visitExpression(closure.result);
+    }
+
+    return captures;
 }
 
 // The paths inside a value of this type that hold references, relative to the value. "" is the value itself.
@@ -164,31 +280,73 @@ export function checkTypes(program: Program): TypeResult {
 
                 return { kind: "slice", access: expression.access, element: listType.element };
             }
-            case "call": {
-                const callee = functions.get(expression.callee);
-                if (!callee) {
-                    throw new TypeError(line, `unknown function '${expression.callee}'`);
+            case "closure": {
+                const outerNames = new Set([...names.keys()].filter(isVisible));
+                scopes.push(new Set());
+                for (const parameter of expression.parameters) {
+                    checkTypeExists(parameter.type, line);
+                    declareName(parameter.name, { type: parameter.type, mutable: false, line });
                 }
-                if (callee.parameters.length !== expression.arguments.length) {
-                    throw new TypeError(line, `'${callee.name}' takes ${callee.parameters.length} arguments`);
+                for (const moved of expression.moves) {
+                    if (!outerNames.has(moved)) {
+                        throw new TypeError(line, `'^${moved}' needs an outer name`);
+                    }
+                }
+                visit(expression.body);
+                const result = expression.result ? getExpressionType(expression.result, line) : ({ kind: "unit" } as Type);
+                scopes.pop();
+                const captures = findCaptures(expression, (name) => outerNames.has(name), (name) => {
+                    const type = names.get(name)?.type;
+
+                    return type?.kind === "function" && type.writes;
+                });
+                const writes = [...captures.values()].some((mode) => mode === "write");
+
+                return { kind: "function", parameters: expression.parameters.map((parameter) => parameter.type), result, writes, owns: expression.moves.length > 0 };
+            }
+            case "call": {
+                const declared = functions.get(expression.callee);
+                const calleeType = declared ? null : getCalledClosureType(expression.callee, line);
+                const parameters: Parameter[] = declared ? declared.parameters : (calleeType as Extract<Type, { kind: "function" }>).parameters.map((type, index) => ({ name: `#${index}`, owned: false, type, arrows: [] }));
+                const calleeName = declared ? declared.name : expression.callee;
+                if (parameters.length !== expression.arguments.length) {
+                    throw new TypeError(line, `'${calleeName}' takes ${parameters.length} arguments`);
                 }
                 for (const [index, argument] of expression.arguments.entries()) {
-                    const parameter = callee.parameters[index] as Parameter;
+                    const parameter = parameters[index] as Parameter;
                     if (argument.moved !== parameter.owned) {
-                        throw new TypeError(line, `argument ${index + 1} of '${callee.name}' ${parameter.owned ? "needs" : "cannot have"} '^'`);
+                        throw new TypeError(line, `argument ${index + 1} of '${calleeName}' ${parameter.owned ? "needs" : "cannot have"} '^'`);
                     }
                     if (argument.moved && argument.value.kind !== "place") {
                         throw new TypeError(line, "'^' needs a place");
                     }
                     const argumentType = getExpressionType(argument.value, line);
                     if (!isSameType(argumentType, parameter.type)) {
-                        throw new TypeError(line, `argument ${index + 1} of '${callee.name}' needs ${formatType(parameter.type)}, found ${formatType(argumentType)}`);
+                        throw new TypeError(line, `argument ${index + 1} of '${calleeName}' needs ${formatType(parameter.type)}, found ${formatType(argumentType)}`);
+                    }
+                    // R32: a `*` parameter of a function type may only call closures that just read.
+                    if (parameter.type.kind === "reference" && parameter.type.access === "read" && argumentType.kind === "reference" && argumentType.target.kind === "function" && argumentType.target.writes) {
+                        throw new TypeError(line, `R32: argument ${index + 1} of '${calleeName}' is a closure that writes its captures, so it needs '&', not '*'`);
                     }
                 }
 
-                return callee.resultType;
+                return declared ? declared.resultType : (calleeType as Extract<Type, { kind: "function" }>).result;
             }
         }
+    };
+
+    // A called name that is not a function is a closure, or a reference to one.
+    const getCalledClosureType = (name: string, line: number): Type => {
+        const info = names.get(name);
+        if (!info || !isVisible(name)) {
+            throw new TypeError(line, `unknown function '${name}'`);
+        }
+        const type = info.type.kind === "reference" ? info.type.target : info.type;
+        if (type.kind !== "function") {
+            throw new TypeError(line, `'${name}' is not a function`);
+        }
+
+        return type;
     };
 
     const declareName = (name: string, info: NameInfo): void => {
@@ -298,7 +456,10 @@ export function checkTypes(program: Program): TypeResult {
     };
 
     const checkTypeExists = (type: Type, line: number): void => {
-        if (type.kind === "list" || type.kind === "slice") {
+        if (type.kind === "function") {
+            type.parameters.forEach((parameter) => checkTypeExists(parameter, line));
+            checkTypeExists(type.result, line);
+        } else if (type.kind === "list" || type.kind === "slice") {
             checkTypeExists(type.element, line);
         } else if (type.kind === "reference" || type.kind === "box") {
             checkTypeExists(type.target, line);
@@ -366,7 +527,7 @@ export function checkTypes(program: Program): TypeResult {
                         throw new TypeError(statement.line, `for needs a slice, found ${formatType(iterableType)}`);
                     }
                     // The checker keeps the slice in a hidden name for the whole loop.
-                    declareName(`__for${statement.line}`, { type: iterableType, mutable: false, line: statement.line });
+                    declareName(`__for${statement.id}`, { type: iterableType, mutable: false, line: statement.line });
                     scopes.push(new Set());
                     declareName(statement.binding, { type: { kind: "reference", access: iterableType.access, target: iterableType.element }, mutable: false, line: statement.line });
                     visit(statement.body);

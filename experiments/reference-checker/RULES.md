@@ -113,3 +113,23 @@ The rules come from `docs/feature-designs/value-semantics/learning-matcha-system
 - **R28. One place for all elements.** The checker cannot tell indexes apart, so every element of list `l` is the one inline place `l._`. A slice of `l` is a holder whose target is `l._`.
 - **R29. Loops keep their slice in use.** A `for` loop holds its slice for the whole loop, and every iteration borrows an element through it. So the list is locked for every iteration, and code in the body cannot grow it.
 - **R30. Growing is a write to the whole list.** `append` may move the buffer, so it is a write to the list. R8 and R9 then reject it while any slice, element reference or loop over the list is in use.
+
+## Slice 7: closures
+
+### The language of slice 7
+
+1. `(n: int) => expression` or `(n: int) => { statements return expression; }` creates a closure. `[^name]` in front moves an outer value in.
+2. A function type is written `(int) => unit`. A parameter's sign says what the function may do with a closure: `action: *(int) => int` calls closures that only read, and `action: &(int) => unit` also calls closures that write.
+3. A call of a variable of function type, or of a reference to one, calls the closure: `addToTotal(5)`, `action(1)`.
+
+### Rules
+
+- **R31. Inferred captures.** A closure captures every outer name it uses. It captures with `&` a name it writes, and with `*` a name it only reads. Creating the closure borrows each capture once, like `*name` or `&name`, and the closure holds those loans until its last use. A closure that writes a capture moves on assignment, and so does one that owns moved values.
+- **R32. Calls need the right access.** Calling a closure that writes its captures is a write to the closure: it needs a `var`, or a write reference. A `*` parameter of a function type cannot take such a closure.
+- **R33. Closure bodies.** A closure body is checked like a function body. Its captures stand for places outside, like parameters. Its result may point into its captures. It cannot store a new reference into a captured place, because a closure type has no arrows to say so. It cannot move a captured value out.
+- **R34. Calls through closures.** A call reads every value the captures reach (R23), and its result points into the closure and into everything the captures reach.
+
+### Left out
+
+- Arrows in function types, such as `(point: *Point) => unit { -> point.* }`. Without them, R33 forbids storing new references into captured places.
+- Closures that can be called once, such as `^() => unit`. R33 forbids moving a captured value out instead.
