@@ -109,7 +109,8 @@ export function formatArrows(arrows: Arrow[]): string {
 
 function formatFunction(declaration: FunctionDeclaration, lines: string[]): void {
     const parameters = declaration.parameters.map((parameter) => `${parameter.owned ? "^" : ""}${parameter.name}: ${formatType(parameter.type)}${formatArrows(parameter.arrows)}`);
-    lines.push(`item ${declaration.name}(${parameters.join(", ")}): ${formatType(declaration.resultType)}${formatArrows(declaration.resultArrows)} = {`);
+    const typeParameters = declaration.typeParameters.length === 0 ? "" : `<${declaration.typeParameters.map((parameter) => (parameter.copyable ? `${parameter.name}: Copyable` : parameter.name)).join(", ")}>`;
+    lines.push(`item ${declaration.name}${typeParameters}(${parameters.join(", ")}): ${formatType(declaration.resultType)}${formatArrows(declaration.resultArrows)} = {`);
     formatStatements(declaration.body, "    ", lines);
     if (declaration.result) {
         lines.push(`    return ${formatExpression(declaration.result)};`);

@@ -20,7 +20,7 @@ A throwaway prototype that tests whether the reference rules in `docs/feature-de
 
 ## Slices
 
-Each slice goes through the whole loop before the next one starts. A slice is done when 100,000 generated programs find no hole.
+Each slice goes through the whole loop before the next one starts. A slice is done when 1,000,000 generated programs find no hole. All eight are done. `FINDINGS.md` starts with a summary.
 
 1. Locals, `*`, `&`, blocks, and the lock rule
 2. Branches and loops
@@ -35,6 +35,10 @@ Each slice goes through the whole loop before the next one starts. A slice is do
 
 ```bash
 npm test
+```
+
+```bash
+FUZZ_RUNS=1000000 npx vitest run tests/differential.test.ts --testTimeout=0
 ```
 
 ```bash

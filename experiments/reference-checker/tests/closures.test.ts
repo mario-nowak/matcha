@@ -82,4 +82,10 @@ describe("closures", () => {
 
         expectRejection(result, "R3", 2);
     });
+
+    it("rejects with R4 when checking a call of an owning closure after it was moved", () => {
+        const result = checkSource(["var values = List(0);", "var keepValues = [^values] (n: int) => { };", "var moved = keepValues;", "keepValues(0);"]);
+
+        expectRejection(result, "R4", 4);
+    });
 });

@@ -133,3 +133,15 @@ The rules come from `docs/feature-designs/value-semantics/learning-matcha-system
 
 - Arrows in function types, such as `(point: *Point) => unit { -> point.* }`. Without them, R33 forbids storing new references into captured places.
 - Closures that can be called once, such as `^() => unit`. R33 forbids moving a captured value out instead.
+
+## Slice 8: generic functions
+
+### The language of slice 8
+
+1. `item first<T: Copyable>(items: []T): T -> items[_].* = { return items[0]; };` declares a generic function. `T: Copyable` is the only constraint.
+2. A call infers `T` from the arguments: `first(items(points))`.
+
+### Rules
+
+- **R35. Type parameters.** A generic function is checked once, with `T` unknown. A value of an unmarked `T` may only be moved. `T: Copyable` allows copies, and a call that gives it a moving type is an error. A value of `T` may hold references, so every result of type `T` needs an arrow.
+- **R36. Arrows on type parameters.** `.*` on a value of `T` means wherever its references point: the target of a reference, the targets of a structure's references, the targets of the references inside a box, and nothing for a value without references. The declared signature decides this meaning, whatever type `T` has at a call. At a call, the checker resolves the arrows with the type that the call gives `T`.

@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { interpret, type Violation } from "../src/interpreter.ts";
 import { parseProgram } from "../src/parser.ts";
+import { checkTypes } from "../src/types.ts";
 
 function runLines(lines: string[], choices?: boolean[]) {
     return interpret(parseProgram(lines.join("\n")), choices);
+}
+
+// The type pass fills in the type arguments of generic calls.
+function runCheckedLines(lines: string[], choices?: boolean[]) {
+    const program = parseProgram(lines.join("\n"));
+    const typeResult = checkTypes(program);
+    if (!typeResult.ok) {
+        throw new Error(typeResult.message);
+    }
+
+    return interpret(program, choices);
 }
 
 function summarize(violations: Violation[]): { kind: Violation["kind"]; line: number }[] {
@@ -702,6 +714,82 @@ describe("interpreter", () => {
                 { kind: "shared-write", line: 6 },
                 { kind: "unique-alias", line: 3 },
             ]);
+        });
+    });
+    describe("generics", () => {
+        const firstLines = ["item first<T: Copyable>(items: []T): T -> items[_].* = {", "    return items[0];", "};"];
+
+        it("returns the first int when calling a generic function with an int type argument", () => {
+            const lines = [...firstLines, "var list = List(1, 2);", "val a = first(items(list));"];
+
+            const result = runCheckedLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["a", 1]]));
+        });
+
+        it("returns the first structure when calling a generic function with a structure type argument", () => {
+            const lines = ["item Point = structure { x: int; y: int; };", ...firstLines, "var list = List(Point { x = 1, y = 2 }, Point { x = 3, y = 4 });", "val point = first(items(list));", "val x = point.x;", "val y = point.y;"];
+
+            const result = runCheckedLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["x", 1], ["y", 2]]));
+        });
+
+        it("returns the first reference when calling a generic function with a reference type argument", () => {
+            const lines = [
+                "item Point = structure { x: int; y: int; };",
+                ...firstLines,
+                "var a = Point { x = 1, y = 2 };",
+                "var b = Point { x = 3, y = 4 };",
+                "var list = List(*a, *b);",
+                "val chosen = first(items(list));",
+                "val x = chosen.*.x;",
+            ];
+
+            const result = runCheckedLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["x", 1]]));
+        });
+
+        const pickLines = ["item pick<T>(a: *T, b: *T): *T -> a.*, b.* = {", "    return a;", "};"];
+
+        it("reports no violations when the target that a generic function did not return is written before reading through the result", () => {
+            const lines = [...pickLines, "var x = 1;", "var y = 2;", "val chosen = pick(*x, *y);", "y = 5;", "val value = chosen.*;"];
+
+            const result = runCheckedLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["x", 1], ["y", 5], ["value", 1]]));
+        });
+
+        it("reports a shared write when the target that a generic function returned is written before reading through the result", () => {
+            const lines = [...pickLines, "var x = 1;", "var y = 2;", "val chosen = pick(*x, *y);", "x = 5;", "val value = chosen.*;"];
+
+            const result = runCheckedLines(lines);
+
+            expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 7 }]);
+        });
+
+        const keepLines = ["item keep<T>(list: &List<T> -> value.*, ^value: T): unit = {", "    append(list.*, value);", "};"];
+
+        it("reports no violations and keeps the box in the list when a generic function moves a box argument into a list", () => {
+            const lines = [...keepLines, "var boxes = List(Box(1));", "val box = Box(2);", "keep(&boxes, ^box);", "val check = items(boxes);", "val kept = check[1].*;"];
+
+            const result = runCheckedLines(lines);
+
+            expect(result.violations).toEqual([]);
+            expect(result.finalValues).toEqual(new Map([["kept", 2]]));
+        });
+
+        it("reports a use after move when a box is used after a generic function moved it into a list", () => {
+            const lines = [...keepLines, "var boxes = List(Box(1));", "val box = Box(2);", "keep(&boxes, ^box);", "val kept = box.*;"];
+
+            const result = runCheckedLines(lines);
+
+            expect(result.violations).toEqual([{ kind: "use-after-move", line: 7, message: "line 7: follows the box in 'box', which was moved out on line 6" }]);
         });
     });
 });

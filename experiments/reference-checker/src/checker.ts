@@ -1,4 +1,4 @@
-import { getRootName, isSameType, type Expression, type FunctionDeclaration, type Place, type Program, type Statement, type Type } from "./ast.ts";
+import { getRootName, isSameType, substituteType, type Expression, type FunctionDeclaration, type Place, type Program, type Statement, type Type } from "./ast.ts";
 import { checkTypes, findCaptures, getFieldType, isMovingType, listReferencePaths, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
 
 export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10" | "R21" | "R22" | "R33";
@@ -684,15 +684,21 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     };
 
     // Resolves an arrow of the callee's signature in the caller: the parameter stands for the argument value.
-    const resolveArrowInCaller = (path: string, argumentValues: Map<string, Value>, parameterTypes: Map<string, Type>): Set<string> => {
+    // `parameterTypes` are the types at this call. `declaredTypes` are the types in the signature, which can contain type
+    // parameters. The signature decides what `.*` means: on a declared type parameter, it means "wherever the references
+    // inside point", whatever type the parameter has at this call (R36).
+    const resolveArrowInCaller = (path: string, argumentValues: Map<string, Value>, parameterTypes: Map<string, Type>, declaredTypes: Map<string, Type> = parameterTypes): Set<string> => {
         const [root, ...segments] = path.split(".");
         const argumentValue = argumentValues.get(root as string) as Value;
         let type = parameterTypes.get(root as string) as Type;
+        let declared: Type | null = declaredTypes.get(root as string) as Type;
         let relative = "";
         let cells = null as Set<string> | null;
         for (const rawSegment of segments) {
+            const isDeclaredParameter: boolean = declared?.kind === "parameter";
             // `.*` on a box enters the value the box owns, which stays inside the argument.
-            const segment = rawSegment === "*" && type.kind === "box" ? "box" : rawSegment;
+            const segment: string = rawSegment === "*" && type.kind === "box" && !isDeclaredParameter ? "box" : rawSegment;
+            declared = declared && declared.kind !== "parameter" ? stepType(declared, segment, structures) : null;
             if (segment !== "*") {
                 type = stepType(type, segment, structures);
                 if (cells === null) {
@@ -702,11 +708,11 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 }
                 continue;
             }
-            if (type.kind === "slice") {
+            if (type.kind === "slice" && !isDeclaredParameter) {
                 type = { kind: "reference", access: type.access, target: type.element };
             }
-            if (type.kind !== "reference") {
-                // `.*` on a structure at the end: the targets of the references inside it.
+            if (type.kind !== "reference" || isDeclaredParameter) {
+                // `.*` on a structure, or on a declared type parameter, at the end: the targets of the references inside it.
                 if (cells === null) {
                     cells = new Set<string>();
                     for (const [key, inside] of argumentValue) {
@@ -795,6 +801,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const nameType = (names.get(expression.callee) as NameInfo).type;
         const closureType = (nameType.kind === "reference" ? nameType.target : nameType) as Extract<Type, { kind: "function" }>;
         const place: Place = nameType.kind === "reference" ? { kind: "dereference", of: { kind: "name", name: expression.callee } } : { kind: "name", name: expression.callee };
+        requireNotConsumed(place);
         const accessMode = closureType.writes ? "write" : "read";
         if (accessMode === "write" && !isWritablePlace(place)) {
             reject("R2", `calling '${expression.callee}' writes its captures, so it needs a var or a write reference`);
@@ -858,7 +865,11 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             return evaluateClosureCall(expression);
         }
         const callee = functions.get(expression.callee) as FunctionDeclaration;
-        const parameterTypes = new Map(callee.parameters.map((parameter) => [parameter.name, parameter.type]));
+        // R36: a generic callee is checked once. At the call, its type parameters have the types the type pass inferred.
+        const typeArguments = expression.typeArguments ?? new Map<string, Type>();
+        const declaredTypes = new Map(callee.parameters.map((parameter) => [parameter.name, parameter.type]));
+        const parameterTypes = new Map(callee.parameters.map((parameter) => [parameter.name, substituteType(parameter.type, typeArguments)]));
+        const resultType = substituteType(callee.resultType, typeArguments);
         const argumentValues = new Map<string, Value>();
         for (const [index, argument] of expression.arguments.entries()) {
             const value = evaluateExpression(argument.value);
@@ -873,7 +884,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             const loans: Loan[] = [];
             const parents = new Set<string>();
             for (const path of paths) {
-                for (const cell of resolveArrowInCaller(path, argumentValues, parameterTypes)) {
+                for (const cell of resolveArrowInCaller(path, argumentValues, parameterTypes, declaredTypes)) {
                     cells.add(cell);
                 }
                 const argumentValue = argumentValues.get(getRoot(path)) as Value;
@@ -891,13 +902,13 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             if (parameter.arrows.length === 0 || parameter.type.kind !== "reference") {
                 continue;
             }
-            const targetType = parameter.type.target;
+            const targetType = substituteType(parameter.type.target, typeArguments);
             const fieldArrows = new Map<string, string[]>();
             for (const arrow of parameter.arrows.filter((candidate) => candidate.field !== null)) {
                 fieldArrows.set(arrow.field as string, [...(fieldArrows.get(arrow.field as string) ?? []), arrow.path]);
             }
             const wholePaths = parameter.arrows.filter((candidate) => candidate.field === null).map((arrow) => arrow.path);
-            const behindCells = resolveArrowInCaller(`${parameter.name}.*`, argumentValues, parameterTypes);
+            const behindCells = resolveArrowInCaller(`${parameter.name}.*`, argumentValues, parameterTypes, declaredTypes);
             for (const relative of listReferencePaths(targetType, structures)) {
                 const fieldPaths = [...fieldArrows].filter(([field]) => relative === field || relative.startsWith(`${field}.`)).flatMap(([, paths]) => paths);
                 const contribution = collectContributions([...fieldPaths, ...wholePaths]);
@@ -915,10 +926,10 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         }
         // R21: every reference in the result points where the result's arrows say.
         const result: Value = new Map();
-        for (const relative of listReferencePaths(callee.resultType, structures)) {
+        for (const relative of listReferencePaths(resultType, structures)) {
             const paths = callee.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).map((arrow) => arrow.path);
             const contribution = collectContributions(paths);
-            const kind = getAccessAt(callee.resultType, relative);
+            const kind = getAccessAt(resultType, relative);
             result.set(relative, { targets: contribution.cells, loans: [...[...contribution.cells].map((cell) => ({ kind, cell })), ...contribution.loans], parents: contribution.parents });
         }
 
@@ -1056,6 +1067,9 @@ function resolveArrowInCallee(environment: Environment, path: string): Set<strin
         } else if (type.kind === "reference" || type.kind === "slice") {
             type = type.kind === "reference" ? type.target : type.element;
             current = `${current}.*`;
+        } else if (type.kind === "parameter") {
+            // Wherever a value of a type parameter points: its unknown place `value.*`.
+            return new Set([`${current}.*`]);
         } else {
             return new Set(listReferencePaths(type, environment.structures).map((relative) => `${current}${relative === "" ? "" : `.${relative}`}.*`));
         }
@@ -1185,6 +1199,7 @@ function checkClosure(environment: Environment, closure: Extract<Expression, { k
     const captures = findClosureCaptures(environment, closure);
     const declaration: FunctionDeclaration = {
         name: `the closure on line ${closure.line}`,
+        typeParameters: [],
         parameters: closure.parameters.map((parameter) => ({ name: parameter.name, owned: false, type: parameter.type, arrows: [] })),
         resultType: { kind: "unit" },
         resultArrows: [],
@@ -1215,6 +1230,9 @@ function createParameterState(environment: Environment, declaration: FunctionDec
         } else if (type.kind === "slice") {
             holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
             expand(`${path}.*`, type.element);
+        } else if (type.kind === "parameter") {
+            // A value of a type parameter may be a reference. Wherever it points is the unknown place `path.*`.
+            holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
         } else if (type.kind === "list") {
             expand(`${path}._`, type.element);
         } else if (type.kind === "structure") {

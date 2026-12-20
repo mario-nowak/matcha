@@ -1,4 +1,4 @@
-import { formatType, intType, isSameType, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
+import { formatType, intType, isSameType, substituteType, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 
 export type NameInfo = { type: Type; mutable: boolean; line: number };
 
@@ -21,6 +21,10 @@ export function isMovingType(type: Type, structures: Structures): boolean {
     if (type.kind === "function") {
         // A closure that writes a capture holds a write reference, and one that owns moved values owns them.
         return type.writes || type.owns;
+    }
+    if (type.kind === "parameter") {
+        // R35: a value of a type parameter may only be moved, unless the parameter is `Copyable`.
+        return !type.copyable;
     }
 
     return type.kind === "box" || type.kind === "list" || (type.kind === "slice" && type.access === "write");
@@ -139,7 +143,8 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
 
 // The paths inside a value of this type that hold references, relative to the value. "" is the value itself.
 export function listReferencePaths(type: Type, structures: Structures, prefix = ""): string[] {
-    if (type.kind === "reference") {
+    // A value of a type parameter may be a reference, so it counts as one.
+    if (type.kind === "reference" || type.kind === "parameter") {
         return [prefix];
     }
     if (type.kind === "box") {
@@ -306,6 +311,9 @@ export function checkTypes(program: Program): TypeResult {
             }
             case "call": {
                 const declared = functions.get(expression.callee);
+                if (declared && declared.typeParameters.length > 0) {
+                    return getGenericCallType(expression, declared, line);
+                }
                 const calleeType = declared ? null : getCalledClosureType(expression.callee, line);
                 const parameters: Parameter[] = declared ? declared.parameters : (calleeType as Extract<Type, { kind: "function" }>).parameters.map((type, index) => ({ name: `#${index}`, owned: false, type, arrows: [] }));
                 const calleeName = declared ? declared.name : expression.callee;
@@ -333,6 +341,89 @@ export function checkTypes(program: Program): TypeResult {
                 return declared ? declared.resultType : (calleeType as Extract<Type, { kind: "function" }>).result;
             }
         }
+    };
+
+    // R35: a call of a generic function infers each type parameter from the arguments, and checks `Copyable`.
+    const getGenericCallType = (expression: Extract<Expression, { kind: "call" }>, declared: FunctionDeclaration, line: number): Type => {
+        if (declared.parameters.length !== expression.arguments.length) {
+            throw new TypeError(line, `'${declared.name}' takes ${declared.parameters.length} arguments`);
+        }
+        const typeArguments = new Map<string, Type>();
+        const unify = (expected: Type, actual: Type): boolean => {
+            if (expected.kind === "parameter") {
+                const bound = typeArguments.get(expected.name);
+                if (bound) {
+                    return isSameType(bound, actual);
+                }
+                typeArguments.set(expected.name, actual);
+
+                return true;
+            }
+            if (expected.kind !== actual.kind) {
+                return false;
+            }
+            if (expected.kind === "reference" && actual.kind === "reference") {
+                return expected.access === actual.access && unify(expected.target, actual.target);
+            }
+            if (expected.kind === "box" && actual.kind === "box") {
+                return unify(expected.target, actual.target);
+            }
+            if ((expected.kind === "list" && actual.kind === "list") || (expected.kind === "slice" && actual.kind === "slice")) {
+                return (expected.kind !== "slice" || actual.kind !== "slice" || expected.access === actual.access) && unify(expected.element, (actual as { element: Type }).element);
+            }
+
+            return isSameType(expected, actual);
+        };
+        for (const [index, argument] of expression.arguments.entries()) {
+            const parameter = declared.parameters[index] as Parameter;
+            if (argument.moved !== parameter.owned) {
+                throw new TypeError(line, `argument ${index + 1} of '${declared.name}' ${parameter.owned ? "needs" : "cannot have"} '^'`);
+            }
+            const argumentType = getExpressionType(argument.value, line);
+            if (!unify(parameter.type, argumentType)) {
+                throw new TypeError(line, `argument ${index + 1} of '${declared.name}' needs ${formatType(parameter.type)}, found ${formatType(argumentType)}`);
+            }
+        }
+        for (const typeParameter of declared.typeParameters) {
+            const bound = typeArguments.get(typeParameter.name);
+            if (!bound) {
+                throw new TypeError(line, `'${typeParameter.name}' of '${declared.name}' cannot be inferred from the arguments`);
+            }
+            if (typeParameter.copyable && isMovingType(bound, structures)) {
+                throw new TypeError(line, `R35: '${typeParameter.name}' of '${declared.name}' must be Copyable, but ${formatType(bound)} moves`);
+            }
+        }
+        expression.typeArguments = typeArguments;
+
+        return substituteType(declared.resultType, typeArguments);
+    };
+
+    // Turns the uses of a generic function's type parameters, which the parser read as structure names, into type parameters.
+    const resolveTypeParameters = (declaration: FunctionDeclaration): void => {
+        const byName = new Map(declaration.typeParameters.map((parameter) => [parameter.name, parameter]));
+        const resolve = (type: Type): Type => {
+            if (type.kind === "structure" && byName.has(type.name)) {
+                const parameter = byName.get(type.name) as { name: string; copyable: boolean };
+
+                return { kind: "parameter", name: parameter.name, copyable: parameter.copyable };
+            }
+            switch (type.kind) {
+                case "reference":
+                case "box":
+                    return { ...type, target: resolve(type.target) };
+                case "list":
+                case "slice":
+                    return { ...type, element: resolve(type.element) };
+                case "function":
+                    return { ...type, parameters: type.parameters.map(resolve), result: resolve(type.result) };
+                default:
+                    return type;
+            }
+        };
+        for (const parameter of declaration.parameters) {
+            parameter.type = resolve(parameter.type);
+        }
+        declaration.resultType = resolve(declaration.resultType);
     };
 
     // A called name that is not a function is a closure, or a reference to one.
@@ -368,7 +459,13 @@ export function checkTypes(program: Program): TypeResult {
         let type = parameter.type;
         let followsReference = false;
         for (const [index, segment] of segments.entries()) {
-            if (segment === "*" && type.kind === "slice") {
+            if (segment === "*" && type.kind === "parameter") {
+                // `.*` on a value of a type parameter: wherever its references point.
+                if (index !== segments.length - 1) {
+                    throw new TypeError(line, `arrow '${path}' cannot continue after a type parameter`);
+                }
+                followsReference = true;
+            } else if (segment === "*" && type.kind === "slice") {
                 type = type.element;
                 followsReference = true;
             } else if (segment === "*" && type.kind === "box") {
@@ -435,6 +532,7 @@ export function checkTypes(program: Program): TypeResult {
             functions.set(declaration.name, declaration);
         }
         for (const declaration of program.functions) {
+            resolveTypeParameters(declaration);
             checkTypeExists(declaration.resultType, declaration.line);
             scopes.push(new Set());
             for (const parameter of declaration.parameters) {
@@ -456,6 +554,9 @@ export function checkTypes(program: Program): TypeResult {
     };
 
     const checkTypeExists = (type: Type, line: number): void => {
+        if (type.kind === "parameter") {
+            return;
+        }
         if (type.kind === "function") {
             type.parameters.forEach((parameter) => checkTypeExists(parameter, line));
             checkTypeExists(type.result, line);

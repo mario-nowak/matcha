@@ -1,5 +1,46 @@
 # Findings
 
+## Summary (2026-12-20)
+
+All eight slices are done. Each one ended with 1,000,000 generated programs, checked by the static checker and run by an independent interpreter, without a hole. Each one also caught a bug planted on purpose, which shows the test can find errors of that kind.
+
+### Holes the fuzzer found, now fixed
+
+| Slice | Hole | Rule |
+|---|---|---|
+| 1 | A read later in the same statement was not counted as a use. | R6 |
+| 1 | A move did not count as a write. | R8 |
+| 1 | A write reference could be taken through a read reference. | R2 |
+| 1 | A value read through references created later was not counted as used. | R6 |
+| 3 | References inside a value under construction belonged to no name. | R19 |
+| 4 | The draft's case 7 (a field arrow replaces the old target) is unsound. | R22 |
+| 4 | A call reads everything its arguments reach. | R23 |
+| 4 | An arrow means "into", not "exactly". | R24 |
+| 7 | A closure body could move a captured value out. | R33 |
+| 7 | A moved closure could still be called. | R4 |
+
+### Changes to the design
+
+1. **Parameter arrows add targets, they never replace them.** This reverses the draft's case 7, which the user confirmed on 2026-12-18. A signature cannot promise that the body stores on every path.
+2. **"In use" means every real read of a value.** That includes reads later in the same statement, reads through references created later, and reads inside a called function. The draft's "until its last use" was right, but "use" needed this meaning.
+3. **A call uses everything its arguments reach (R23).** A signature says where references may point after a call, but not what the body reads.
+4. **Closures leave out two features.** Arrows in function types and closures that can be called once are left out. The prototype uses a stricter rule instead (R33).
+
+### What held up without change
+
+1. Paths as places, with field precision (slice 3).
+2. `[_]` for every element of a list (slice 6).
+3. Boxes as an inline part of their owner (slice 5).
+4. Function signatures with arrows, checked once against the body and used alone at the call (slice 4).
+5. One generic signature for every type argument, with `.*` on `T` meaning "wherever its references point" (slice 8).
+
+### Weak spots of the test
+
+1. The interpreter runs one path per program, so "rejected, but nothing broke" overstates how strict the checker is.
+2. Coverage of the newer slices is thin. About 1% to 2% of generated programs are accepted and use closures or generic calls. The planted generic bug needed 87,710 programs.
+3. The draft's case 7 problem was found by a hand-written program, not by the fuzzer. Function bodies that store on some paths only were too rare.
+4. The language is a small model of Matcha: no real conditions, no `match`, no errors with `try`, no tasks, no resources.
+
 ## Slice 1: locals, references, and blocks (2026-12-19)
 
 Status: done. 1,000,000 generated programs found no hole after the fixes below.
@@ -162,3 +203,27 @@ Status: done. 1,000,000 generated programs found no hole after the fix below.
 The draft's closure model holds: inferred captures, `*` and `&` parameters for read and write calls, and results that point into the closure. Two parts were left out on purpose, and the prototype uses a stricter rule for each: arrows in function types, and closures that can be called once.
 
 The model also confirms the earlier idea that closures are sugar. Every closure rule here is a structure rule (captures are fields holding references) plus a function rule (the body is checked against its captures like parameters).
+
+## Slice 8: generic functions (2026-12-20)
+
+Status: done. 1,000,000 generated programs found no hole in generics. The same run found one more hole in closures, which is fixed.
+
+### What changed
+
+1. The type pass infers `T` at each call and checks `Copyable` (R35). It stores the inferred types on the call.
+2. Inside a generic body, a value of `T` counts as a possible reference to an unknown place `value.*`. At a call, the checker resolves the arrows with the inferred type (R36).
+3. The interpreter needed no change. It works on run-time values only, so a value of `T` runs as whatever it holds.
+
+### Hole found, in closures
+
+1. **A moved closure could still be called.** `var moved = keepValues; keepValues(0);` called an owning closure after it moved. The closure call did not check R4. Fix: one line in the closure call.
+
+### Checking the test itself
+
+1. Coverage: in 20,000 programs, 370 are accepted and call a generic function. The six working templates are all called. `g4`, which needs a list behind a write reference and an owned argument, is the rarest.
+2. A planted bug: when `.*` on a declared `T` resolved to nothing at a call, the fuzzer found a hole after 87,710 programs. That is the slowest find of all slices, because generic calls with reference types are rare.
+
+### Result for the design
+
+The central claim from the generics discussion holds: one signature such as `first<T: Copyable>(items: []T): T -> items[_].*` is sound for `int`, `Point`, `*Point`, a structure with references, and a box with a reference. The only subtle point was the meaning of `.*`. It has to come from the declared signature (on `T`: wherever its references point), not from the type at the call, or a box would be entered instead of followed.
+

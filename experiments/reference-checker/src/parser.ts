@@ -1,4 +1,4 @@
-import type { Argument, Arrow, Expression, FunctionDeclaration, Parameter, Place, Program, Statement, StructureDeclaration, Type } from "./ast.ts";
+import type { Argument, Arrow, Expression, FunctionDeclaration, Parameter, Place, Program, Statement, StructureDeclaration, Type, TypeParameter } from "./ast.ts";
 
 type Token = { text: string; kind: "identifier" | "number" | "symbol" | "end"; line: number };
 
@@ -459,6 +459,27 @@ export function parseProgram(source: string): Program {
     };
 
     const parseFunctionDeclaration = (start: Token, name: string): FunctionDeclaration => {
+        // `<T, U: Copyable>`. The type pass turns uses of `T` in the signature and body into type parameters.
+        const typeParameters: TypeParameter[] = [];
+        if (isSymbol("<")) {
+            next();
+            while (!isSymbol(">")) {
+                const parameterName = expectIdentifier().text;
+                let copyable = false;
+                if (isSymbol(":")) {
+                    next();
+                    if (expectIdentifier().text !== "Copyable") {
+                        throw new Error(`line ${start.line}: the only constraint is 'Copyable'`);
+                    }
+                    copyable = true;
+                }
+                typeParameters.push({ name: parameterName, copyable });
+                if (!isSymbol(">")) {
+                    expectSymbol(",");
+                }
+            }
+            expectSymbol(">");
+        }
         expectSymbol("(");
         const parameters: Parameter[] = [];
         while (!isSymbol(")")) {
@@ -495,14 +516,14 @@ export function parseProgram(source: string): Program {
         const end = expectSymbol("}");
         expectSymbol(";");
 
-        return { name, parameters, resultType, resultArrows, body, result, line: start.line, resultLine, endLine: end.line };
+        return { name, typeParameters, parameters, resultType, resultArrows, body, result, line: start.line, resultLine, endLine: end.line };
     };
 
     const structures: StructureDeclaration[] = [];
     const functions: FunctionDeclaration[] = [];
     const body: Statement[] = [];
     while (peek().kind !== "end") {
-        if (isKeyword("item") && tokens[position + 2]?.text === "(") {
+        if (isKeyword("item") && (tokens[position + 2]?.text === "(" || tokens[position + 2]?.text === "<")) {
             const start = next();
             functions.push(parseFunctionDeclaration(start, expectIdentifier().text));
         } else if (isKeyword("item")) {

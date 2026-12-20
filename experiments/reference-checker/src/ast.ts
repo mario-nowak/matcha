@@ -12,7 +12,9 @@ export type Type =
     | { kind: "slice"; access: Access; element: Type }
     // A closure. `writes`: a call writes a capture, so it needs write access. `owns`: it owns moved values.
     // A written function type such as `(int) => unit` has neither. A parameter's sign says what it may do.
-    | { kind: "function"; parameters: Type[]; result: Type; writes: boolean; owns: boolean };
+    | { kind: "function"; parameters: Type[]; result: Type; writes: boolean; owns: boolean }
+    // A type parameter of a generic function. Without `Copyable`, a value of it may only be moved.
+    | { kind: "parameter"; name: string; copyable: boolean };
 
 // `slice[index]` names one element. The checker cannot tell indexes apart, so every element is the same place.
 export type Place = { kind: "name"; name: string } | { kind: "dereference"; of: Place } | { kind: "field"; of: Place; field: string } | { kind: "index"; of: Place; index: Expression };
@@ -23,7 +25,8 @@ export type Expression =
     | { kind: "place"; place: Place }
     | { kind: "borrow"; access: Access; place: Place }
     | { kind: "structure"; typeName: string; fields: { name: string; value: Expression }[] }
-    | { kind: "call"; callee: string; arguments: Argument[] }
+    // The type pass fills in `typeArguments` for a call of a generic function.
+    | { kind: "call"; callee: string; arguments: Argument[]; typeArguments?: Map<string, Type> }
     | { kind: "box"; value: Expression }
     | { kind: "list"; elements: Expression[] }
     // `items(list)` and `mutableItems(list)` borrow the elements of a list as a slice.
@@ -53,8 +56,11 @@ export type Arrow = { field: string | null; path: string };
 
 export type Parameter = { name: string; owned: boolean; type: Type; arrows: Arrow[] };
 
+export type TypeParameter = { name: string; copyable: boolean };
+
 export type FunctionDeclaration = {
     name: string;
+    typeParameters: TypeParameter[];
     parameters: Parameter[];
     resultType: Type;
     resultArrows: Arrow[];
@@ -89,6 +95,9 @@ export function isSameType(left: Type, right: Type): boolean {
     if (left.kind === "slice" || right.kind === "slice") {
         return left.kind === "slice" && right.kind === "slice" && left.access === right.access && isSameType(left.element, right.element);
     }
+    if (left.kind === "parameter" || right.kind === "parameter") {
+        return left.kind === "parameter" && right.kind === "parameter" && left.name === right.name;
+    }
     if (left.kind === "function" || right.kind === "function") {
         return (
             left.kind === "function" &&
@@ -121,10 +130,33 @@ export function formatType(type: Type): string {
     if (type.kind === "function") {
         return `(${type.parameters.map(formatType).join(", ")}) => ${formatType(type.result)}`;
     }
+    if (type.kind === "parameter") {
+        return type.name;
+    }
 
     return (type.access === "read" ? "*" : "&") + formatType(type.target);
 }
 
 export function getRootName(place: Place): string {
     return place.kind === "name" ? place.name : getRootName(place.of);
+}
+
+// Replaces type parameters with the types a call gives them.
+export function substituteType(type: Type, typeArguments: Map<string, Type>): Type {
+    switch (type.kind) {
+        case "parameter":
+            return typeArguments.get(type.name) ?? type;
+        case "reference":
+            return { ...type, target: substituteType(type.target, typeArguments) };
+        case "box":
+            return { ...type, target: substituteType(type.target, typeArguments) };
+        case "list":
+            return { ...type, element: substituteType(type.element, typeArguments) };
+        case "slice":
+            return { ...type, element: substituteType(type.element, typeArguments) };
+        case "function":
+            return { ...type, parameters: type.parameters.map((parameter) => substituteType(parameter, typeArguments)), result: substituteType(type.result, typeArguments) };
+        default:
+            return type;
+    }
 }

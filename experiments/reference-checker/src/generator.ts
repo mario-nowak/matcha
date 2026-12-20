@@ -1,5 +1,5 @@
 import fc from "fast-check";
-import { intType, isSameType, type Arrow, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
+import { intType, isSameType, substituteType, type Arrow, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 import { parseProgram } from "./parser.ts";
 import { findCaptures } from "./types.ts";
 import { formatProgram } from "./printer.ts";
@@ -38,11 +38,55 @@ const structures: StructureDeclaration[] = [
     { name: "Holder", moving: true, fields: [{ name: "inner", type: boxOf(intType) }], line: 0 },
 ];
 
+const typeArgumentPalette: Type[] = [intType, pointType, readOf(pointType), pairType, boxOf(intType), readOf(intType), boxOf(readOf(intType)), writeOf(intType)];
 const readCallType: Type = { kind: "function", parameters: [intType], result: intType, writes: false, owns: false };
 const writeCallType: Type = { kind: "function", parameters: [intType], result: { kind: "unit" }, writes: false, owns: false };
 const parameterPalette: Type[] = [readOf(readCallType), writeOf(writeCallType), intType, pointType, readOf(intType), writeOf(intType), readOf(pointType), writeOf(pointType), readOf(pairType), writeOf(pairType), pairType, writeOf(cursorType), readOf(cursorType), leverType, boxOf(intType), readOf(boxOf(pointType)), writeOf(boxOf(intType)), holderType, sliceOf("read", pointType), sliceOf("write", intType), writeOf(listOf(intType)), sliceOf("read", readOf(intType))];
 const listElementPalette: Type[] = [intType, pointType, readOf(intType), readOf(pointType)];
 const resultPalette: Type[] = [{ kind: "unit" }, intType, readOf(intType), readOf(pointType), writeOf(intType), writeOf(pointType), pairType, readOf(pairType), cursorType, boxOf(intType), readOf(intType)];
+
+// Generic functions, written once. Two of them break their arrows on purpose, to test R21 and R22.
+const genericSource = [
+    "item g0<T: Copyable>(g0a: []T): T -> g0a[_].* = { return g0a[0]; };",
+    "item g1<T>(g1a: []T): *T -> g1a[_] = { return *g1a[0]; };",
+    "item g2<T>(g2a: *T, g2b: *T): *T -> g2a.*, g2b.* = { if ? { val g2c = 1; } return g2a; };",
+    "item g3<T: Copyable>(g3a: *T): T -> g3a.*.* = { return g3a.*; };",
+    "item g4<T>(g4a: &List<T> -> g4b.*, ^g4b: T): unit = { append(g4a.*, g4b); };",
+    "item g5<T: Copyable>(g5a: &T -> g5b.*.*, g5b: *T): unit = { if ? { g5a.* = g5b.*; } };",
+    "item g6<T: Copyable>(g6a: []T, g6b: []T): T -> g6a[_].* = { return g6b[0]; };",
+    "item g7<T: Copyable>(g7a: &T, g7b: *T): unit = { g7a.* = g7b.*; };",
+].join("\n");
+const brokenGenerics = new Set(["g6", "g7"]);
+
+// The type parameter `T` of each template, as the type pass would resolve it.
+function resolveGeneric(declaration: FunctionDeclaration): FunctionDeclaration {
+    const parameter = declaration.typeParameters[0] as { name: string; copyable: boolean };
+    const resolve = (type: Type): Type => {
+        if (type.kind === "structure" && type.name === parameter.name) {
+            return { kind: "parameter", name: parameter.name, copyable: parameter.copyable };
+        }
+        switch (type.kind) {
+            case "reference":
+            case "box":
+                return { ...type, target: resolve(type.target) };
+            case "list":
+            case "slice":
+                return { ...type, element: resolve(type.element) };
+            default:
+                return type;
+        }
+    };
+
+    return { ...declaration, parameters: declaration.parameters.map((item) => ({ ...item, type: resolve(item.type) })), resultType: resolve(declaration.resultType) };
+}
+
+let genericTemplates: FunctionDeclaration[] | null = null;
+
+function listGenericTemplates(): FunctionDeclaration[] {
+    genericTemplates ??= parseProgram(genericSource).functions.map(resolveGeneric);
+
+    return genericTemplates;
+}
 
 function pick<T>(items: T[], index: number): T | undefined {
     return items.length === 0 ? undefined : items[index % items.length];
@@ -228,7 +272,7 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
 
             return values;
         }
-        if (type.kind === "function") {
+        if (type.kind === "function" || type.kind === "parameter") {
             return values;
         }
         const target = type.target;
@@ -340,6 +384,49 @@ function buildStatements(operations: Operation[], initialBindings: Binding[], fu
                 );
                 const writes = [...captures.values()].some((mode) => mode === "write");
                 declare(true, closure, { kind: "function", parameters: parameters.map((parameter) => parameter.type), result: result ? resultType : { kind: "unit" }, writes, owns: closure.moves.length > 0 });
+                break;
+            }
+            case 27:
+            case 28:
+            case 26: {
+                // A call of a generic function with one of several type arguments.
+                const callee = pick(
+                    functions.filter((candidate) => candidate.typeParameters.length > 0),
+                    operation.second,
+                );
+                const typeArgument = pick(typeArgumentPalette, operation.first);
+                if (!callee || !typeArgument) {
+                    break;
+                }
+                const typeParameter = callee.typeParameters[0] as { name: string; copyable: boolean };
+                if (typeParameter.copyable && isMoving(typeArgument)) {
+                    break;
+                }
+                const typeArguments = new Map([[typeParameter.name, typeArgument]]);
+                const callArguments: { moved: boolean; value: Expression }[] = [];
+                for (const [index, parameter] of callee.parameters.entries()) {
+                    const parameterType = substituteType(parameter.type, typeArguments);
+                    const candidates = parameter.owned
+                        ? listPlaces()
+                              .filter((typed) => isSameType(typed.type, parameterType))
+                              .map((typed): Expression => ({ kind: "place", place: typed.place }))
+                        : listValuesOfType(parameterType, operation.third + index);
+                    const value = pick(candidates, operation.third + index * 5);
+                    if (!value) {
+                        break;
+                    }
+                    callArguments.push({ moved: parameter.owned, value });
+                }
+                if (callArguments.length !== callee.parameters.length) {
+                    break;
+                }
+                const call: Expression = { kind: "call", callee: callee.name, arguments: callArguments };
+                const resultType = substituteType(callee.resultType, typeArguments);
+                if (resultType.kind === "unit") {
+                    getCurrentScope().statements.push({ kind: "expression", value: call, line: 0 });
+                } else {
+                    declare(mutable, call, resultType);
+                }
                 break;
             }
             case 25: {
@@ -563,12 +650,14 @@ function buildFunction(plan: FunctionPlan, index: number, functions: FunctionDec
         resultArrows = [];
     }
 
-    return { name: `f${index}`, parameters, resultType, resultArrows, body: built.statements, result, line: 0, resultLine: 0, endLine: 0 };
+    return { name: `f${index}`, typeParameters: [], parameters, resultType, resultArrows, body: built.statements, result, line: 0, resultLine: 0, endLine: 0 };
 }
 
 function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: boolean[]): GeneratedProgram {
     const nameSource = new NameSource();
-    const functions: FunctionDeclaration[] = [];
+    // Most programs get every working generic function. Some also get one that breaks its arrows.
+    const generics = listGenericTemplates().filter((template) => !brokenGenerics.has(template.name) || (choices.length % 9 === 1 && template.name === (choices.length % 2 === 0 ? "g6" : "g7")));
+    const functions: FunctionDeclaration[] = [...generics];
     for (const [index, plan] of plans.entries()) {
         functions.push(buildFunction(plan, index, [...functions], nameSource));
     }
@@ -585,7 +674,7 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
 
 // Without `noBias`, fast-check prefers 0 and 1, which open scopes and leave them empty.
 const operationArbitrary = fc.record({
-    kind: fc.noBias(fc.nat({ max: 25 })),
+    kind: fc.noBias(fc.nat({ max: 28 })),
     first: fc.noBias(fc.nat({ max: 60 })),
     second: fc.noBias(fc.nat({ max: 60 })),
     third: fc.noBias(fc.nat({ max: 60 })),
