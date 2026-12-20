@@ -173,11 +173,11 @@ export function getFieldType(type: Type, field: string, structures: Structures):
 }
 
 class TypeError extends Error {
-    constructor(
-        readonly line: number,
-        message: string,
-    ) {
+    readonly line: number;
+
+    constructor(line: number, message: string) {
         super(message);
+        this.line = line;
     }
 }
 

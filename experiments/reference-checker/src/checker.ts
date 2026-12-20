@@ -91,12 +91,13 @@ function formatPath(place: Place): string {
 }
 
 class Rejection extends Error {
-    constructor(
-        readonly rule: Rule,
-        readonly line: number,
-        message: string,
-    ) {
+    readonly rule: Rule;
+    readonly line: number;
+
+    constructor(rule: Rule, line: number, message: string) {
         super(message);
+        this.rule = rule;
+        this.line = line;
     }
 }
 

@@ -31,16 +31,79 @@ Each slice goes through the whole loop before the next one starts. A slice is do
 7. Closures
 8. Generics
 
-## Commands
+## Use
+
+Run every command in this folder. The project needs Node 24, which can run TypeScript files directly.
+
+1. Install once:
+
+```bash
+nvm use && npm install
+```
+
+2. Check one program of your own. Write it in a `.mt` file, as in `examples/case-seven.mt`.
+
+```bash
+npm run check -- examples/case-seven.mt
+```
+
+The command prints the checker's verdict and the interpreter's verdict. It exits with code 1 if the checker accepts a program that breaks at run time.
+
+3. Pick a path through `?` conditions with a second argument. Each letter is one `?` in the order the program reaches them: `t` for true, `f` for false. Without the argument, every `?` is false.
+
+```bash
+npm run check -- examples/case-seven.mt t
+```
+
+4. Run all tests, including 2,000 generated programs:
 
 ```bash
 npm test
 ```
 
+5. Fuzz. The default is 1,000,000 programs, about 4 to 7 minutes. Set `FUZZ_RUNS` for fewer.
+
 ```bash
-FUZZ_RUNS=1000000 npx vitest run tests/differential.test.ts --testTimeout=0
+npm run fuzz
 ```
+
+```bash
+FUZZ_RUNS=20000 npm run fuzz
+```
+
+A failure prints the shrunk program, the `?` choices and the interpreter's error.
+
+6. Type check:
 
 ```bash
 npm run typecheck
 ```
+
+## Language
+
+The language is a small model of the draft, not real Matcha. `RULES.md` lists its syntax per slice. The main differences:
+
+1. `?` is a condition with an unknown value. There are no real conditions, no `match` and no `try`.
+2. Functions are declared with `item`, as in the draft, but structures need a capitalized name.
+3. `Box(value)`, `List(value)`, `append`, `items` and `mutableItems` are built in. A box is read with `.*`, not `get()`.
+4. A value of a list is read through a slice: `val view = items(list); val x = view[0];`. `items(list)[0]` does not parse.
+
+## Changing the rules
+
+1. Add or change a rule in `RULES.md`, with a number.
+2. Change `src/checker.ts` or `src/types.ts`. Name the rule in the rejection.
+3. Add a hand-written test in `tests/`.
+4. Run `npm run fuzz`. Keep `src/interpreter.ts` independent of the rules: it must not read `RULES.md` or the checker.
+5. Write what you found in `FINDINGS.md`.
+
+## Files
+
+| File | Content |
+|---|---|
+| `src/parser.ts`, `src/printer.ts`, `src/ast.ts` | The language |
+| `src/types.ts` | The type pass, including `Copyable` and arrow syntax |
+| `src/checker.ts` | The static checker for the reference rules |
+| `src/interpreter.ts` | The run-time model of memory, written without the rules |
+| `src/generator.ts` | The random program generator for fast-check |
+| `tests/differential.test.ts` | The comparison of checker and interpreter |
+| `scripts/check.ts` | `npm run check` |
