@@ -176,8 +176,24 @@ val second = *numbers[1];          // second -> numbers[_]
 // numbers[3] = 40;                // error: `second` points into `numbers[_]`
 val second_value = second.*;       // The last use. All of `numbers` is free again.
 
-// Unions follow the same rule: a `match` binding is a reference to the payload,
-// so the union cannot be assigned another case while that binding is in use.
+// Unions
+
+// A union holds one of several cases. `match` runs the arm of the active case. Each case needs one arm.
+item Marker = union {
+    Radius: int,
+    Spot: *Point,
+};
+var marker = Marker.Spot(*cursor);
+match marker {
+    Radius(radius) => {
+        val radius_value = radius.*;
+    }
+    Spot(spot) => {                // `spot` is a reference to the payload, a `**Point`.
+        // marker = Marker.Radius(1); // error: `spot` points into `marker` and is used below
+        val spot_x = spot.*.*.x;
+    }
+}
+// `match &place` binds write references. A union with an owner in a case is a `moving union`.
 
 // Heap values
 
@@ -190,6 +206,8 @@ val allocator = heap.page_allocator;
 // A `Box<T>` owns exactly one value on the heap. It is the only pointer to that value.
 // Creating it allocates, so it takes the allocator and needs `try`.
 val boxed_point = try Box(Point { x = 1, y = 2 }, allocator);
+// Nothing is freed on its own. An owner must be consumed on every path: moved, or freed with `free(^x)`.
+// `free` takes no allocator, because the box remembers its own.
 
 // An assignment moves the box: only the pointer is copied, and the old name is consumed.
 val moved_point = boxed_point;
@@ -204,9 +222,22 @@ val point_reader = moved_point.get();  // point_reader -> moved_point
 val reader_x = point_reader.*.x;       // The last use. `moved_point` can move again.
 
 // A `^` parameter takes ownership. The call shows `^` too, and the argument is consumed.
-item consumePoint(^point: Box<Point>): unit = {}; // `point` is freed at the end of the function.
+item consumePoint(^point: Box<Point>): unit = {
+    free(^point);                  // Without this line: error, `point` is still owned at the end of the function.
+};
 consumePoint(^moved_point);
 // moved_point.get(); // error: `moved_point` was moved into `consumePoint`
+
+// `defer free(^x);` right after the declaration frees `x` at the end of the block, on every way out.
+// A free is a move, so it is an error while a reference into the value is in use.
+// `free` takes apart everything that only owns memory: a list of boxes frees the boxes too.
+// The rest of this file leaves out the frees at the end of the program.
+var current = try Box(Point { x = 0, y = 0 }, allocator);
+defer free(^current);
+
+// An assignment cannot overwrite an owner, because the old value would be lost. `replace` gives it back.
+// current = try Box(Point { x = 1, y = 1 }, allocator); // error: the old box in `current` is still owned
+free(^replace(&current, try Box(Point { x = 1, y = 1 }, allocator)));
 
 // A `List<T>` owns a growable buffer of values on the heap. It is the only pointer to that buffer.
 // It gets its allocator once and stores it. An empty list allocates nothing, so it needs no `try`.
@@ -258,6 +289,49 @@ item createSquare(allocator: Allocator): Polygon ! OutOfMemory = {
 };
 val square = try createSquare(allocator);
 
+// Arenas
+
+// An arena owns many values and frees them all at once. The arena itself is an owner, freed like a box.
+var scratch = Arena.empty(allocator);
+defer free(^scratch);              // Blocked while a value from `scratch` is in use.
+
+// A value in an arena is not an owner. `create` moves it into a new place in the arena and gives a reference.
+val near = try scratch.create(Point { x = 1, y = 2 });        // *Point, near -> scratch
+val far = try scratch.createMutable(Point { x = 3, y = 4 });  // &Point, far -> scratch
+far.*.x = near.*.x;                // Two values from one arena are two places, so both can be used at once.
+// A value in an arena must own nothing, because the arena frees it without looking inside.
+
+// A function that returns a new value in an arena says so with `new`. Each call gets its own place.
+item makePoint(arena: *Arena, x: int): *Point -> new arena.* ! OutOfMemory = try arena.*.create(Point { x = x, y = 0 });
+// A plain `-> arena.*` means "somewhere in the arena", so all its results count as one place.
+
+// Errors
+
+// A function that can fail says `!` after its result. `try` passes a failure on to the caller.
+// Each way out of a block ends its names: its end, a `return`, and a failure. Each must account for each owner.
+// `errdefer free(^x);` frees only when the block is left through a failure.
+item collectBoxes(allocator: Allocator): List<Box<Point>> ! OutOfMemory = {
+    var collected = List<Box<Point>>.empty(allocator);
+    errdefer free(^collected);     // On success, `collected` is returned instead.
+    val single = try Box(Point { x = 0, y = 0 }, allocator);
+    try collected.append(^single);
+    return collected;
+};
+
+// A value passed with `^` belongs to the call, also when the call fails. So an `errdefer` for it would free it twice:
+//     errdefer free(^single);
+//     try collected.append(^single); // error: if `append` fails, it has already consumed `single`
+// An `errdefer` fits only values that stay in the function.
+
+// Resources
+
+// A resource such as a `File` has effects when it ends. It is consumed like any owner: `file.close()`.
+// A destructor cannot fail. Work that can fail, such as `flush`, is a separate method that keeps the file open.
+// A list of resources is consumed by a loop that moves each element out:
+//     for ^file in drain(^files) {
+//         file.close();
+//     }
+
 // Closures
 
 // A closure is a small structure, and the values it captures are its fields. The compiler reads the body:
@@ -279,6 +353,9 @@ val countSquareCorners = [^square] () => countCorners(*square); // The closure o
 // `*` calls closures that only read, `&` also calls closures that write, `^` owns it and may call it once.
 item runTwice(action: &(amount: int) => unit): unit = { action(1); action(2); };
 runTwice(&addToTotal);             // `addToTotal` writes `total`, so it needs `&`, and it must be a var.
+// A written function type, such as `(amount: int) => unit`, may stand for a closure that owns its captures.
+// So a closure behind a reference can be called, but not copied out.
+// A closure value goes only where its type allows at least what it does: writing, owning, or both.
 
 // A function type that keeps a reference shows it with arrows, like a function signature. Preliminary.
 // The closure stores `item` into `list`: `(list: &List<*Point> -> item.*, item: *Point) => unit`
@@ -355,6 +432,8 @@ item swap<T>(first: &T -> second.*.*, second: &T -> first.*.*): unit = ...;
 // 3. Smaller language, and data structures as explicit as in Zig.
 // 4. A prototype in `experiments/reference-checker` tests these rules with generated programs.
 //    Its FINDINGS.md lists the holes it found and what they changed here.
+// 5. Explicit frees and automatic frees are both sound in the prototype. Explicit frees cost 3 to 6% more lines.
+//    See `explicit-vs-automatic-frees.md`.
 
 // Left out for now
 
@@ -364,3 +443,6 @@ item swap<T>(first: &T -> second.*.*, second: &T -> first.*.*): unit = ...;
 //    The explicit keyword is the stricter rule. It can be relaxed later.
 // 3. Type parameters as names for the parts of an opaque type: `self { K -> key.*, V -> value.* }`.
 //    It makes lookups in opaque containers precise. It can be added later without breaking code.
+// 4. Automatic frees for memory (open point 20.1). They only relax rules, so they can be added later
+//    without breaking code. Each `free` then stays valid as an early free.
+// 5. Arrows on a `*Arena` parameter, for a function that stores a reference to an outside place in the arena.

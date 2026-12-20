@@ -954,7 +954,7 @@ item System = structure {
 // History: on 2026-12-16, memory was freed automatically. The paper ports showed that each `try` is an exit,
 // and each exit had to account for each owner with `defer` and `errdefer`.
 
-// ## 20.2 Arenas
+// ## 20.2 Arenas (decided)
 
 // In Zig, an arena is freed at once: one arena for each request, with no single frees.
 //     arena scratch {
@@ -962,10 +962,13 @@ item System = structure {
 //         total += lines.length;
 //     } // Frees all of `scratch` at once.
 // Two problems:
-// 1. Solved by automatic frees (20.1): the destroy that the compiler inserts does nothing for arena memory.
+// 1. Single frees. Solved: a value from the arena is a reference, not an owner, so it needs no free.
 // 2. A value from the arena must not move to a place that lives longer than the arena.
-//    That is a lifetime problem, and it stays.
-// Option A: no arenas. Allocators live forever, and pools reuse freed memory. This is the current choice.
+//    Solved: the reference points into the arena, so the arena cannot be freed while the reference is in use.
+// Decided on 2026-12-20: option C, written `-> new arena.*`. `learning-matcha-systems-draft2.mt` shows it.
+// Slice 10 of the prototype in `experiments/reference-checker` found it sound: a million programs, no hole.
+// A value in an arena is a reference to a new place in the arena, so it needs no free, and it cannot outlive the arena.
+// Option A: no arenas. Allocators live forever, and pools reuse freed memory. This was the choice until 2026-12-20.
 // Option B: arenas with a runtime check. The arena counts its live values, and its end panics if the count is not 0.
 // Option C: region typing. A function that returns a value from a given allocator says so, like `from` for
 //     returned aliases. That is close to lifetimes, but it would keep arenas and compile-time safety.
