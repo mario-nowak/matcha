@@ -7,7 +7,7 @@ description = "Syntax highlighting for the Matcha programming language."
 repository = "https://github.com/mario-nowak/matcha"
 
 [grammars.matcha]
-repository = "https://github.com/mario-nowak/matcha"
+repository = "file:///Users/marionowak/Projects/matcha"
 # Must be a commit that contains tooling/tree-sitter-matcha.
-rev = "REPLACE_WITH_COMMIT_SHA"
+rev = "1b7d9f71da6a2b437d074c3d155972bfb3bf54ff"
 path = "tooling/tree-sitter-matcha"

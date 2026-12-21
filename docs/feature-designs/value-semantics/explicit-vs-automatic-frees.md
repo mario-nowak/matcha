@@ -1,6 +1,6 @@
 # Explicit or automatic frees: three programs side by side
 
-Date: 2026-12-20. This compares the two options of open point 20.1 in `learning-matcha-systems.draft.mt` on three programs. Each program exists in both versions, and a diff of the two shows only the frees.
+Date: 2026-12-20. This compares the two options of open point 20.1 (now in `open-points.draft.mt`) on three programs. Each program exists in both versions, and a diff of the two shows only the frees. The explicit-frees versions are here. The automatic-frees versions moved to mario-brain (`01-projects/02-software/01-matcha/value-semantics-history/`) on 2026-12-21.
 
 | Program | Explicit | Automatic | Difference |
 |---|---|---|---|
