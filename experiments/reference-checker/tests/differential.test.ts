@@ -7,6 +7,8 @@ import { programArbitrary } from "../src/generator.ts";
 declare const process: { env: Record<string, string | undefined> };
 
 const runCount = Number(process.env.FUZZ_RUNS ?? 2000);
+// `FUZZ_SEED` repeats one run of `npm run fuzz:parallel`. Without it, fast-check picks a random seed.
+const seed = process.env.FUZZ_SEED === undefined ? undefined : Number(process.env.FUZZ_SEED);
 
 describe("checker against interpreter", () => {
     it("finds no run-time violation when running any program the checker accepts", () => {
@@ -21,7 +23,7 @@ describe("checker against interpreter", () => {
                     throw new Error(`hole: the checker accepts a program that breaks at run time\n${source}\nchoices: ${JSON.stringify(choices)}\n${violations.map((violation) => violation.message).join("\n")}`);
                 }
             }),
-            { numRuns: runCount },
+            { numRuns: runCount, seed },
         );
 
         expect(true).toBe(true);

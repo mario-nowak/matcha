@@ -464,6 +464,7 @@ item swap<T>(first: &T -> second.*.*, second: &T -> first.*.*): unit = ...;
 // 6. Matcha accepts "get or insert": return a reference from inside a loop, or else append and return the new element.
 //    Rust's current borrow checker rejects the natural code (E0499). A reference is in use only on the paths that read it.
 //    See `experiments/readability-test/results/findings.md`.
+// 7. The precise rules, grouped by topic with checked examples, are in `reference-rules.md`.
 
 // Left out for now
 

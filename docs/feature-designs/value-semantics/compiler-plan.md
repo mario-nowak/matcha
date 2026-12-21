@@ -77,6 +77,10 @@ Each stage ends with working programs, e2e tests, and the differential test agai
 7. **Closures and generics (slices 7, 8 and 15).**
 8. **Later: a WASM target.** Without a GC, LLVM's `wasm32` target needs only a small runtime: an allocator over linear memory, and WASI for I/O. The runtime interface for allocators and I/O should stay independent of the target from stage 5 on.
 
+## The rules to implement
+
+`reference-rules.md` states the current rules, grouped by topic, with an accepted and a rejected example for each. Its section "Stages" maps the rules to the stages above. Its section "How the checker works" says what the MIR must give the checker.
+
 ## The oracle
 
 The prototype keeps paying off if the real compiler can be compared against it.

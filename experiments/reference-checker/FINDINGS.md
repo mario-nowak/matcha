@@ -284,7 +284,7 @@ The last one is not a weakness of the test. In a callee, an old value in the are
 1. **No early exits.** There is no `return` in the middle of a body and no `try`, so `errdefer` is untested. `defer` only runs at the end of a block.
 2. **No arrows on `*Arena` parameters.** A function that gets `*Arena` cannot store a reference to a place outside the arena into it, because R22 allows arrows only on write references.
 3. **A plain arrow `-> a.*` stands for the whole arena.** Two results of such a function conflict with each other.
-4. **Borrowing the whole arena twice fails.** `make(*arena)` twice is rejected while the first result is in use. You must borrow once and pass the reference on.
+4. **Borrowing the whole arena twice fails, but only for write results.** `make(*arena)` twice is rejected while the first result is in use, if the results are `&T`. Since slice 14, it is accepted for `*T` results. (Corrected on 2026-12-21, see `reference-rules.md`, K3.)
 5. **A program that prints a broken function is always rejected,** even when it never calls it. So the broken arena templates test the body check, not the call site.
 
 ## Slices 11, 12 and 13: early exits, errors, unions and recursion (2026-12-20)
@@ -327,7 +327,7 @@ In 2,000 generated programs:
 
 1. Closures never contain exits, `match` or `try`.
 2. Payloads are only `int`, `Box<int>` and `*Point`. There is no `&` payload and no union inside a structure or list.
-3. An assignment of the same case keeps payload references valid in the interpreter, but the checker treats every assignment as a write to the whole union. That is stricter, not a hole.
+3. An assignment of the same case writes the payload in place in the interpreter. So a `match` binding that is still in use conflicts with it, and the interpreter reports a shared write. The checker treats every assignment as a write to the whole union, which is right here. (Corrected on 2026-12-21: this was listed as only strict.)
 4. The generator never writes a function that returns an existing arena value under a plain arrow. So that part of R44 is tested only by hand-written tests.
 
 ## Slices 14 and 15: precise call results and closures that capture places (2026-12-20)

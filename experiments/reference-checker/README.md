@@ -2,6 +2,10 @@
 
 A throwaway prototype that tests whether the reference rules in `docs/feature-designs/value-semantics/learning-matcha-systems-draft2.mt` are sound. It is not part of the compiler.
 
+## The rules
+
+`RULES.md` is the history of the rules, slice by slice. The current rules, grouped by topic with checked examples, are in `docs/feature-designs/value-semantics/reference-rules.md`. `scripts/spec-examples/verify.sh` checks every example in it with the prototype.
+
 ## Method
 
 1. `RULES.md` lists the rules with numbers. Every check in the code names its rule.

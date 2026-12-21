@@ -204,6 +204,10 @@ The `pickware-business-platform` server code (NestJS, TypeORM) was checked again
 4. Changing a type between value and identity changes the meaning of every assignment of that type, and the compiler cannot flag it.
 5. A shorthand receiver `&self` without the type.
 
+## The current rules
+
+The reference rules as they apply now are in `reference-rules.md`.
+
 ## Open points of the systems design
 
 The open points 20.1 to 20.23 of the systems design, including the decisions on frees (20.1) and arenas (20.2), are in `open-points.draft.mt`. They were moved there on 2026-12-21 from section 20 of `learning-matcha-systems.draft.mt`, word for word. That draft now lives in mario-brain as history. Some points refer to its sections. The current design is `learning-matcha-systems-draft2.mt`.
