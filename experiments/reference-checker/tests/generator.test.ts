@@ -152,6 +152,96 @@ describe("generator", () => {
         }
     });
 
+    it("uses list element results, write references in by-value parameters and closures passed to generic functions when sampling random programs and slices is 8", () => {
+        const sources = fc.sample(createProgramArbitrary({ arenas: true, slices: 8 }), { numRuns: 2000, seed: 1 }).map(({ source }) => source);
+        const patterns = [
+            // A reference copied out of a list element result, a write to its target, then a use of the copy.
+            /val (v\d+) = e[02]\(\*v\d+\);\n\s*val (v\d+) = \1\.\*;\n(?:\s*free\(v\d+\);\n)?\s*v\d+ = \d;\n\s*val v\d+ = \2\.\*;/,
+            // A list of references in a field of a structure.
+            /= Bag \{ values = List\(\*v\d+(?:, \*v\d+)?\) \};\n\s*val v\d+ = e[23]\(/,
+            // A store through a write result, a write to the new target, then a read of the element.
+            /val (v\d+) = e[13]\(&v\d+\);\n\s*\1\.\* = \*(v\d+);\n\s*\2 = \d;\n\s*val (v\d+) = items\(v\d+(?:\.values)?\);\n\s*val v\d+ = \3\[0\]\.\*;/,
+            // A copy of the result passed on to a function after a write to the target.
+            /val (v\d+) = e0\(\*v\d+\);\n\s*val (v\d+) = \1;\n\s*v\d+ = \d;\n\s*val v\d+ = e4\(\2\);/,
+            // A callee that stores a reference to its local through a by-value parameter.
+            /\bw[048]\(\^v\d+\);/,
+            // A callee that stores another parameter through a by-value parameter, then a write to its target and a read.
+            /\bw[159]\(\^v\d+, \*(v\d+)\);\n\s*\1 = \d;\n\s*val v\d+ = v\d+\.\*;/,
+            // A closure with a by-value parameter that stores a reference to its local.
+            /= \((v\d+): Hook\) => \{ val (v\d+) = 5; \1\.handle\.\* = \*\2; \};/,
+            /= \((v\d+): Box<&\*int>(?:, v\d+: \*int)?\) => \{ [^\n]*free\(\1\); \};/,
+            // A writing closure passed with `&` to a generic function, next to a reference to what it writes.
+            /var (v\d+) = \((v\d+): int\) => \{ (v\d+) = \2 \+ \3; \};\n\s*(?:val v\d+ = )?c[12]\(&\1, \*\3\);/,
+            // A reading closure passed with `*` to a generic function.
+            /var (v\d+) = \((v\d+): int\) => \{ val v\d+ = \2 \+ v\d+; \};\n\s*c0\(\*\1, /,
+            // A write reference passed through a generic function with `^`.
+            /val (v\d+) = &(v\d+);\n\s*val v\d+ = c3\(\^\1\);/,
+            // A reading closure passed through a plain function with `^`, a write to what it captured, then a call (R56).
+            /val (v\d+) = \((v\d+): int\) => \2 \+ (v\d+);\n\s*val (v\d+) = c4\(\^\1\);\n(?:\s*defer free\(\4\);\n)?\s*\3 = \d;\n\s*val v\d+ = \4\(\d\);/,
+            // A writing closure passed through a generic function with `^`, then a call of the closure that came back (R56).
+            /val (v\d+) = \((v\d+): int\) => \{ (v\d+) = \2 \+ \3; \};\n\s*var (v\d+) = c3\(\^\1\);\n\s*\4\(\d\);/,
+        ];
+
+        for (const pattern of patterns) {
+            expect(sources.some((source) => pattern.test(source))).toBe(true);
+        }
+    });
+
+    it("uses borrows through a holder followed by another access through the holder when sampling random programs", () => {
+        const sources = fc.sample(createProgramArbitrary({ arenas: true, slices: 16 }), { numRuns: 2000, seed: 1 }).map(({ source }) => source);
+        const patterns = [
+            // A write borrow of a field through a holder, then a write to another field through the holder.
+            /val (v\d+) = &v\d+;\n\s*val v\d+ = &\1\.\*\.(x|y);\n\s*\1\.\*\.(?!\2)[xy] = \d;/,
+            // A borrow of a field one level down, then an access to the borrowed field through the holder.
+            /val (v\d+) = &v\d+;\n\s*val v\d+ = [&*]\1\.\*\.(from|to)\.([xy]);\n\s*(?:val v\d+ = )?\1\.\*\.(?:\2|\2\.\3)(?: = | ?;)/,
+            // A borrow of a field, then a new value for the whole value through the holder.
+            /val (v\d+) = &v\d+;\n\s*val v\d+ = [&*]\1\.\*\.[\w.]+;\n\s*\1\.\* = (?:Point|Line) \{/,
+            // A `var` holder with a new target while the borrow is still in use.
+            /var (v\d+) = [&*]v\d+;\n\s*val (v\d+) = [&*]\1\.\*\.[\w.]+;\n\s*var v\d+ = [^\n]*\n\s*\1 = [&*]v\d+;\n[^\n]*\n\s*(?:val v\d+ = )?\2\.\*/,
+            // The holder moved into a call while the borrow is still in use.
+            /val (v\d+) = &v\d+;\n\s*val (v\d+) = [&*]\1\.\*\.[\w.]+;\n\s*k[02]\(\1\);\n\s*(?:val v\d+ = )?\2\.\*/,
+            // A reborrow through the holder passed to a call while the borrow is still in use.
+            /val (v\d+) = [&*](v\d+)\.\*\.[\w.]+;\n\s*(?:val v\d+ = )?k[0-3]\([&*]\2\.\*\);\n\s*(?:val v\d+ = )?\1\.\*/,
+            // `items` and `mutableItems` through a holder, then a use of another field, then a use of the slice.
+            /val (v\d+) = (?:items|mutableItems)\((v\d+)\.\*\.values\);\n\s*(?:val v\d+ = )?\2\.\*\.count(?: = \d)?;\n\s*(?:val v\d+ = )?\1\[0\]/,
+            /val v\d+ = mutableItems\(v\d+\.\*\.values\);/,
+            // An append to the list while the slice is still in use.
+            /val (v\d+) = (?:items|mutableItems)\((v\d+)\.\*\.values\);\n\s*append\(\2\.\*\.values, \d\);\n\s*(?:val v\d+ = )?\1\[0\]/,
+            // `match` through a holder, then a use of another field, then a use of the binding.
+            /match (v\d+)\.\*\.shape \{\n\s*Circle\((v\d+)\) => \{\n\s*\1\.\*\.count = \d;\n\s*val v\d+ = \2\.\*;/,
+            /match &(v\d+)\.\*\.shape \{\n\s*Circle\((v\d+)\) => \{\n\s*(?:val v\d+ = )?\1\.\*\.count(?: = \d)?;\n\s*(?:val v\d+ = )?\2\.\*/,
+            // A write to the union field inside the arm.
+            /match &?(v\d+)\.\*\.shape \{\n\s*Circle\(v\d+\) => \{\n\s*\1\.\*\.shape = Shape\.Circle\(\d\);/,
+            // A `for` binding kept after the loop and used while the list is alive.
+            /var (v\d+) = \*v\d+;\n\s*for (v\d+) in items\(v\d+\) \{\n\s*\1 = \2;\n\s*\}\n\s*val v\d+ = \1\.\*;/,
+            /var (v\d+) = &v\d+;\n\s*for (v\d+) in mutableItems\(v\d+\) \{\n\s*(?:if \? \{\n\s*)?\1 = \2;\n(?:\s*\}\n)+\s*\1\.\* = \d;/,
+            // A change to the list between the loop and the use.
+            /for (v\d+) in (?:items|mutableItems)\((v\d+)\) \{\n\s*(?:if \? \{\n\s*)?(v\d+) = \1;\n(?:\s*\}\n)+\s*append\(\2, \d\);\n\s*(?:val v\d+ = )?\3\.\*/,
+        ];
+
+        for (const pattern of patterns) {
+            expect(sources.some((source) => pattern.test(source))).toBe(true);
+        }
+    });
+
+    it("uses no match through a holder when sampling random programs and slices is 11", () => {
+        fc.assert(
+            fc.property(createProgramArbitrary({ arenas: true, slices: 11 }), ({ source }) => {
+                expect(source).not.toMatch(/\bFigure\b/);
+            }),
+            { numRuns: 500 },
+        );
+    });
+
+    it("passes only places with ^ when sampling random programs", () => {
+        fc.assert(
+            fc.property(programArbitrary, ({ source }) => {
+                expect(source).not.toMatch(/\^(?![A-Za-z_])/);
+            }),
+            { numRuns: 500 },
+        );
+    });
+
     it("uses no arena when sampling random programs and arenas are off", () => {
         fc.assert(
             fc.property(createProgramArbitrary({ arenas: false, slices: 16 }), ({ source }) => {

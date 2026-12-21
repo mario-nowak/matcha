@@ -1,13 +1,14 @@
 import { formatType, getRootName, isSameType, substituteType, type Expression, type FunctionDeclaration, type Place, type Program, type Statement, type Type } from "./ast.ts";
 import { findCapturedPlaces } from "./captures.ts";
-import { checkTypes, getFieldType, isMovingType, isSummarySegment, listReferencePaths, mustConsume, normalizeSegments, stepType, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
+import { checkTypes, getFieldType, isMovingType, isSummarySegment, isTypedStep, listReferencePaths, maxPathSegments, mustConsume, normalizeSegments, stepType, type CaptureMode, type Functions, type NameInfo, type Structures } from "./types.ts";
 
 export type Rule = "type" | "R2" | "R3" | "R4" | "R8" | "R9" | "R10" | "R21" | "R22" | "R33" | "R37" | "R38" | "R39" | "R40" | "R41" | "R42" | "R43" | "R44";
 
 export type CheckResult = { accepted: true } | { accepted: false; rule: Rule; line: number; message: string };
 
-// R52: a `keep` loan only keeps a holder in use (R7). It conflicts with no access and no free. A call result holds it on
-// the holders its arguments were reached through: it does not point into them, but it keeps their loans in use.
+// R52, R57: a `keep` loan only keeps a holder in use (R7). It conflicts with no access and no free. A reference holds it
+// on the holders it was reached through: it does not point into them, but it keeps their loans in use. That holds for a
+// call result, a closure, and a borrow in the code (`&keeper.*.count`, `items`, `match` and `for` bindings).
 type LoanKind = "shared" | "unique" | "keep";
 type Loan = { kind: LoanKind; cell: string };
 // A name that holds a reference: where it may point, the loans it holds, and the holders it was reached through.
@@ -560,13 +561,25 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         return ancestors;
     };
 
+    // R57: the holders that an access through `via` is exempt from: `via` itself, and every holder it was reached through.
+    // A holder can get a new value while a reference reached through it is in use (R52, R57). Its new value can come from
+    // that reference, as in `keeper = &held.*` after `held = &keeper.*`, and on another path the link can run the other way.
+    // So a holder that may have been reached through `via` is never exempt, even if `via` may also have been reached
+    // through it: on some path the access goes around a reference derived from `via`.
+    const collectExempt = (via: Set<string>): Set<string> => {
+        const isDerivedFromVia = (name: string): boolean => !via.has(name) && [...collectAncestors(new Set([name]))].some((ancestor) => via.has(ancestor));
+        const ancestors = [...collectAncestors(via)].filter((name) => !isDerivedFromVia(name));
+
+        return new Set([...via, ...ancestors, ...[...via].flatMap(listArenaSources)]);
+    };
+
     // R8, R9, R12: an access conflicts with a loan on the same cell held by another holder that is in use.
-    // The accessing holders and every holder they were reached through are exempt.
+    // The accessing holders and every holder they were reached through are exempt (see `collectExempt`).
     const accessCell = (cell: string, accessMode: "read" | "write", via: Set<string>): void => {
         if (!isChecking) {
             return;
         }
-        const exempt = new Set([...via, ...collectAncestors(via), ...[...via].flatMap(listArenaSources)]);
+        const exempt = collectExempt(via);
         for (const temporary of temporaries) {
             for (const loan of temporary.loans) {
                 if (loan.kind === "keep" || !overlaps(loan.cell, cell)) {
@@ -594,6 +607,48 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 if (accessMode === "write") {
                     throw new Rejection("R8", line, `'${cell}' is written while the read reference '${holderName}' into it is still in use`);
                 }
+            }
+        }
+    };
+
+    // R57: a value that leaves its place as a whole takes the loans of the holders inside it to a new owner: a copy, a move,
+    // a borrow of the place itself, a captured place, or the old value of `replace`. The new owner, such as a callee, can
+    // use them without a path through these holders. A reference reached through one of these holders has only a `keep`
+    // loan on it, so each loan that leaves is checked again, like an access, with the access it gives. `limit` is the
+    // access of the operation: a borrow with `*` gives at most read access to everything behind the place.
+    // The check follows each chain of references, because `&keeper` also gives access to everything behind `keeper`.
+    const checkLeavingLoans = (cells: Set<string>, limit: "read" | "write"): void => {
+        if (!isChecking) {
+            return;
+        }
+        const visited = new Set<string>();
+        const visit = (key: string, mode: "read" | "write"): void => {
+            const visitKey = `${key}|${mode}`;
+            const holder = state.holders.get(key);
+            if (!holder || visited.has(visitKey)) {
+                return;
+            }
+            visited.add(visitKey);
+            for (const loan of holder.loans) {
+                if (loan.kind === "keep") {
+                    continue;
+                }
+                const loanMode = mode === "write" && loan.kind === "unique" ? "write" : "read";
+                // R43: read access to a whole arena reaches only its allocation state. Its cells need references of their own.
+                const isArenaRead = loanMode === "read" && getPathType(loan.cell).kind === "arena";
+                accessCell(isArenaRead ? `${loan.cell}.#alloc` : loan.cell, loanMode, new Set([key]));
+                for (const inner of isArenaRead ? [] : listHoldersWithin(loan.cell)) {
+                    visit(inner, loanMode);
+                }
+            }
+        };
+        for (const cell of cells) {
+            for (const key of listHoldersWithin(cell)) {
+                visit(key, limit);
+            }
+            // A cell in an arena also holds what callees stored into the arena (see `collectArenaTargets`).
+            for (const key of listArenaSources(cell)) {
+                visit(key, limit);
             }
         }
     };
@@ -822,9 +877,25 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     // Reads a value of a known type. A cell in an arena may hold references that no holder there records (see
     // `collectArenaTargets`), so each reference in the value also gets those targets. A whole arena that stands for one
     // of its cells has no holders at the value's paths at all.
+    // A closure also stands for any value it holds, when a reference from a call of the closure points into it (R56). Its
+    // holders sit at the paths of its captures, not at the paths of the value. So each reference in the value may be any
+    // reference that the closure holds, and a value without references holds none. Reading the closure's holders at their
+    // own paths gave keys that are not places of the value, and a loop could make such keys longer without end.
     const readTypedValue = (cells: Set<string>, type: Type): Value => {
         const isStandIn = (cell: string): boolean => getPathType(cell).kind === "arena" && type.kind !== "arena";
-        const value = readValue(new Set([...cells].filter((cell) => !isStandIn(cell))));
+        const isClosureStandIn = (cell: string): boolean => {
+            const cellType = getPathType(cell);
+
+            return (cellType.kind === "function" && !isSameType(cellType, type)) || (cellType.kind === "unit" && isInsideClosure(cell));
+        };
+        const value = readValue(new Set([...cells].filter((cell) => !isStandIn(cell) && !isClosureStandIn(cell))));
+        for (const cell of [...cells].filter(isClosureStandIn)) {
+            for (const relative of listReferencePaths(type, structures)) {
+                for (const key of listHoldersWithin(cell)) {
+                    mergeIntoValue(value, relative, state.holders.get(key) as Holder);
+                }
+            }
+        }
         for (const cell of cells) {
             const arena = isStandIn(cell) ? cell : findEnclosingArena(cell);
             if (arena === null) {
@@ -896,6 +967,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                     markUse(cell);
                     accessCell(cell, accessMode, resolved.via);
                 }
+                checkLeavingLoans(resolved.cells, "write");
                 const value = readTypedValue(resolved.cells, getPlaceType(expression.place));
                 if (isMove) {
                     if (expression.place.kind !== "name") {
@@ -920,8 +992,11 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 for (const cell of resolved.cells) {
                     accessCell(cell, accessMode, resolved.via);
                 }
+                checkLeavingLoans(resolved.cells, accessMode);
+                // R57: a loan of its own kind on the target, and only `keep` loans on the holders on its way, like a call
+                // result (R52). This also covers the bindings of `match` and `for`, which `buildGraph` makes borrows.
                 const kind: LoanKind = accessMode === "write" ? "unique" : "shared";
-                const loans: Loan[] = [...resolved.cells, ...resolved.holders].map((cell) => ({ kind, cell }));
+                const loans: Loan[] = [...[...resolved.cells].map((cell) => ({ kind, cell })), ...resolved.holders.map((cell) => ({ kind: "keep" as const, cell }))];
 
                 return new Map([["", { targets: new Set(resolved.cells), loans, parents: new Set(resolved.holders) }]]);
             }
@@ -998,8 +1073,10 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 for (const cell of elements) {
                     accessCell(cell, accessMode, resolved.via);
                 }
+                checkLeavingLoans(elements, accessMode);
+                // R57: like a borrow, only `keep` loans on the holders on its way.
                 const kind: LoanKind = accessMode === "write" ? "unique" : "shared";
-                const loans: Loan[] = [...elements, ...resolved.holders].map((cell) => ({ kind, cell }));
+                const loans: Loan[] = [...[...elements].map((cell) => ({ kind, cell })), ...resolved.holders.map((cell) => ({ kind: "keep" as const, cell }))];
 
                 return new Map([["", { targets: elements, loans, parents: new Set(resolved.holders) }]]);
             }
@@ -1027,6 +1104,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             markUse(cell);
             accessCell(cell, "write", resolved.via);
         }
+        checkLeavingLoans(resolved.cells, "write");
         const old = readTypedValue(resolved.cells, getPlaceType(expression.place));
         storeValue(resolved.cells, value, getPlaceType(expression.place));
 
@@ -1066,8 +1144,16 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         return type;
     };
 
+    // A path that passes a closure, such as `action.*` or `peek.count`. The checker knows no types inside a closure.
+    const isInsideClosure = (path: string): boolean => {
+        const segments = path.split(".");
+
+        return segments.slice(1).some((_, index) => getPathType(segments.slice(0, index + 1).join(".")).kind === "function");
+    };
+
     // Keeps the places inside each target that have the expected type. See `followHolder`.
-    // An arena stays whole: the checker cannot tell which of its cells a reference into it reaches.
+    // "Inside" means what `isWithinInline` allows in the callee: fields, cases, the value in a box and the elements of a
+    // list (R24, R28). An arena stays whole: the checker cannot tell which of its cells a reference into it reaches.
     // R54: a step into a recursive type can end in a summary that the search has seen already, so it stops there.
     const narrowToType = (targets: Iterable<string>, expected: Type): Set<string> => {
         const narrowed = new Set<string>();
@@ -1077,11 +1163,12 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 return;
             }
             visited.add(path);
-            // A cell in an arena that the checker cannot name has no known type, so it stays too.
-            if (isSameType(type, expected) || type.kind === "arena" || (type.kind === "unit" && findEnclosingArena(path) !== null)) {
+            // A cell in an arena that the checker cannot name has no known type, so it stays too. R56: so does a closure, and
+            // the unknown place behind it, such as `action.*` in a body: a reference from a call of the closure points there.
+            if (isSameType(type, expected) || type.kind === "arena" || type.kind === "function" || (type.kind === "unit" && (findEnclosingArena(path) !== null || isInsideClosure(path)))) {
                 narrowed.add(path);
-            } else if (type.kind === "box") {
-                const inside = normalizePath(`${path}.box`);
+            } else if (type.kind === "box" || type.kind === "list") {
+                const inside = normalizePath(`${path}.${type.kind === "box" ? "box" : "_"}`);
                 visit(inside, getPathType(inside));
             } else if (type.kind === "structure") {
                 for (const field of (structures.get(type.name) as { fields: { name: string; type: Type }[] }).fields) {
@@ -1133,7 +1220,10 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     // `parameterTypes` are the types at this call. `declaredTypes` are the types in the signature, which can contain type
     // parameters. The signature decides what `.*` means: on a declared type parameter, it means "wherever the references
     // inside point", whatever type the parameter has at this call (R36).
-    const resolveArrowInCaller = (path: string, argumentValues: Map<string, Value>, parameterTypes: Map<string, Type>, declaredTypes: Map<string, Type> = parameterTypes): Set<string> => {
+    // R56: `.*` on a closure means wherever its captures point, transitively (R55). The captures of the argument closure
+    // already point at exact places, so they need no narrowing. `kinds` gets the loan kind of each capture, so that a
+    // closure that comes back from the call writes the places it writes and reads the places it reads.
+    const resolveArrowInCaller = (path: string, argumentValues: Map<string, Value>, parameterTypes: Map<string, Type>, declaredTypes: Map<string, Type> = parameterTypes, kinds?: Map<string, LoanKind>): Set<string> => {
         const [root, ...segments] = path.split(".");
         const argumentValue = argumentValues.get(root as string) as Value;
         let type = parameterTypes.get(root as string) as Type;
@@ -1158,13 +1248,22 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 type = { kind: "reference", access: type.access, target: type.element };
             }
             if (type.kind !== "reference" || isDeclaredParameter) {
-                // `.*` on a structure, or on a declared type parameter, at the end: the targets of the references inside it.
-                const isStructure = !isDeclaredParameter;
+                // `.*` on a structure, a closure, or a declared type parameter, at the end: the targets of the references inside it.
+                const isTransitive = !isDeclaredParameter;
                 if (cells === null) {
                     cells = new Set<string>();
                     for (const [key, inside] of argumentValue) {
                         if (relative === "" || isWithinInline(key, relative)) {
-                            const insideType = getTypeAtRelative(parameterTypes.get(root as string) as Type, key);
+                            const insideType = getHolderTypeAt(parameterTypes.get(root as string) as Type, key);
+                            if (insideType === null) {
+                                for (const target of inside.targets) {
+                                    cells.add(target);
+                                }
+                                for (const loan of inside.loans.filter((candidate) => inside.targets.has(candidate.cell))) {
+                                    kinds?.set(loan.cell, kinds.get(loan.cell) === "unique" ? "unique" : loan.kind);
+                                }
+                                continue;
+                            }
                             for (const target of insideType.kind === "reference" ? narrowToType(inside.targets, insideType.target) : []) {
                                 cells.add(target);
                             }
@@ -1173,8 +1272,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 } else {
                     cells = collectTargetsInside(cells);
                 }
-                // R55: on a structure, `.*` at the end is transitive: everything those targets reach, too.
-                if (isStructure) {
+                // R55: on a structure, `.*` at the end is transitive: everything those targets reach, too. R56: the same on a closure.
+                if (isTransitive) {
                     cells = collectReachable(cells);
                 }
                 continue;
@@ -1205,6 +1304,20 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         }
 
         return current;
+    };
+
+    // The type of the holder at `relative` inside a value of `type`, or null when the path enters a closure or a value of a
+    // type parameter. The checker knows no types inside those, and their holders point at exact places already (R56).
+    const getHolderTypeAt = (type: Type, relative: string): Type | null => {
+        let current = type;
+        for (const segment of relative === "" ? [] : relative.split(".")) {
+            if (current.kind === "function" || current.kind === "parameter") {
+                return null;
+            }
+            current = stepType(current, segment, structures, arenaSites);
+        }
+
+        return current.kind === "function" || current.kind === "parameter" ? null : current;
     };
 
     // R52: the holders an argument was reached through, as `keep` loans. Its own loans end with the call. A reference that
@@ -1311,6 +1424,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             for (const cell of resolved.cells) {
                 accessCell(cell, mode, resolved.via);
             }
+            checkLeavingLoans(resolved.cells, mode);
             const kind: LoanKind = mode === "write" ? "unique" : "shared";
             const loans: Loan[] = [...[...resolved.cells].map((cell) => ({ kind, cell })), ...resolved.holders.map((cell) => ({ kind: "keep" as const, cell }))];
             const holder: Holder = { targets: new Set(resolved.cells), loans, parents: new Set(resolved.holders) };
@@ -1342,12 +1456,13 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             markReachableUses(value);
             argumentValues.set((callee.parameters[index] as FunctionDeclaration["parameters"][number]).name, value);
         }
-        const collectContributions = (paths: string[]): { cells: Set<string>; loans: Loan[]; parents: Set<string> } => {
+        const collectContributions = (paths: string[]): { cells: Set<string>; loans: Loan[]; parents: Set<string>; kinds: Map<string, LoanKind> } => {
             const cells = new Set<string>();
             const loans: Loan[] = [];
             const parents = new Set<string>();
+            const kinds = new Map<string, LoanKind>();
             for (const path of paths) {
-                for (const cell of resolveArrowInCaller(path, argumentValues, parameterTypes, declaredTypes)) {
+                for (const cell of resolveArrowInCaller(path, argumentValues, parameterTypes, declaredTypes, kinds)) {
                     cells.add(cell);
                 }
                 const argumentValue = argumentValues.get(getRoot(path)) as Value;
@@ -1357,7 +1472,20 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 }
             }
 
-            return { cells, loans, parents };
+            return { cells, loans, parents, kinds };
+        };
+        // The loan on each target of a reference at `relative` inside a value of `type`. R56: a closure there holds the loans
+        // of the captures it came from. A place that it reaches beyond them is read, or written if the closure type writes.
+        const listTargetLoans = (type: Type, relative: string, cells: Set<string>, kinds: Map<string, LoanKind>): Loan[] => {
+            const positionType = getTypeAtRelative(type, relative);
+            if (positionType.kind === "function") {
+                const fallback: LoanKind = positionType.writes ? "unique" : "shared";
+
+                return [...cells].map((cell) => ({ kind: kinds.get(cell) ?? fallback, cell }));
+            }
+            const kind = getAccessAt(type, relative);
+
+            return [...cells].map((cell) => ({ kind, cell }));
         };
         // R22: the place behind a write reference argument may point where the parameter's arrows say.
         // The arrows add targets. They cannot replace the old ones, because the body may store on some paths only.
@@ -1381,8 +1509,8 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                     continue;
                 }
                 // The stored references may be write references.
-                const kind = targetType.kind === "arena" ? "unique" : getAccessAt(targetType, relative);
-                const added: Holder = { targets: contribution.cells, loans: [...[...contribution.cells].map((cell) => ({ kind, cell })), ...contribution.loans], parents: contribution.parents };
+                const targetLoans = targetType.kind === "arena" ? [...contribution.cells].map((cell) => ({ kind: "unique" as const, cell })) : listTargetLoans(targetType, relative, contribution.cells, contribution.kinds);
+                const added: Holder = { targets: contribution.cells, loans: [...targetLoans, ...contribution.loans], parents: contribution.parents };
                 for (const cell of behindCells) {
                     const key = normalizePath(relative === "" ? cell : `${cell}.${relative}`);
                     const existing = state.holders.get(key);
@@ -1402,8 +1530,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 contribution.loans.push(...arenas.loans);
                 arenas.parents.forEach((parent) => contribution.parents.add(parent));
             }
-            const kind = getAccessAt(resultType, relative);
-            result.set(relative, { targets: contribution.cells, loans: [...[...contribution.cells].map((cell) => ({ kind, cell })), ...contribution.loans], parents: contribution.parents });
+            result.set(relative, { targets: contribution.cells, loans: [...listTargetLoans(resultType, relative, contribution.cells, contribution.kinds), ...contribution.loans], parents: contribution.parents });
         }
         temporaries.splice(temporariesBeforeArguments);
         if (isChecking) {
@@ -1499,8 +1626,14 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         return state;
     }
     if (node.kind === "parameterCheck") {
-        // R22: a reference behind a write reference parameter points where it pointed before, or where an arrow allows.
+        // R22: every reference that the body can reach in memory outside its frame points where it pointed before, or where
+        // an arrow allows. That memory is every place behind a reference that a parameter's value holds: `point.*`, but
+        // also `lever.handle.*` inside a `^` or closure parameter, and `writers.*._.*` behind a second reference.
+        // Only a holder inside the place behind the parameter's own reference, such as `selection.*.target`, can have an
+        // arrow: the caller adds the arrow's targets only there (`evaluateCall`). Every other one keeps its old target.
         const declaration = environment.declaration as FunctionDeclaration;
+        const { getPathType: getTypeOfPath } = getPathTools(environment);
+        const isStepOut = (segment: string): boolean => segment === "*" || segment === "**";
         for (const [key, holder] of state.holders) {
             // R33: a closure body cannot store a new reference into a captured place. Its signature has no arrows for that.
             if (environment.captures?.has(getRoot(key))) {
@@ -1511,17 +1644,23 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 }
                 continue;
             }
-            const parameter = declaration.parameters.find((candidate) => key.startsWith(`${candidate.name}.*`));
-            if (!parameter) {
+            const [root, ...segments] = key.split(".");
+            const parameter = declaration.parameters.find((candidate) => candidate.name === root);
+            const firstStepOut = segments.findIndex(isStepOut);
+            // A holder inside the parameter's own value ends with the call. R21 checks it if the body returns it.
+            if (!parameter || firstStepOut < 0) {
                 continue;
             }
-            const relative = key.slice(`${parameter.name}.*`.length + 1);
-            // A callee may link the cells of an arena behind a parameter: the caller assumes that any cell may point into the arena.
-            const isArena = parameter.type.kind === "reference" && parameter.type.target.kind === "arena";
-            const allowed = [getPathTools(environment).normalizePath(`${key}.*`), ...(isArena ? [`${parameter.name}.*`] : []), ...parameter.arrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)).flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)])];
+            const relative = segments.slice(1).join(".");
+            const isBehindParameter = firstStepOut === 0 && !segments.slice(1).some(isStepOut);
+            const arrows = isBehindParameter ? parameter.arrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`)) : [];
+            // A callee may link the cells of an arena outside its frame: the caller assumes that any cell may point into the arena.
+            const arenas = segments.map((_, index) => [root, ...segments.slice(0, index + 1)].join(".")).filter((prefix, index) => index >= firstStepOut && getTypeOfPath(prefix).kind === "arena");
+            const allowed = [getPathTools(environment).normalizePath(`${key}.*`), ...arenas, ...arrows.flatMap((arrow) => [...resolveArrowInCallee(environment, arrow.path)])];
             const target = [...holder.targets].find((candidate) => !allowed.some((place) => isWithinInline(candidate, place)));
             if (target !== undefined) {
-                reject("R22", `'${key}' may point into '${target}' after the call, which no arrow of '${parameter.name}' allows`);
+                const reason = isBehindParameter ? `which no arrow of '${parameter.name}' allows` : "but it is outside the place behind the parameter's own reference, so no arrow can allow a new target";
+                reject("R22", `'${key}' may point into '${target}' after the call, ${reason}`);
             }
         }
 
@@ -1659,8 +1798,8 @@ function resolveArrowInCallee(environment: Environment, path: string): Set<strin
         } else if (type.kind === "reference" || type.kind === "slice") {
             type = type.kind === "reference" ? type.target : type.element;
             current = normalizePath(`${current}.*`);
-        } else if (type.kind === "parameter") {
-            // Wherever a value of a type parameter points: its unknown place `value.*`.
+        } else if (type.kind === "parameter" || type.kind === "function") {
+            // Wherever a value of a type parameter points: its unknown place `value.*`. R56: the same for the captures of a closure.
             return new Set([`${current}.*`]);
         } else {
             return collectReachable(listReferencePaths(type, environment.structures).map((relative) => normalizePath(`${current}${relative === "" ? "" : `.${relative}`}.*`)));
@@ -1903,8 +2042,9 @@ function createParameterState(environment: Environment, declaration: FunctionDec
             follow("*", type.kind === "reference" ? type.target : type.element);
         } else if (type.kind === "box") {
             follow("box", type.target);
-        } else if (type.kind === "parameter") {
+        } else if (type.kind === "parameter" || type.kind === "function") {
             // A value of a type parameter may be a reference. Wherever it points is the unknown place `path.*`.
+            // R56: wherever the captures of a closure point is the unknown place `path.*` too.
             holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
         } else if (type.kind === "list") {
             follow("_", type.element);
@@ -1954,15 +2094,68 @@ export function checkProgram(program: Program): CheckResult {
     return checkUnit({ ...base, declaration: null }, buildGraph(program.body, null, names), { holders: new Map(), consumed: new Set(), owners: new Set() });
 }
 
+// The fixpoint in `checkUnit` terminates because the state before a node only grows, and every path in a state comes from
+// a finite set. So a state can grow only a finite number of times. The set:
+// 1. A place of the program, with every recursion summarized (R54). Each segment is a step that the type before it has.
+// 2. Behind a closure, a value of a type parameter or an arena, the checker knows no types. There, a path is finite only
+//    because no path has more than `maxPathSegments` segments.
+// A path outside the set shows a bug in the checker. Such a path can grow on every pass through a loop, and then each pass
+// changes the state again (see "A checker that did not terminate" in FINDINGS.md).
+function createPathGuard(environment: Environment): (state: State) => void {
+    const { names, structures, arenaSites } = environment;
+    const { normalizePath } = getPathTools(environment);
+    const checked = new Set<string>();
+    const requirePlace = (path: string): void => {
+        if (checked.has(path)) {
+            return;
+        }
+        const [root, ...segments] = path.split(".");
+        let type = names.get(root as string)?.type;
+        if (type === undefined) {
+            throw new Error(`internal: the state holds the path '${path}' of an unknown name`);
+        }
+        for (const segment of segments) {
+            if (type.kind === "function" || type.kind === "parameter" || type.kind === "arena") {
+                break;
+            }
+            if (!isTypedStep(type, segment, structures)) {
+                throw new Error(`internal: the state holds the path '${path}', but the type ${formatType(type)} has no step '${segment}'`);
+            }
+            type = stepType(type, segment, structures, arenaSites);
+        }
+        if (segments.length + 1 > maxPathSegments || normalizePath(path) !== path) {
+            throw new Error(`internal: the state holds the path '${path}', which is too long or not normalized (R54)`);
+        }
+        checked.add(path);
+    };
+
+    return (state: State): void => {
+        for (const [key, holder] of state.holders) {
+            requirePlace(key);
+            holder.targets.forEach(requirePlace);
+            holder.loans.forEach((loan) => requirePlace(loan.cell));
+            holder.parents.forEach(requirePlace);
+        }
+    };
+}
+
 function checkUnit(environment: Environment, graph: { nodes: Node[]; entry: number }, initialState: State): CheckResult {
     const { nodes, entry } = graph;
     const inStates: (State | undefined)[] = nodes.map(() => undefined);
     inStates[entry] = initialState;
     const worklist = [entry];
+    const requireFinitePaths = createPathGuard(environment);
+    // The analysis must terminate. A program that needs more steps than this shows a bug in the checker, not a slow program.
+    let remainingSteps = 200_000;
     while (worklist.length > 0) {
+        remainingSteps -= 1;
+        if (remainingSteps < 0) {
+            throw new Error("internal: the fixpoint over states did not converge");
+        }
         const index = worklist.pop() as number;
         const node = nodes[index] as Node;
         const outState = executeNode(environment, node, inStates[index] as State, "propagate", [], null);
+        requireFinitePaths(outState);
         for (const successor of node.successors) {
             const previous = inStates[successor];
             const merged = previous ? mergeStates(previous, outState) : cloneState(outState);

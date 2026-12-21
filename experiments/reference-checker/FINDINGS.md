@@ -410,3 +410,140 @@ So the merge into summary places was untested at first.
 2. A cursor walk such as `cursor = *fork.*.*.left` is rejected, because a direct borrow locks the name it went through (the limit of R52). A recursive function can walk the tree instead.
 3. Cycles of write references are not tested.
 
+## Holes found by the review of reference-rules.md (2026-12-21)
+
+Status: four holes fixed. The fourth one came up while fixing the third, and R56 (slice 17) closes it. An independent review wrote about 127 probe programs. The checker accepted eight of them, and the interpreter broke them at run time. They come from three holes. `tests/review-holes.test.ts` has a regression test for each case. Every rejection test fails without the fixes. `RULES.md` states the corrected rules in "Corrections from the review".
+
+### Hole 1: a call result could not be followed into list elements (R24, R28)
+
+1. The callee allowed a result under a plain arrow `-> l.*` to point at an element `l.*._`, because an element is inside the list.
+2. The caller resolved the result to the whole list and then narrowed it to the referenced type. `narrowToType` stepped into fields and boxes, but not into list elements. So the result narrowed to nothing.
+3. A read through the result lost its references, and a store through it was dropped. Example: `firstOf(*refs)` returned `*s[0]`. A write to the target of that element was accepted while a copy of it was still in use.
+4. Fix: `narrowToType` steps into `l._` too. Probes: `FN3-list-narrow-hole.mt`, `FN3-list-narrow-hole3-write.mt`, `FN3-struct-list-field-hole.mt`. The checker now rejects them with R8 on the line where the interpreter fails.
+
+### Hole 2: stores through write references inside parameter values were not checked (R22)
+
+1. The check at each exit of a body looked only at holders under `<parameter>.*`.
+2. A `^` parameter or a closure parameter can hold a write reference, as in `^lever: Lever` with `handle: &*int`. A store through `lever.handle.*` changes memory of the caller. So a reference to a local could be stored there. The caller read it after the call.
+3. While fixing this, two more cases came up with the same cause. The check allowed an arrow for every holder under `<parameter>.*`, also behind a second reference: `lever.*.handle.*` under the field arrow `handle -> other.*`, and `writers.*._.*` under a whole arrow. The caller adds an arrow's targets only to the holders directly inside the place behind the parameter, so the other holders kept their old targets.
+4. Fix: the check covers every holder behind a reference that a parameter's value holds. An arrow applies only to holders directly inside the place behind the parameter's own reference. Every other holder must keep its old target. Probes: `FN5-owned-box-param-store-hole.mt`, `FN5-owned-struct-param-store-hole.mt`, `FN5-owned-struct-param-store-outer.mt`, `CL4-closure-param-store-hole.mt`, and the two new cases in the tests. `FN5-owned-list-param-store-hole.mt` was already rejected with R2, because a `^` list cannot be written.
+
+### Hole 3: generic calls skipped the closure type checks (R32, R35)
+
+1. `getGenericCallType` compared argument types with `unify` and `isSameType`. It did not use `isAssignable`, which checks what a closure owns and writes. It skipped R32 and the check that `^` needs a place.
+2. So a generic function could take a writing closure as a `*(int) => unit` parameter and call it while the caller still read it (`CL3-generic-read-param-writing-closure.mt`).
+3. While fixing this, one more case came up. `put<T>(^value: T, slot: &T -> value.*)` bound `T` to a writing closure from the first argument. The second argument pointed at a variable of a reading closure type. The body stored the writing closure there.
+4. Fix: after the type parameters are inferred, each argument gets the checks of a plain call, with the inferred types. A write reference parameter whose target contains a type parameter needs an argument whose target can take the stored values. `GN2-T-write-ref-unique.mt` now fails with the type rule at `^&a`. It was rejected with R9 before.
+
+### Checking the test itself, for holes 1 to 3
+
+1. All 127 probes ran before and after the fixes. Nine verdicts changed: the eight accepted probes are now rejected, and `GN2-T-write-ref-unique.mt` is rejected by the type rule instead of R9. No probe is accepted while the interpreter reports an error.
+2. All 135 examples in `reference-rules.md` still give the verdicts that the document states (`scripts/spec-examples/verify.sh`).
+3. 200,000 generated programs on 12 processes found no hole. The fuzzer had missed all three holes before.
+
+### Closed: closures that leave a call lose their loans (R56)
+
+Found while fixing hole 3. Closed on 2026-12-21 by R56 in `RULES.md` ("Slice 17: closures that leave a call"). `tests/closure-results.test.ts` has the regression tests.
+
+1. A function type had no reference paths (`listReferencePaths`), so a result or an arrow never covered the captures of a closure. The caller dropped what the closure points at.
+2. Examples: `pass(^value: (int) => int)` that returns its parameter, a generic `pass<T>`, and `keep<T>(list: &List<T> -> kept.*, ^kept: T)` with a writing closure. After `var g = pass(^reader);`, a write to a place that `reader` captured was accepted, and `g(1)` then read it.
+3. Decision: a value of a function type holds references, like a value of a type parameter. A closure result needs an arrow, `.*` at the end of an arrow on a closure means wherever its captures point, and the caller gives the result the loans of the argument's captures with their kinds.
+4. Fix in `src/types.ts`: `listReferencePaths` counts a function type, and an arrow may end with `.*` on a closure parameter. Fix in `src/checker.ts`: `createParameterState` gives a closure parameter the unknown target `value.*`, `resolveArrowInCallee` resolves `value.*` there, `resolveArrowInCaller` takes the captures of the argument without narrowing and keeps their loan kinds, and `narrowToType` keeps places inside a closure.
+5. The last change closes a second gap with the same cause. A callee could call a closure parameter `f: () => **int`, follow the result, and store it through a write reference parameter. The narrowing dropped the target `f.*`, so R22 saw a reference without targets and accepted the store without an arrow.
+6. Probes. Four probes written while fixing hole 3 were accepted and broke at run time. All four are rejected now: `closure-through-generic-result.mt` (R9), `reader-through-generic-result.mt` (R8), `closure-in-generic-list.mt` (R9) and `reader-through-plain-result.mt` (type rule: the result needs an arrow; with `-> value.*` it is R8 on the line where the interpreter fails). `closure-through-plain-result.mt` now fails at the missing arrow on line 1 instead of the closure type on line 8. None of the 127 review probes changed its verdict.
+7. Strictness: a function that returns a closure needs a parameter to name in the arrow, even when the closure captures nothing.
+
+### Checking the test itself, for R56
+
+1. Every rejection test in `tests/closure-results.test.ts` fails without the fix.
+2. The generator has a new operation: it passes a reading closure through `c4(^c4a: (int) => int): (int) => int -> c4a.*`, or a reading or writing closure through the generic `c3`, then writes or reads the captured counter before or after it calls the closure that came back.
+3. With the caller part of the fix removed, 300,000 generated programs found the hole after 297 programs in one process, through `c4`.
+4. With the fix, 300,000 generated programs on 12 processes found no hole. All 170 examples in `reference-rules.md` still give their stated verdicts.
+
+## Slice 18: direct borrows keep their path (2026-12-21)
+
+Status: done. 300,000 generated programs on 12 processes found no hole. `RULES.md` states R57 in "Slice 18: direct borrows keep their path". `tests/direct-borrows.test.ts` has the tests.
+
+### The problem
+
+A direct borrow was stricter than the same borrow through a helper function. `val held = &keeper.*.count;` took a unique loan on `keeper`, so `keeper.*.total = 5;` was rejected while `held` was in use. `val held = countOf(&keeper.*);` took only a `keep` loan on `keeper` (R52), so the same write was accepted. Rust does the opposite: it accepts the direct version and rejects the helper version.
+
+### The change
+
+1. A borrow in the code takes a loan of its own kind on its target, and only `keep` loans on the holders on its way. That covers `&place`, `*place`, `items`, `mutableItems`, and the bindings of `match` and `for`. Closures already worked this way (R53).
+2. A value that leaves its place as a whole has its loans checked again, like an access (`checkLeavingLoans` in `src/checker.ts`). That is a copy, a move, a borrow of the place itself, a captured place, or the old value of `replace`.
+3. An access through a holder is no longer exempt from a parent that may have been reached through that holder (`collectExempt`).
+
+### Four holes in R52, found by hand
+
+While checking the soundness of R57, four programs came up that the checker accepted and the interpreter broke. All four use a call result, so R52 already had these holes before this slice. Each one gives the parent holder's whole write access to a new owner while the call result is in use:
+
+1. **A move into a call.** `val held = countOf(&keeper.*); poke(keeper); held.* = 3;`. `poke` writes `depot.count`.
+2. **A borrow of the holder itself.** `pokeThrough(&keeper)`, where `pokeThrough(outer: &&Stock)` writes `outer.*.*.count`.
+3. **`replace`.** `val old = replace(&keeper, &spare); poke(old);`.
+4. **A cycle of parents.** `val held = pass(&keeper.*); keeper = pass(&held.*); held.* = 3; keeper.* = 2;`. `held` still listed `keeper` as its parent, so the write through `held` was exempt from the new `keeper`, which was derived from `held`.
+
+R52 decision 4 said that a holder can be moved while the result is in use, because a name that the holder moves into still conflicts with the result. A callee is not such a name. Changes 2 and 3 above close all four holes. With a direct borrow, the old unique loan on the holder hid these cases. Without changes 2 and 3, R57 would have opened them for every direct borrow.
+
+### Verdicts that changed
+
+1. Probes: 36 programs written for this slice, not kept in the repository. 14 changed their verdict, and no probe is accepted while the interpreter reports an error.
+   - Now accepted (8): a write through the holder to another field, for a direct borrow, `items` and `match`. A new value for the holder, and the end of the holder's block. A `for` binding kept after the loop, for a read slice and a write slice. A new value for a read reference that a read borrow went through.
+   - Now rejected (4): the four R52 holes above.
+   - Moved (2): the cycle with direct borrows now fails on line 5 (the write through `held`), not on line 4 (the new value for `keeper`). An `append` after the loop while a kept `for` binding is in use now fails with R8 at the `append`, not with R10 at the later read.
+2. Existing tests whose expectations came from the old rules:
+   - `tests/precise-calls.test.ts`: a move of the holder while a call result is in use is now rejected on the line of the move (4), not on the later write through the moved name (5). The test is renamed to "rejects with R9 when checking a move of the reborrowed reference while the result is in use".
+   - `tests/arenas.test.ts`: "rejects with R9 when checking a function with a plain arrow into the arena that is called twice" now fails on line 7 instead of 8. The second call copies the `*Arena` handle while the first result holds a unique loan on the whole arena. That matches K3 in `reference-rules.md`, where the second `make(*arena)` is rejected.
+3. `reference-rules.md`: K1, K2 and K13 are accepted now, and so is the third example of the old LK4.
+
+### Checking the test itself
+
+1. In `tests/direct-borrows.test.ts`, 15 of 34 tests fail without the change: the rejection tests for a call result, the two cycle tests, the `append` after a kept `for` binding, and every acceptance test for a direct borrow, `items`, `match` and `for`. The other tests pin behavior that did not change.
+2. A planted bug made direct borrows take no loan on their target places, only the `keep` loans. 200,000 generated programs on 12 processes found it after 12 programs in one process: `val v4 = *v3.*.from; v3.*.from.y = 1; val v5 = v4.*.y;`.
+3. A second planted bug turned off the check of leaving values. The fuzzer found it after 925 programs in one process: a move of the holder into `k2(v5)` while `val v6 = &v5.*.to` was in use. So the generator reaches the new check. It did not find the four R52 holes before, because the call results of the generator rarely meet a move of the holder.
+
+### Where the checker is stricter than needed
+
+1. A holder cannot be moved, copied or borrowed as a whole while a reference reached through it has a conflicting loan. That is stricter for call results than R52 decision 4, and the same as Rust.
+2. In a function body, the target of a parameter `keeper` is the place `keeper.*`, which counts as inside `keeper`. A write through `keeper.*` overlaps every loan behind it, so R57 and R52 do not help for parameters inside a function body (K15 in `reference-rules.md`).
+3. `create` still takes shared loans on the holders on its way to the arena.
+
+## A checker that did not terminate (2026-12-21)
+
+During slice 18, two parallel fuzz runs each had one worker that ran for more than three hours at full CPU, instead of about two minutes. Both runs started while the checker was being changed, so the cause was most likely an intermediate version. The final version passed 200,000 programs without it.
+
+**What changed.** The fixpoint in `checkUnit` now has a step limit. A program that needs more than 200,000 steps throws "internal: the fixpoint over states did not converge". So a checker that does not terminate now shows up as a normal failure with a shrunk program, not as a hang. Termination is part of soundness: a real compiler must always give a verdict.
+
+**Also.** The differential test inside `npm test` had vitest's default limit of 5 seconds. Under load, 2,000 programs take longer, so the test now has its own limit of 2 minutes.
+
+
+### The cause (found later on 2026-12-21)
+
+The final version of slice 18 did not terminate either: generated program 41030 ran for hours. The loop was not in the new code that follows chains: `checkLeavingLoans` and `collectAncestors` already had visited sets. It was the fixpoint itself. A holder key grew longer on every pass through a loop, so the state never stopped changing. The step limit did not help: the state grew with every step, and each step got slower. After 4,600 steps a state had 1,900 holders and a description of 1.3 MB, so 200,000 steps would take hours.
+
+The shrunk program:
+
+```
+var v2 = List(0);
+var v3 = items(v2);
+for v5 in v3 {
+    var v7 = [^v2] () => v5;
+    val v9 = v7();
+    append(v2, v9.*);
+}
+```
+
+1. The closure `v7` holds its captures at its own paths: `v7.v5` for the borrow of `v5`, and `v7.v2._...` for the holders of the moved list.
+2. The result `v9` points into the closure, because the closure may return a reference into its captures (R56). So `v9.*` reads the cells `v2._` and `v7`.
+3. `readTypedValue` read the holders of `v7` at their own paths, relative to the closure. The value of `v9.*`, an `int`, came back with references at `v5` and `v2._.v5`.
+4. `append` stored them under `v2._`: the keys `v2._.v5` and `v2._.v2._.v5`. They are no places: an `int` has no field `v5`.
+5. The next pass moved `v2` into the closure again, with these keys, and the closure call brought them back one level deeper.
+
+**The fix.** A closure that a reference points into stands for any value it holds, like a whole arena for one of its cells (R43). So `readTypedValue` no longer reads the closure's holders at their own paths. Each reference path of the read type gets all holders of the closure. A value without references, such as an `int`, gets none. The checker rejects the shrunk program with R4 on line 4, and the interpreter reports a use after a move on line 6. Two variants that also ran forever now terminate with the right verdict: one is accepted, one is rejected with R8. They are in `tests/termination.test.ts`.
+
+**Finite by construction.** The fixpoint terminates if the state before a node only grows, which `mergeStates` makes sure of, and if every path in a state comes from a finite set. Two checks now make sure of the second part:
+
+1. After every step of the fixpoint, `createPathGuard` checks every key, target, loan and parent in the state. Each segment must be a step that the type before it has, up to a closure, a value of a type parameter or an arena, where the checker knows no types. The path must also be normalized (R54). Otherwise the checker throws an `internal:` error. Without the fix, this check stops the shrunk program after 0.1 seconds with "the state holds the path 'v2._.v5', but the type int has no step 'v5'".
+2. `normalizeSegments` throws an `internal:` error for a path with more than 64 segments. So a path behind a closure or an arena is finite too, and so is every search over paths that relies on R54: `listReferencePaths`, `narrowToType`, `listReentries` and the arrows in a callee.
+
+Every other walk over holders, parents, targets or nodes already had a visited set, or is a fixpoint that only adds to finite sets: `computeNamesInUse`, `collectAncestors`, `checkLeavingLoans`, `collectReachable`, `markReachableUses`, the targets of a closure call, the liveness of names, and `findNextUseLine`. Before the path guard was added, 200,000 generated programs ran with it as a test, and no path broke it.

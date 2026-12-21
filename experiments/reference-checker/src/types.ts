@@ -283,6 +283,16 @@ function getIndirectionKind(type: Type, segment: string): IndirectionKind | null
     return null;
 }
 
+// Whether `segment` is a step that a value of this type has: a field or a case, `*`, `box`, `_`, or a summary of one of them.
+export function isTypedStep(type: Type, segment: string, structures: Structures): boolean {
+    return getIndirectionKind(type, segment) !== null || getFieldType(type, segment, structures) !== undefined;
+}
+
+// No place of a program needs a path this long: R54 summarizes every recursion, so a path only grows with the nesting of
+// its types. A longer path shows a bug in the checker that could make a path grow without end, and with it a search over
+// paths or the fixpoint over states (see "A checker that did not terminate" in FINDINGS.md).
+export const maxPathSegments = 64;
+
 // R54: a summary segment stands for one or more repetitions of its step: `**` for references, `box**` and `_**` inline.
 export function isSummarySegment(segment: string): boolean {
     return segment.endsWith("**");
@@ -374,6 +384,9 @@ export function normalizeSegments(root: Type, segments: string[], structures: St
         output.push(isSummarySegment(segment) || isRepeated ? summary : kind);
         types.push(entered);
     }
+    if (output.length > maxPathSegments) {
+        throw new Error(`internal: a path has more than ${maxPathSegments} segments: ${output.join(".")}`);
+    }
 
     return output;
 }
@@ -389,8 +402,9 @@ export function listReferencePaths(type: Type, structures: Structures, prefix = 
             return;
         }
         visited.add(key);
-        // A value of a type parameter may be a reference, so it counts as one.
-        if (current.kind === "reference" || current.kind === "parameter" || current.kind === "slice") {
+        // A value of a type parameter may be a reference, so it counts as one. R56: so does a closure, whose captures
+        // point outside it.
+        if (current.kind === "reference" || current.kind === "parameter" || current.kind === "slice" || current.kind === "function") {
             paths.push(key);
             return;
         }
@@ -433,6 +447,23 @@ function isAssignable(expected: Type, actual: Type): boolean {
     }
 
     return true;
+}
+
+function mentionsTypeParameter(type: Type): boolean {
+    switch (type.kind) {
+        case "parameter":
+            return true;
+        case "reference":
+        case "box":
+            return mentionsTypeParameter(type.target);
+        case "list":
+        case "slice":
+            return mentionsTypeParameter(type.element);
+        case "function":
+            return type.parameters.some(mentionsTypeParameter) || mentionsTypeParameter(type.result);
+        default:
+            return false;
+    }
 }
 
 // The body that the type pass is in. `returns` collects the `return` statements before the final one (R45).
@@ -652,14 +683,7 @@ export function checkTypes(program: Program): TypeResult {
                     if (argument.moved && argument.value.kind !== "place") {
                         throw new TypeError(line, "'^' needs a place");
                     }
-                    const argumentType = getExpressionType(argument.value, line);
-                    if (!isAssignable(parameter.type, argumentType)) {
-                        throw new TypeError(line, `argument ${index + 1} of '${calleeName}' needs ${formatType(parameter.type)}, found ${formatType(argumentType)}`);
-                    }
-                    // R32: a `*` parameter of a function type may only call closures that just read.
-                    if (parameter.type.kind === "reference" && parameter.type.access === "read" && argumentType.kind === "reference" && argumentType.target.kind === "function" && argumentType.target.writes) {
-                        throw new TypeError(line, `R32: argument ${index + 1} of '${calleeName}' is a closure that writes its captures, so it needs '&', not '*'`);
-                    }
+                    checkArgumentFits(parameter.type, getExpressionType(argument.value, line), index, calleeName, line);
                 }
 
                 if (declared) {
@@ -733,6 +757,37 @@ export function checkTypes(program: Program): TypeResult {
         }
     };
 
+    // An argument must fit its parameter. A closure fits only where its type allows what it owns and writes.
+    // R32: a `*` parameter of a function type may only call closures that just read.
+    const checkArgumentFits = (parameterType: Type, argumentType: Type, index: number, calleeName: string, line: number): void => {
+        if (!isAssignable(parameterType, argumentType)) {
+            throw new TypeError(line, `argument ${index + 1} of '${calleeName}' needs ${formatType(parameterType)}, found ${formatType(argumentType)}`);
+        }
+        if (parameterType.kind === "reference" && parameterType.access === "read" && argumentType.kind === "reference" && argumentType.target.kind === "function" && argumentType.target.writes) {
+            throw new TypeError(line, `R32: argument ${index + 1} of '${calleeName}' is a closure that writes its captures, so it needs '&', not '*'`);
+        }
+    };
+
+    // A generic body can store a value of `T` behind a write reference to a place of a type with `T` in it, such as
+    // `slot: &T` or `list: &List<T>`. The place at the call must then take every value of the type that the call gives `T`.
+    // A written type such as `&(int) => unit` needs no such check: the body can only store values of that written type.
+    const checkGenericStoresFit = (declared: Type, actual: Type, typeArguments: Map<string, Type>, index: number, calleeName: string, line: number): void => {
+        const isWrite = (declared.kind === "reference" || declared.kind === "slice") && declared.access === "write";
+        if (isWrite && (actual.kind === "reference" || actual.kind === "slice")) {
+            const declaredTarget = declared.kind === "reference" ? declared.target : (declared as Extract<Type, { kind: "slice" }>).element;
+            const actualTarget = actual.kind === "reference" ? actual.target : actual.element;
+            const storedType = substituteType(declaredTarget, typeArguments);
+            if (mentionsTypeParameter(declaredTarget) && !isAssignable(actualTarget, storedType)) {
+                throw new TypeError(line, `argument ${index + 1} of '${calleeName}' points at ${formatType(actualTarget)}, which cannot take every ${formatType(storedType)} that the call may store there. A closure type must allow what the closure owns and writes`);
+            }
+        }
+        if ((declared.kind === "reference" || declared.kind === "box") && (actual.kind === "reference" || actual.kind === "box")) {
+            checkGenericStoresFit(declared.target, actual.target, typeArguments, index, calleeName, line);
+        } else if ((declared.kind === "list" || declared.kind === "slice") && (actual.kind === "list" || actual.kind === "slice")) {
+            checkGenericStoresFit(declared.element, actual.element, typeArguments, index, calleeName, line);
+        }
+    };
+
     // R44: a call whose result has a `new` arrow creates a new place in the arena. It has the type of the result's target.
     const noteFreshCallSite = (expression: Extract<Expression, { kind: "call" }>, declared: FunctionDeclaration, resultType: Type): void => {
         if (resultType.kind === "reference" && declared.resultArrows.some((arrow) => arrow.fresh)) {
@@ -771,15 +826,20 @@ export function checkTypes(program: Program): TypeResult {
 
             return isSameType(expected, actual);
         };
+        const argumentTypes: Type[] = [];
         for (const [index, argument] of expression.arguments.entries()) {
             const parameter = declared.parameters[index] as Parameter;
             if (argument.moved !== parameter.owned) {
                 throw new TypeError(line, `argument ${index + 1} of '${declared.name}' ${parameter.owned ? "needs" : "cannot have"} '^'`);
             }
+            if (argument.moved && argument.value.kind !== "place") {
+                throw new TypeError(line, "'^' needs a place");
+            }
             const argumentType = getExpressionType(argument.value, line);
             if (!unify(parameter.type, argumentType)) {
                 throw new TypeError(line, `argument ${index + 1} of '${declared.name}' needs ${formatType(parameter.type)}, found ${formatType(argumentType)}`);
             }
+            argumentTypes.push(argumentType);
         }
         for (const typeParameter of declared.typeParameters) {
             const bound = typeArguments.get(typeParameter.name);
@@ -792,6 +852,12 @@ export function checkTypes(program: Program): TypeResult {
             if (containsFile(bound, structures)) {
                 throw new TypeError(line, `R40: '${typeParameter.name}' of '${declared.name}' cannot be ${formatType(bound)}, because a File cannot be a type argument`);
             }
+        }
+        // The same checks as for a call of a plain function, with the types that this call gives the type parameters.
+        for (const [index, argumentType] of argumentTypes.entries()) {
+            const parameterType = (declared.parameters[index] as Parameter).type;
+            checkArgumentFits(substituteType(parameterType, typeArguments), argumentType, index, declared.name, line);
+            checkGenericStoresFit(parameterType, argumentType, typeArguments, index, declared.name, line);
         }
         expression.typeArguments = typeArguments;
         const resultType = substituteType(declared.resultType, typeArguments);
@@ -861,10 +927,10 @@ export function checkTypes(program: Program): TypeResult {
         let type = parameter.type;
         let followsReference = false;
         for (const [index, segment] of segments.entries()) {
-            if (segment === "*" && type.kind === "parameter") {
-                // `.*` on a value of a type parameter: wherever its references point.
+            if (segment === "*" && (type.kind === "parameter" || type.kind === "function")) {
+                // `.*` on a value of a type parameter: wherever its references point. R56: on a closure, wherever its captures point.
                 if (index !== segments.length - 1) {
-                    throw new TypeError(line, `arrow '${path}' cannot continue after a type parameter`);
+                    throw new TypeError(line, `arrow '${path}' cannot continue after a type parameter or a closure`);
                 }
                 followsReference = true;
             } else if (segment === "*" && type.kind === "slice") {

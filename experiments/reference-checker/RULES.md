@@ -297,7 +297,7 @@ No new syntax. A call returns a reference, and the reference points where it poi
 
 ### Left out
 
-- A direct borrow such as `&keeper.*.count` still locks `keeper` with its own access kind. So `keeper.*.total = 5` is rejected while it is in use, although the same borrow through a call is allowed. R52 could apply to direct borrows too.
+- A direct borrow such as `&keeper.*.count` still locks `keeper` with its own access kind. So `keeper.*.total = 5` is rejected while it is in use, although the same borrow through a call is allowed. R52 could apply to direct borrows too. Slice 18 does this (R57).
 - A call through a closure is unchanged. Slice 15 changes closures.
 - A result still keeps its holders in use. Without that, the case in `experiments/readability-test/reading-v2/answers.md` ("Found while building the programs") would be accepted: `first(items(planner.*.stops))` keeps `planner` in use, so `append(route.stops, *harbor)` is rejected while the result is used. Point 4 above suggests that this is sound too, but the prototype does not test it.
 
@@ -340,7 +340,7 @@ No new syntax. A closure captures the places it uses, not whole names.
 
 ### Left out
 
-- A direct borrow such as `&counter.*` still locks `counter` with its own access kind, as noted for R52. A closure over `counter.*` does not.
+- A direct borrow such as `&counter.*` still locks `counter` with its own access kind, as noted for R52. A closure over `counter.*` does not. Slice 18 changes this (R57).
 - A closure cannot capture a place behind an index. `values[0]` captures all of `values`, because the checker cannot tell indexes apart.
 
 ## Slice 16: recursive structures
@@ -392,3 +392,113 @@ A type still cannot contain itself inline (type rule). A type that holds itself 
 - The forks of a tree are one place from the first fork on. So `&fork.*.*.left` and `*fork.*.*.right` conflict when both forks come from boxes. A fork in a local or behind a parameter is precise: its subtrees are disjoint.
 - A cursor that walks a tree with `cursor = *fork.*.*.left` is rejected: the borrow locks `fork`, which was reached through `cursor` (the "Left out" of R52). A recursive function walks a tree instead.
 - The generator does not make recursive types yet, so the fuzzer does not cover this slice.
+
+## Corrections from the review of `reference-rules.md` (2026-12-21)
+
+An independent review found three holes. Each one is a program that the checker accepted and the interpreter broke. `tests/review-holes.test.ts` has a regression test for each case. `FINDINGS.md` describes them.
+
+- **R24, corrected: "into" includes list elements.** An arrow allows every place inside the place it names, through fields, cases, boxes and list elements. The callee already checked R21 and R22 this way (`isWithinInline`). The caller now narrows a target the same way: `narrowToType` also steps into `l._` (R28). Example: the result of `firstOf(l: *List<*int>): **int -> l.*` points at `refs._` in the caller, not at nothing. Before, a read through it lost its references, and a store through it was dropped.
+- **R22, corrected: every reference the body can reach outside its frame.** The memory outside the frame is every place behind a reference that a parameter's value holds. That includes places behind a write reference inside a `^` parameter or a closure parameter, such as `lever.handle.*`, and places behind a second reference, such as `writers.*._.*`. At every exit, each reference in that memory points within its old target. A reference inside the place behind the parameter's own write reference, such as `selection.*.target`, may also point where an arrow of that parameter allows. That is the only place where the caller adds an arrow's targets. A reference in a cell of an arena outside the frame may also point into that arena, as before.
+- **R32 and R35, corrected (type rules): a generic call checks its arguments like a plain call.** With the types that the call gives the type parameters, each argument must fit its parameter: a closure type must allow what the closure owns and writes, a `*` parameter of a function type cannot take a closure that writes (R32), and `^` needs a place. In addition, a write reference parameter whose target contains a type parameter, such as `slot: &T` or `list: &List<T>`, needs an argument whose target can take every value that the call may store there.
+
+### Why the corrections are sound
+
+1. R24: the caller's result now has a target for every place that the callee may return under the arrow. Narrowing only adds the places inside a list where it found none before, so no loan is lost.
+2. R22: after a call, the caller keeps every holder in its memory as it was, except where it adds an arrow's targets. The callee now proves that assumption for every holder it can change. It can change a holder only through write references (R2), and every such holder lies behind a reference that a parameter's value holds.
+3. R32 and R35: a generic body uses a value of `T` only as a value of `T`. The checks at the call make sure that the values the body receives, and the values it stores into the caller's places, have types that those places allow.
+
+### Left out
+
+- A closure that a call gave back, or stored through an arrow, lost the loans of its captures. A function type had no reference paths, so no arrow covered it, and the caller dropped what the closure points at. This hole was found while fixing the third one. Slice 17 closes it (R56).
+
+## Slice 17: closures that leave a call
+
+### The language of slice 17
+
+No new syntax. An arrow can end with `.*` on a parameter of a function type: `item pass(^value: (int) => int): (int) => int -> value.* = { return value; };`.
+
+### Rules
+
+- **R56. A closure holds references.** A value of a function type counts as holding references, like a value of a type parameter (R35, R36).
+  - A result of a function type, or of a type with a function type inside, needs an arrow (R21). A closure that the body stores behind a write reference parameter needs a parameter arrow (R22).
+  - In an arrow, `.*` at the end on a value of a function type means: wherever its captures point, transitively, as R55 says for structures.
+  - Inside a body, a parameter of a function type points at the unknown place `value.*`, as a parameter of type `T` does. A call of the closure gives a result that may point into `value.*`, or into the closure itself (R34).
+  - At the call, the result gets the loans of the captures of the argument closure, with their kinds: shared for a capture that the closure reads, unique for one that it writes. A place that the captures reach beyond that gets a shared loan, or a unique one if the closure type writes.
+  - A type parameter `T` that a call binds to a closure type needs no extra rule: R36 resolves `.*` on `T` to the captures of the closure.
+  - Example. After `var g = pass(^reader);`, where `reader` reads `sum`, `sum = 5;` is rejected while `g` is still called (R8).
+
+### Decisions
+
+1. In the caller, a closure that a call gives back holds its loans at the name itself, such as `g`, not at `g.<path>`. A closure literal still holds them at `g.<path>` (R53). A call of `g` reads both, like every holder inside a value.
+2. The captures of a closure point at exact places, so the caller does not narrow them to a type (R24).
+3. Following a reference narrows its targets to the referenced type. A closure, and a place inside one such as `value.*`, has no known type inside, so the narrowing keeps it. Without that, `val r = f(); slot.* = r.*;` with `f: () => **int` stored a reference without targets, and R22 did not see it.
+4. A function that returns a closure needs a parameter for the arrow. So `item make(): (int) => int` cannot return a closure, even one that captures nothing. This is the same as for a result of type `*int`.
+
+### Why R56 is sound
+
+1. At run time, a closure holds one reference for each captured path (R53). So a closure is a value with references inside, like a structure. R56 gives it the checks that R21, R22 and R55 give a structure.
+2. In the callee, the captures of a closure parameter are one unknown place, `value.*`. The body can reach them only by passing the closure on or by calling it. A call gives references into `value.*` or into the closure (R34). R21 and R22 check every reference that leaves the body against the arrows. No arrow names the closure itself, because it ends with the call or moves into the result.
+3. The caller resolves `value.*` to every place that the captures of the argument reach, transitively. That contains every place the body can reach through the closure. The loans on the captures keep their kinds, so a writing closure that comes back still holds a unique loan on what it writes.
+4. A generic body cannot call or follow a value of `T` (R35). So a closure bound to `T` leaves the body only as a whole value, and its references are exactly the captures of the argument.
+5. The narrowing of decision 3 only keeps targets that it dropped before. No loan is lost.
+
+### Left out
+
+- A function type still has no arrows of its own (slice 7). So the result of a call of a closure may point anywhere the closure reaches.
+- The random signatures of the generator have no closure results and no closure parameters by value. Closures leave a call only through the templates `c3` and `c4`.
+
+## Slice 18: direct borrows keep their path
+
+### The language of slice 18
+
+No new syntax. Only the checker changes.
+
+### The problem
+
+A direct borrow was stricter than the same borrow through a helper function. Pulling code into a function must never make it more permissive.
+
+```
+item Stock = structure { count: int; total: int; };
+item countOf(stock: &Stock): &int -> stock.*.count = { return &stock.*.count; };
+var depot = Stock { count = 1, total = 2 };
+val keeper = &depot;
+val held = &keeper.*.count;
+keeper.*.total = 5;
+held.* = 3;
+```
+
+The checker rejected `keeper.*.total = 5;`, because the borrow took a unique loan on `keeper`. With `val held = countOf(&keeper.*);` it accepted the program, because R52 gives a call result only `keep` loans on the holders it was reached through. Rust accepts the direct version and rejects the helper version.
+
+### Rules
+
+- **R57. A direct borrow works like a call result.**
+  - `&place` and `*place` take a loan of their own kind on the target places: unique for `&`, shared for `*`.
+  - On each holder on the path, they take only a `keep` loan (R52 decision 1). So the holder stays in use, and its own loans stay in use (R7). But the borrow does not lock the holder.
+  - The same applies to `items` and `mutableItems`, to `match` bindings (R50) and to `for` bindings (R29). Closures already work this way (R53).
+  - A value that leaves its place as a whole takes the loans of the holders inside it to a new owner. That is a copy, a move, a borrow of the place itself, a captured place, or the old value of `replace`. Each of those loans is checked again, like an access with the loan's kind (R8, R9). A borrow with `*` checks them as reads. The check follows chains of references: `&keeper` also gives access to everything behind `keeper`. Read access to a whole arena reaches only its allocation state `#alloc` (R43).
+  - An access through a holder is exempt from the loans of the holders it was reached through (R9). It is not exempt from a holder that may have been reached through the accessing holder, on any path. Example: after `held = &keeper.*` and `keeper = &held.*`, a write through `held` conflicts with `keeper`.
+  - Example. In the program above, `keeper.*.total = 5;` is allowed. `keeper.*.count = 5;` is rejected while `held` is in use (R9). So is `depot.total = 5;`, because `held` keeps `keeper` in use. `poke(keeper);` is rejected too: the call could write `depot.count` without a path through `keeper`.
+
+### Decisions
+
+1. `buildGraph` turns `match` and `for` bindings into borrows, so the `borrow` case covers them. The hidden holder of a `for` loop now has only a `keep` loan from the binding. So a binding kept in a name stays valid after the loop, while its own loan still locks the list.
+2. R52 decision 4 said that a holder can be moved while a call result reached through it is in use. That was a hole: `poke(keeper)` gave the callee a write reference to all of `depot`. Now the move is rejected when the holder's loans conflict with the result's loans. A new value and the end of the holder's block are still allowed.
+3. `create` still takes shared loans on the holders on its way to the arena. This slice does not change it.
+4. A function body sees the target of a parameter `keeper` as the place `keeper.*`. That path is inside `keeper` (R12), so a write through `keeper.*` (R13) overlaps every loan behind it. So R57 and R52 do not help for a parameter inside a function body: `keeper.*.total = 5` is still rejected there while `&keeper.*.count` is in use. The overlap also rejects a move of the parameter while a borrow through it is in use, which the new check of leaving values does in the caller.
+
+### Why R57 is sound
+
+The argument of R52 carries over. The new part is the holders on the path: before this slice, a borrow locked them, and now it keeps them in use only.
+
+1. A borrow keeps a real loan on its target places. Every access to an overlapping place conflicts with it (R8, R9, R12), unless it goes through the borrow itself or through a reference derived from it. An access through the holder `keeper` is not exempt from the loans of `held`, because `held` was reached through `keeper`, not the other way round. So `keeper.*.count = 5` and `val copy = keeper.*` are rejected while `held` is in use, and `keeper.*.total = 5` touches only a disjoint place.
+2. The holder keeps its own loans in use through the `keep` loan (R7). So an access to `depot` through another name still conflicts with the loan of `keeper` on all of `depot`.
+3. A new value for the holder, or the end of its block, ends only the holder. The borrow points at `depot.count`, not at `keeper`, so nothing breaks. Freeing the target itself conflicts with the borrow's own loan (R10).
+4. The holder's whole capability can leave in one way only: its value leaves as a whole. That is a move or a copy, a borrow of the holder itself (`&keeper`), a capture of it, or the old value of `replace`. The new owner can be a callee, whose body the caller does not see. So the checker checks each loan that leaves again, as an access. The borrow is not a parent of the holder, so it is not exempt, and a conflicting loan rejects the program. Before this slice, the lock on the holder rejected these programs. With R52 alone, four of them were holes (see `FINDINGS.md`).
+5. A borrow of a part of the holder's target, such as `&keeper.*`, accesses that part (R13), so it conflicts with the loans of `held` where they overlap. The same holds for `items`, `match` and closures over places behind `keeper`.
+6. The exemption of R9 is right only if the accessing holder was really reached through the exempt holder, on every path. A holder can get a new value while a borrow reached through it is in use. If that new value comes from the borrow, as in `keeper = &held.*`, the parent link of `held` points at a holder that is now derived from `held`. A merge of paths can create the same link. In both cases `keeper` may be reached through `held`, so a write through `held` is not exempt from `keeper`. Any other new value for `keeper` that overlaps the target of `held` needs an access that conflicts with `held`, because `held` is not exempt there.
+7. A write slice and a `for` binding work the same way. The binding of each iteration has a unique loan on the elements. A binding kept after the loop holds that loan, so the next iteration, an `append` or a free of the list conflicts with it.
+
+### Left out
+
+- `create` still locks the holders on its way to the arena with shared loans.
+- A function body still treats a write through a parameter as a write to every place behind it (decision 4). A fix would make `keeper` and `keeper.*` disjoint places, and would then need the check of leaving values for parameters too.

@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { getRootName, intType, isSameType, substituteType, type Access, type Argument, type Arrow, type Expression, type FunctionDeclaration, type MatchArm, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 import { parseProgram } from "./parser.ts";
-import { findCaptures, type CaptureMode } from "./types.ts";
+import { checkTypes, findCaptures, type CaptureMode } from "./types.ts";
 import { findCapturedPlaces } from "./captures.ts";
 import { formatPlace, formatProgram } from "./printer.ts";
 
@@ -37,7 +37,17 @@ type Scope = { kind: ScopeKind; bindings: Binding[]; statements: Statement[]; th
 // slice 15, instead of whole names, so that the closure types match the type pass. `recursiveTypes`: slice 16 operations.
 // `chainsInArenas`: slice 16 builds chains of nodes in an arena, otherwise in local `var` names.
 type Features = { explicitFrees: boolean; resources: boolean; arenas: boolean; errors: boolean; unions: boolean; recursion: boolean; fieldResults: boolean; placeClosures: boolean; capturesPlaces: boolean; recursiveTypes: boolean; chainsInArenas: boolean };
-type Context = { functions: FunctionDeclaration[]; arenaFunctions: FunctionDeclaration[]; recursiveFunctions: FunctionDeclaration[]; fieldResultFunctions: FunctionDeclaration[]; recursiveTypeFunctions: FunctionDeclaration[]; nameSource: NameSource; features: Features };
+// `usedCarriers`: the names of the carrier templates and structures that the operations used, so the program declares them.
+type Context = {
+    functions: FunctionDeclaration[];
+    arenaFunctions: FunctionDeclaration[];
+    recursiveFunctions: FunctionDeclaration[];
+    fieldResultFunctions: FunctionDeclaration[];
+    recursiveTypeFunctions: FunctionDeclaration[];
+    nameSource: NameSource;
+    features: Features;
+    usedCarriers: Set<string>;
+};
 // Only a function body can `return`, and only a fallible body can `fail;` or `try`. `self` is a recursive function's own declaration.
 // `parameters`: the parameters that are not owned. An early `return` builds its value from them, because the locals are released first.
 type Body = { kind: "program" | "function" | "closure"; fallible: boolean; self: FunctionDeclaration | null; parameters: Set<string> };
@@ -105,7 +115,20 @@ const recursiveStructures: StructureDeclaration[] = [
     { name: "RefTree", moving: true, union: true, fields: [{ name: "Spot", type: readOf(pointType) }, { name: "Branch", type: boxOf(refForkType) }], line: 0 },
     { name: "RefFork", moving: true, union: false, fields: [{ name: "left", type: refTreeType }, { name: "right", type: refTreeType }], line: 0 },
 ];
-const structures: StructureDeclaration[] = [...literalStructures, quadStructure, ...unionStructures, ...recursiveStructures];
+// `Hook` holds a write reference that a by-value parameter brings into a call. `Bag` holds a list of references in a field.
+// Only programs whose operations use them declare them.
+const hookType: Type = { kind: "structure", name: "Hook" };
+const bagType: Type = { kind: "structure", name: "Bag" };
+const carrierStructures: StructureDeclaration[] = [
+    { name: "Hook", moving: true, union: false, fields: [{ name: "handle", type: writeOf(readOf(intType)) }, { name: "spare", type: intType }], line: 0 },
+    { name: "Bag", moving: true, union: false, fields: [{ name: "values", type: listOf(readOf(intType)) }], line: 0 },
+    // Slice 18: a list and a union next to another field, for `items` and `match` through a reference (LK4).
+    { name: "Crate", moving: true, union: false, fields: [{ name: "values", type: listOf(intType) }, { name: "count", type: intType }], line: 0 },
+    { name: "Figure", moving: false, union: false, fields: [{ name: "shape", type: { kind: "structure", name: "Shape" } }, { name: "count", type: intType }], line: 0 },
+];
+const crateType: Type = { kind: "structure", name: "Crate" };
+const figureType: Type = { kind: "structure", name: "Figure" };
+const structures: StructureDeclaration[] = [...literalStructures, quadStructure, ...unionStructures, ...recursiveStructures, ...carrierStructures];
 
 const typeArgumentPalette: Type[] = [intType, pointType, readOf(pointType), pairType, boxOf(intType), readOf(intType), boxOf(readOf(intType)), writeOf(intType)];
 // The parser reads a written function type as owning, so a closure behind such a parameter cannot be copied out.
@@ -190,6 +213,75 @@ const recursiveTypeSource = [
     "item t1(t1a: *Tree): *Tree -> t1a.* = { match t1a.* { Leaf(t1b) => { } Branch(t1c) => { if ? { return t1(*t1c.*.*.left); } return *t1c.*.*.right; } } return t1a; };",
 ].join("\n");
 
+// Functions whose result points into an element of a list, under the plain arrow of the whole list (slices 4 and 6).
+// A reference read through the result points where the element points. `e4` follows a `**int` it gets.
+const elementResultSource = [
+    "item e0(e0a: *List<*int>): **int -> e0a.* = { val e0b = items(e0a.*); return *e0b[0]; };",
+    "item e1(e1a: &List<*int>): &*int -> e1a.* = { val e1b = mutableItems(e1a.*); return &e1b[0]; };",
+    "item e2(e2a: *Bag): **int -> e2a.* = { val e2b = items(e2a.*.values); return *e2b[0]; };",
+    "item e3(e3a: &Bag): &*int -> e3a.* = { val e3b = mutableItems(e3a.*.values); return &e3b[0]; };",
+    "item e4(e4a: **int): int = { return e4a.*.*; };",
+].join("\n");
+// Functions that take a write reference inside a by-value parameter and store through it (slices 4 and 5), for `Hook`, a box
+// and a list. Per carrier, the first stores a reference to a local, which dies with the call. The second stores another
+// parameter without an arrow. The third stores nothing. `w3` and `w7` store another parameter under an arrow on the by-value
+// parameter.
+const ownedWriterSource = [
+    "item w0(^w0a: Hook): unit = { val w0b = 5; w0a.handle.* = *w0b; };",
+    "item w1(^w1a: Hook, w1b: *int): unit = { w1a.handle.* = w1b; };",
+    "item w2(^w2a: Hook, w2b: int): unit = { val w2c = w2a.handle.*.* + w2b; };",
+    "item w4(^w4a: Box<&*int>): unit = { val w4b = 5; w4a.*.* = *w4b; free(w4a); };",
+    "item w5(^w5a: Box<&*int>, w5b: *int): unit = { w5a.*.* = w5b; free(w5a); };",
+    "item w6(^w6a: Box<&*int>, w6b: int): unit = { val w6c = w6a.*.*.* + w6b; free(w6a); };",
+    "item w8(^w8a: List<&*int>): unit = { val w8b = 5; var w8c = w8a; val w8d = mutableItems(w8c); w8d[0].* = *w8b; free(w8c); };",
+    "item w9(^w9a: List<&*int>, w9b: *int): unit = { var w9c = w9a; val w9d = mutableItems(w9c); w9d[0].* = w9b; free(w9c); };",
+    "item w10(^w10a: List<&*int>, w10b: int): unit = { val w10c = items(w10a); val w10d = w10c[0].*.* + w10b; free(w10a); };",
+].join("\n");
+const arrowedWriterSource = [
+    "item w3(^w3a: Hook -> w3b.*, w3b: *int): unit = { w3a.handle.* = w3b; };",
+    "item w7(^w7a: Box<&*int> -> w7b.*, w7b: *int): unit = { w7a.*.* = w7b; free(w7a); };",
+].join("\n");
+// Generic functions with a closure parameter (slices 7 and 8). `c3` passes a value through `^`. `c4` passes a closure
+// through `^` without a type parameter, so its result needs an arrow on the closure (R56).
+const closureGenericSource = [
+    "item c0<T: Copyable>(c0a: *(int) => unit, c0b: T): unit = { c0a(1); };",
+    "item c1<T>(c1a: &(int) => unit, c1b: *T): unit = { c1a(2); val c1c = c1b; };",
+    "item c2<T: Copyable>(c2a: &(int) => unit, c2b: *T): T -> c2b.*.* = { c2a(3); return c2b.*; };",
+    "item c3<T>(^c3a: T): T -> c3a.* = { return c3a; };",
+    "item c4(^c4a: (int) => int): (int) => int -> c4a.* = { return c4a; };",
+].join("\n");
+// Slice 18: functions that a holder goes into while a borrow through it is still in use. Each one touches one field only,
+// but the checker sees only the signature (FN1).
+const borrowedHolderSource = [
+    "item k0(k0a: &Point): unit = { k0a.*.y = 1; };",
+    "item k1(k1a: *Point): int = { return k1a.*.x; };",
+    "item k2(k2a: &Line): unit = { k2a.*.to.x = 2; };",
+    "item k3(k3a: *Line): int = { return k3a.*.from.y; };",
+].join("\n");
+
+function isWellTyped(source: string): boolean {
+    try {
+        return checkTypes(parseProgram(source)).ok;
+    } catch {
+        return false;
+    }
+}
+
+// Two forms whose type verdict a change to the type pass may flip. Each one is generated only while the type pass accepts it.
+// `arrowedWriters`: an arrow on a by-value parameter, which R22 allows only on write references. `writingClosureByRead`: a
+// closure that writes its captures, passed with `*` to a generic function, which R32 forbids for other functions.
+type TypeVerdicts = { arrowedWriters: boolean; writingClosureByRead: boolean };
+let typeVerdicts: TypeVerdicts | null = null;
+
+function getTypeVerdicts(): TypeVerdicts {
+    typeVerdicts ??= {
+        arrowedWriters: isWellTyped(`item Hook = moving structure { handle: &*int; spare: int; };\n${arrowedWriterSource}`),
+        writingClosureByRead: isWellTyped(`${closureGenericSource}\nvar v0 = 0;\nvar v1 = (v2: int) => { v0 = v0 + v2; };\nc0(*v1, 1);`),
+    };
+
+    return typeVerdicts;
+}
+
 // The type parameter `T` of each template, as the type pass would resolve it.
 function resolveGeneric(declaration: FunctionDeclaration): FunctionDeclaration {
     const parameter = declaration.typeParameters[0];
@@ -249,6 +341,16 @@ function listRecursiveTypeTemplates(): FunctionDeclaration[] {
     recursiveTypeTemplates ??= parseProgram(recursiveTypeSource).functions;
 
     return recursiveTypeTemplates;
+}
+
+// The functions of the operations for list element results, by-value writers and closures passed to generic functions.
+// A program declares only the ones its operations call.
+let carrierTemplates: FunctionDeclaration[] | null = null;
+
+function listCarrierTemplates(): FunctionDeclaration[] {
+    carrierTemplates ??= parseProgram([elementResultSource, ownedWriterSource, arrowedWriterSource, closureGenericSource, borrowedHolderSource].join("\n")).functions.map(resolveGeneric);
+
+    return carrierTemplates;
 }
 
 function mentionsArena(declaration: FunctionDeclaration): boolean {
@@ -2188,6 +2290,587 @@ function buildStatements(
         }
     };
 
+    // The operations below call carrier templates. The program declares a template or structure once an operation uses it.
+    const useCarriers = (...names: string[]): void => {
+        for (const name of names) {
+            context.usedCarriers.add(name);
+        }
+    };
+    const literalOf = (value: number): Expression => ({ kind: "literal", value: value % 10 });
+    const assignLiteral = (binding: Binding, value: number): void => {
+        pushStatement({ kind: "assign", target: nameOf(binding.name), value: literalOf(value), line: 0 });
+    };
+    const firstElementOf = (place: Place): Place => ({ kind: "index", of: place, index: { kind: "literal", value: 0 } });
+    const declareRead = (value: Expression, type: Type, locals: Binding[]): Binding => {
+        const binding = declare(false, value, type);
+        locals.push(binding);
+
+        return binding;
+    };
+    const declareCarrierClosure = (closure: Extract<Expression, { kind: "closure" }>, mutable: boolean): Binding => {
+        const writes = listCaptureModes(closure, listBindings(), features.capturesPlaces).some((captureMode) => captureMode === "write");
+
+        return declare(mutable, closure, { kind: "function", parameters: closure.parameters.map((parameter) => parameter.type), result: { kind: "unit" }, writes, owns: false });
+    };
+
+    // Slices 4 and 6: a call whose result points into a list element under the plain arrow of the whole list, such as
+    // `val v4 = e0(*v3);` for `var v3 = List(*v1, *v2);`. The code follows the result, copies a reference out of it, passes
+    // it on, or stores a new reference through it. It writes the target of an element before or after the last use of a
+    // value read through the result, so some orders conflict (R8, R9).
+    const applyElementResultOperation = (operation: Operation): void => {
+        const left = declare(true, literalOf(operation.first), intType);
+        const right = declare(true, literalOf(operation.second), intType);
+        const order = operation.third % 3;
+        const elements = order === 0 ? [left] : order === 1 ? [left, right] : [right, left];
+        const front = elements[0] as Binding;
+        const back = front === left ? right : left;
+        const list: Expression = { kind: "list", elements: elements.map((binding) => borrowOf(nameOf(binding.name))) };
+        const inBag = operation.second % 2 === 1;
+        // No `defer`: in explicit mode, the code frees the list before a write that comes after its last use, because the
+        // checker counts a `free` of the list as a use of the references in it.
+        const holder = inBag ? declare(true, { kind: "structure", typeName: "Bag", fields: [{ name: "values", value: list }] }, bagType, undefined, false) : declare(true, list, listOf(readOf(intType)), undefined, false);
+        const freeHolder = (): void => {
+            if (isOwnerType(holder.type) && canConsume(holder)) {
+                releaseNow(holder);
+            }
+        };
+        const listPlace = inBag ? fieldOf(nameOf(holder.name), "values") : nameOf(holder.name);
+        const access: Access = (operation.first + operation.third) % 2 === 0 ? "read" : "write";
+        const callee = `e${(inBag ? 2 : 0) + (access === "write" ? 1 : 0)}`;
+        useCarriers(callee, ...(inBag ? ["Bag"] : []));
+        const locals: Binding[] = [];
+        const result = declareRead({ kind: "call", callee, arguments: [{ moved: false, value: { kind: "borrow", access, place: nameOf(holder.name) } }], id: 0 }, { kind: "reference", access, target: readOf(intType) }, locals);
+        const resultPlace = nameOf(result.name);
+        // Mostly the target of the first element, which the result points at.
+        const written = roll(75) ? front : back;
+        const writeTarget = (): void => assignLiteral(written, operation.third + 1);
+        const copyOut = (): Binding => declareRead(valueOf(derefOf(resultPlace)), readOf(intType), locals);
+        const follow = (reference: Binding): void => {
+            declareRead(valueOf(derefOf(nameOf(reference.name))), intType, locals);
+        };
+        const followResult = (): void => {
+            declareRead(valueOf(derefOf(derefOf(resultPlace))), intType, locals);
+        };
+        const passOn = (reference: Expression): void => {
+            useCarriers("e4");
+            declareRead(callOf("e4", [reference]), intType, locals);
+        };
+        const readFirstElement = (): void => {
+            const view = declareRead({ kind: "items", access: "read", place: listPlace }, sliceOf("read", readOf(intType)), locals);
+            declareRead(valueOf(derefOf(firstElementOf(nameOf(view.name)))), intType, locals);
+        };
+        // The modes that use neither the list nor the result after the write free the list before it, in explicit mode.
+        const mode = (operation.first * 7 + operation.second * 3 + operation.third + operation.extra) % 6;
+        if (access === "read") {
+            if (mode === 0) {
+                const inner = copyOut();
+                freeHolder();
+                writeTarget();
+                follow(inner);
+            } else if (mode === 1) {
+                writeTarget();
+                followResult();
+            } else if (mode === 2) {
+                const inner = copyOut();
+                follow(inner);
+                freeHolder();
+                writeTarget();
+            } else if (mode === 3) {
+                const copy = declareRead(valueOf(resultPlace), result.type, locals);
+                writeTarget();
+                passOn(valueOf(nameOf(copy.name)));
+            } else if (mode === 4) {
+                passOn(valueOf(resultPlace));
+                freeHolder();
+                writeTarget();
+            } else {
+                readFirstElement();
+                freeHolder();
+                writeTarget();
+            }
+        } else {
+            // The store points the first element at `back`.
+            const store = (): void => pushStatement({ kind: "assign", target: derefOf(resultPlace), value: borrowOf(nameOf(back.name)), line: 0 });
+            if (mode === 0) {
+                store();
+                assignLiteral(back, operation.third + 1);
+                readFirstElement();
+            } else if (mode === 1) {
+                store();
+                readFirstElement();
+                freeHolder();
+                assignLiteral(back, operation.third + 1);
+            } else if (mode === 2) {
+                const inner = copyOut();
+                freeHolder();
+                writeTarget();
+                follow(inner);
+            } else if (mode === 3) {
+                store();
+                assignLiteral(front, operation.third + 1);
+                readFirstElement();
+            } else if (mode === 4) {
+                followResult();
+                freeHolder();
+                writeTarget();
+            } else {
+                store();
+                const inner = copyOut();
+                freeHolder();
+                assignLiteral(back, operation.third + 1);
+                follow(inner);
+            }
+        }
+        // Later operations leave the result and what was read through it alone, so the statements above decide the verdict.
+        for (const binding of locals) {
+            binding.hidden = true;
+        }
+    };
+
+    // Slices 4, 5 and 7: a write reference inside a value that a call takes by value, such as `Hook { handle = &v3 }` for
+    // `var v3 = *v1;`. The callee, or a closure with a by-value parameter, stores through it: a reference to its own local,
+    // which dies with the call, a reference to the target of another parameter, with or without an arrow, or nothing. Then
+    // the code reads through `v3`, before or after it writes that other target.
+    const applyOwnedWriterOperation = (operation: Operation): void => {
+        const target = declare(true, literalOf(operation.first), intType);
+        const other = declare(true, literalOf(operation.second), intType);
+        const slot = declare(true, borrowOf(nameOf(target.name)), readOf(intType));
+        const handle: Expression = { kind: "borrow", access: "write", place: nameOf(slot.name) };
+        // 0: a `Hook`, 1: a box, 2: a list.
+        const carrier = operation.second % 3;
+        const carrierType = carrier === 0 ? hookType : carrier === 1 ? boxOf(writeOf(readOf(intType))) : listOf(writeOf(readOf(intType)));
+        const value: Expression =
+            carrier === 0
+                ? { kind: "structure", typeName: "Hook", fields: [{ name: "handle", value: handle }, { name: "spare", value: literalOf(operation.third) }] }
+                : carrier === 1
+                  ? { kind: "box", value: handle }
+                  : { kind: "list", elements: [handle] };
+        // A `defer` would release the value after the call moved it.
+        const moved = declare(false, value, carrierType, undefined, false);
+        if (carrier === 0) {
+            useCarriers("Hook");
+        }
+        const viaClosure = carrier !== 2 && operation.first % 3 === 0;
+        // A list has no arrow syntax, and a closure no arrows. The arrow form needs the type pass to accept it (R22).
+        const canArrow = carrier !== 2 && !viaClosure && getTypeVerdicts().arrowedWriters;
+        // Out of 5: 1 a local, 1 another parameter without an arrow, 3 another parameter under an arrow or nothing.
+        const storeRoll = operation.third % 5;
+        const store = storeRoll === 0 ? "local" : storeRoll === 1 ? "other" : canArrow && operation.first % 2 === 1 ? "arrowed" : "nothing";
+        const otherArgument: Argument = { moved: false, value: borrowOf(nameOf(other.name)) };
+        if (viaClosure) {
+            const parameter = nameSource.createName();
+            const otherParameter = nameSource.createName();
+            const local = nameSource.createName();
+            const through: Place = carrier === 0 ? derefOf(fieldOf(nameOf(parameter), "handle")) : derefOf(derefOf(nameOf(parameter)));
+            const body: Statement[] =
+                store === "local"
+                    ? [
+                          { kind: "declare", mutable: false, name: local, value: literalOf(5), line: 0 },
+                          { kind: "assign", target: through, value: borrowOf(nameOf(local)), line: 0 },
+                      ]
+                    : store === "other"
+                      ? [{ kind: "assign", target: through, value: valueOf(nameOf(otherParameter)), line: 0 }]
+                      : [{ kind: "declare", mutable: false, name: local, value: valueOf(derefOf(through)), line: 0 }];
+            if (carrier === 1) {
+                body.push({ kind: "free", name: parameter, line: 0 });
+            }
+            const parameters = [{ name: parameter, type: carrierType }, ...(store === "other" ? [{ name: otherParameter, type: readOf(intType) }] : [])];
+            const callable = declareCarrierClosure({ kind: "closure", moves: [], parameters, body, result: null, line: 0, endLine: 0 }, false);
+            const callArguments: Argument[] = [{ moved: false, value: valueOf(nameOf(moved.name)) }, ...(store === "other" ? [otherArgument] : [])];
+            pushStatement({ kind: "expression", value: { kind: "call", callee: callable.name, arguments: callArguments, id: 0 }, line: 0 });
+        } else {
+            const callees: Record<typeof store, string[]> = { local: ["w0", "w4", "w8"], other: ["w1", "w5", "w9"], nothing: ["w2", "w6", "w10"], arrowed: ["w3", "w7"] };
+            const callee = callees[store][carrier] as string;
+            useCarriers(callee);
+            const rest: Argument[] = store === "other" || store === "arrowed" ? [otherArgument] : store === "nothing" ? [{ moved: false, value: literalOf(operation.first) }] : [];
+            pushStatement({ kind: "expression", value: { kind: "call", callee, arguments: [{ moved: true, value: valueOf(nameOf(moved.name)) }, ...rest], id: 0 }, line: 0 });
+        }
+        const readSlot = (): void => {
+            declare(false, valueOf(derefOf(nameOf(slot.name))), intType).hidden = true;
+        };
+        const mode = (operation.first + operation.third * 3) % 4;
+        if (mode === 0) {
+            readSlot();
+        } else if (mode === 1) {
+            assignLiteral(other, operation.third + 1);
+            readSlot();
+        } else if (mode === 2) {
+            readSlot();
+            assignLiteral(other, operation.third + 1);
+        }
+    };
+
+    // Slices 7 and 8: a generic function with a closure parameter. The closure reads or writes a counter and goes in with `*`
+    // or `&`, next to a `T` argument: the counter, a reference to it, a reference to another value, or a reference to a
+    // reference to the counter. Then the code reads or writes the counter, or calls the closure again.
+    const applyClosureGenericOperation = (operation: Operation): void => {
+        const counter = declare(true, literalOf(operation.first), intType);
+        if (operation.second % 4 === 3) {
+            if (operation.first % 2 === 1) {
+                passClosureThrough(operation, counter);
+            } else {
+                passThroughGeneric(operation, counter);
+            }
+            return;
+        }
+        const amount = nameSource.createName();
+        // The amount comes first, so the body differs from the closures over places of slice 15, which the tests look for.
+        const sum: Expression = { kind: "add", left: valueOf(nameOf(amount)), right: valueOf(nameOf(counter.name)) };
+        const body: Statement[] = [
+            (operation.first + operation.second) % 2 === 1 ? { kind: "assign", target: nameOf(counter.name), value: sum, line: 0 } : { kind: "declare", mutable: false, name: nameSource.createName(), value: sum, line: 0 },
+        ];
+        const callable = declareCarrierClosure({ kind: "closure", moves: [], parameters: [{ name: amount, type: intType }], body, result: null, line: 0, endLine: 0 }, true);
+        const writes = (callable.type as Extract<Type, { kind: "function" }>).writes;
+        // `c0` takes the closure with `*`. A writing closure goes there only while the type pass accepts it (R32).
+        let callee = `c${operation.third % 3}`;
+        if (callee === "c0" && writes && !getTypeVerdicts().writingClosureByRead) {
+            callee = "c1";
+        }
+        useCarriers(callee);
+        const locals: Binding[] = [];
+        const choice = (operation.second + operation.third) % 3;
+        let typeArgument: Expression = literalOf(operation.second);
+        let resultType: Type = { kind: "unit" };
+        if (callee === "c0") {
+            typeArgument = choice === 0 ? valueOf(nameOf(counter.name)) : literalOf(operation.second);
+        } else if (callee === "c2" && choice === 2) {
+            const pointer = declareRead(borrowOf(nameOf(counter.name)), readOf(intType), locals);
+            typeArgument = borrowOf(nameOf(pointer.name));
+            resultType = readOf(intType);
+        } else {
+            const pointee = choice === 1 ? declare(true, literalOf(operation.second), intType) : counter;
+            typeArgument = borrowOf(nameOf(pointee.name));
+            resultType = callee === "c2" ? intType : { kind: "unit" };
+        }
+        const closureArgument: Expression = { kind: "borrow", access: callee === "c0" ? "read" : "write", place: nameOf(callable.name) };
+        const call: Expression = { kind: "call", callee, arguments: [{ moved: false, value: closureArgument }, { moved: false, value: typeArgument }], id: 0 };
+        const result = resultType.kind === "unit" ? null : declareRead(call, resultType, locals);
+        if (!result) {
+            pushStatement({ kind: "expression", value: call, line: 0 });
+        }
+        const mode = operation.extra % 3;
+        if (mode === 0) {
+            declareRead(valueOf(nameOf(counter.name)), intType, locals);
+        } else if (mode === 1) {
+            pushStatement({ kind: "expression", value: { kind: "call", callee: callable.name, arguments: [{ moved: false, value: literalOf(operation.third) }], id: 0 }, line: 0 });
+        } else {
+            assignLiteral(counter, operation.third + 1);
+        }
+        if (result && result.type.kind === "reference") {
+            declareRead(valueOf(derefOf(nameOf(result.name))), intType, locals);
+        }
+        for (const binding of locals) {
+            binding.hidden = true;
+        }
+    };
+    // `c3` with `^`: a write reference to the counter, a read reference to it, a box, or the counter itself. The argument is
+    // always a place, because `^` needs one. The code uses the result before or after it writes or reads the counter.
+    const passThroughGeneric = (operation: Operation, counter: Binding): void => {
+        useCarriers("c3");
+        const counterPlace = nameOf(counter.name);
+        const kind = operation.third % 4;
+        const passed =
+            kind === 0
+                ? declare(false, { kind: "borrow", access: "write", place: counterPlace }, writeOf(intType))
+                : kind === 1
+                  ? declare(false, borrowOf(counterPlace), readOf(intType))
+                  : kind === 2
+                    ? declare(false, { kind: "box", value: valueOf(counterPlace) }, boxOf(intType), undefined, false)
+                    : counter;
+        const result = declare(false, { kind: "call", callee: "c3", arguments: [{ moved: true, value: valueOf(nameOf(passed.name)) }], id: 0 }, passed.type);
+        const resultPlace = nameOf(result.name);
+        const useResult = (): void => {
+            if (kind === 0) {
+                pushStatement({ kind: "assign", target: derefOf(resultPlace), value: literalOf(operation.first + 2), line: 0 });
+            } else if (kind === 3) {
+                declare(false, valueOf(resultPlace), intType).hidden = true;
+            } else {
+                declare(false, valueOf(derefOf(resultPlace)), intType).hidden = true;
+            }
+        };
+        const useCounter = (): void => {
+            if (kind === 0) {
+                declare(false, valueOf(counterPlace), intType).hidden = true;
+            } else {
+                assignLiteral(counter, operation.first + 3);
+            }
+        };
+        if (operation.extra % 2 === 0) {
+            useCounter();
+            useResult();
+        } else {
+            useResult();
+            useCounter();
+        }
+        result.hidden = true;
+    };
+    // R56: a closure over the counter goes into `c3` or `c4` with `^` and comes back. A reading closure goes through either
+    // one, a writing closure only through the generic `c3`. The code writes the counter, or reads it next to a writing
+    // closure, before or after it calls the closure that came back. Before the call, the result still holds its loan.
+    const passClosureThrough = (operation: Operation, counter: Binding): void => {
+        const writes = operation.first % 3 === 0;
+        const amount = nameSource.createName();
+        // The amount comes first, so the body differs from the closures over places of slice 15, which the tests look for.
+        const sum: Expression = { kind: "add", left: valueOf(nameOf(amount)), right: valueOf(nameOf(counter.name)) };
+        const parameters = [{ name: amount, type: intType }];
+        const closure: Expression = writes
+            ? { kind: "closure", moves: [], parameters, body: [{ kind: "assign", target: nameOf(counter.name), value: sum, line: 0 }], result: null, line: 0, endLine: 0 }
+            : { kind: "closure", moves: [], parameters, body: [], result: sum, line: 0, endLine: 0 };
+        const closureType: Type = { kind: "function", parameters: [intType], result: writes ? { kind: "unit" } : intType, writes, owns: false };
+        const callable = declare(false, closure, closureType);
+        const callee = writes || operation.second % 2 === 0 ? "c3" : "c4";
+        useCarriers(callee);
+        callable.consumed = true;
+        callable.hidden = true;
+        const call: Expression = { kind: "call", callee, arguments: [{ moved: true, value: valueOf(nameOf(callable.name)) }], id: 0 };
+        // A call of a writing closure writes it, so the result needs a `var` (R32).
+        const result = declare(writes, call, callee === "c3" ? closureType : readCallType);
+        result.hidden = true;
+        const useResult = (): void => {
+            const callResult: Expression = { kind: "call", callee: result.name, arguments: [{ moved: false, value: literalOf(operation.third) }], id: 0 };
+            if (writes) {
+                pushStatement({ kind: "expression", value: callResult, line: 0 });
+            } else {
+                declare(false, callResult, intType).hidden = true;
+            }
+        };
+        const useCounter = (): void => {
+            if (writes && operation.third % 2 === 0) {
+                declare(false, valueOf(nameOf(counter.name)), intType).hidden = true;
+            } else {
+                assignLiteral(counter, operation.first + 3);
+            }
+        };
+        if (operation.extra % 2 === 0) {
+            useCounter();
+            useResult();
+        } else {
+            useResult();
+            useCounter();
+        }
+    };
+
+    // Slice 18: a borrow through a reference, then another access through the same reference while the borrow is still in
+    // use. A direct borrow takes a loan on its target only, and a keep loan on the references on its way (LK4, K1, K2, K13).
+    // The middle access mostly hits another place. Sometimes it hits the borrowed place or the whole value, which stays
+    // rejected when one of the two accesses writes.
+    const touchPlace = (typed: TypedPlace, seed: number, locals: Binding[]): void => {
+        if (typed.writable && seed % 5 < 3) {
+            assignSimpleValue(typed, seed);
+        } else {
+            locals.push(declare(false, valueOf(typed.place), typed.type));
+        }
+    };
+    // `val v3 = &v2.*.x;` for `val v2 = &v1;` and a `Point` or a `Line`. Between the borrow and its use, the code uses another
+    // field through `v2`, the borrowed field, or the whole value, gives a `var` holder a new target, moves the holder into a
+    // call, or passes a reborrow `&v2.*` to a call.
+    const applyFieldBorrowOperation = (operation: Operation): void => {
+        const isLine = operation.third % 2 === 1;
+        const structureType = isLine ? lineType : pointType;
+        const literal = buildSimpleValue(structureType, operation.first);
+        if (!literal) {
+            return;
+        }
+        const root = declare(true, literal, structureType);
+        const locals: Binding[] = [];
+        const holderAccess: Access = operation.second % 6 === 0 ? "read" : "write";
+        // Out of 20: 9 another field, 2 the borrowed field, 1 the whole value, 3 a new target for the holder, 2 a move of the
+        // holder into a call, 2 a reborrow passed to a call, 1 nothing.
+        const variant = (operation.extra + operation.first + operation.third) % 20;
+        const isRetarget = variant >= 12 && variant <= 14;
+        const holder = declare(isRetarget, { kind: "borrow", access: holderAccess, place: nameOf(root.name) }, { kind: "reference", access: holderAccess, target: structureType });
+        locals.push(holder);
+        const base = derefOf(nameOf(holder.name));
+        const under = listPlacesUnder(base, structureType, holderAccess === "write").filter((typed) => formatPlace(typed.place) !== formatPlace(base));
+        const borrowed = pick(under, operation.second + operation.extra) as TypedPlace;
+        const borrowAccess: Access = holderAccess === "write" && operation.first % 2 === 0 ? "write" : "read";
+        const held = declare(false, { kind: "borrow", access: borrowAccess, place: borrowed.place }, { kind: "reference", access: borrowAccess, target: borrowed.type });
+        locals.push(held);
+        const overlapping = under.filter((typed) => isOverlapping(typed.place, borrowed.place));
+        const disjoint = under.filter((typed) => !isOverlapping(typed.place, borrowed.place));
+        const writerCallee = isLine ? "k2" : "k0";
+        const readerCallee = isLine ? "k3" : "k1";
+        const callWith = (argument: Expression, access: Access): void => {
+            const callee = access === "write" ? writerCallee : readerCallee;
+            useCarriers(callee);
+            const call: Expression = { kind: "call", callee, arguments: [{ moved: false, value: argument }], id: 0 };
+            if (access === "write") {
+                pushStatement({ kind: "expression", value: call, line: 0 });
+            } else {
+                locals.push(declare(false, call, intType));
+            }
+        };
+        let holderAlive = true;
+        if (variant <= 8) {
+            touchPlace(pick(disjoint, operation.third) as TypedPlace, operation.third, locals);
+        } else if (variant <= 10) {
+            touchPlace(pick(overlapping, operation.third) as TypedPlace, operation.third, locals);
+        } else if (variant === 11) {
+            touchPlace({ place: base, type: structureType, writable: holderAccess === "write" }, operation.third, locals);
+        } else if (isRetarget) {
+            const fresh = buildSimpleValue(structureType, operation.third);
+            if (fresh) {
+                const other = declare(true, fresh, structureType);
+                pushStatement({ kind: "assign", target: nameOf(holder.name), value: { kind: "borrow", access: holderAccess, place: nameOf(other.name) }, line: 0 });
+            }
+            // Mostly the borrowed field again, through the new target. Sometimes the borrowed field through the root name.
+            const rootPlaces = listPlacesUnder(nameOf(root.name), structureType, true);
+            const throughRoot = rootPlaces.find((typed) => formatPlace(typed.place) === formatPlace(borrowed.place).replace(`${holder.name}.*`, root.name));
+            touchPlace(throughRoot && roll(30) ? throughRoot : borrowed, operation.third, locals);
+        } else if (variant <= 16) {
+            // A write reference moves into the call. A read reference is copied.
+            callWith(valueOf(nameOf(holder.name)), holderAccess);
+            holderAlive = holderAccess === "read";
+        } else if (variant <= 18) {
+            callWith({ kind: "borrow", access: holderAccess, place: base }, holderAccess);
+        }
+        const uses = listPlacesUnder(nameOf(held.name), held.type, false).filter((typed) => typed.type.kind === "int" && hasDereference(typed.place));
+        touchPlace(pick(uses, operation.extra) as TypedPlace, operation.extra + 1, locals);
+        // The holder stays usable after the borrow ends.
+        if (holderAlive && roll(40)) {
+            touchPlace(pick(under, operation.extra) as TypedPlace, operation.second + 1, locals);
+        }
+        for (const binding of locals) {
+            binding.hidden = true;
+        }
+    };
+    // `val v4 = items(v3.*.values);` for `val v3 = &v2;` and a `Crate`. While the slice is still in use, the code uses
+    // `count` through `v3` or the root name, reads the list through a second slice, or appends to the list (rejected).
+    const applyListFieldOperation = (operation: Operation): void => {
+        useCarriers("Crate");
+        const elements = operation.first % 2 === 0 ? [literalOf(operation.first)] : [literalOf(operation.first), literalOf(operation.second)];
+        const crate = declare(true, { kind: "structure", typeName: "Crate", fields: [{ name: "values", value: { kind: "list", elements } }, { name: "count", value: literalOf(operation.third) }] }, crateType);
+        const locals: Binding[] = [];
+        const holderAccess: Access = operation.second % 5 === 0 ? "read" : "write";
+        const holder = declare(false, { kind: "borrow", access: holderAccess, place: nameOf(crate.name) }, { kind: "reference", access: holderAccess, target: crateType });
+        locals.push(holder);
+        const base = derefOf(nameOf(holder.name));
+        const sliceAccess: Access = holderAccess === "write" && operation.first % 3 !== 0 ? "write" : "read";
+        const view = declare(false, { kind: "items", access: sliceAccess, place: fieldOf(base, "values") }, sliceOf(sliceAccess, intType));
+        locals.push(view);
+        const count: TypedPlace = { place: fieldOf(base, "count"), type: intType, writable: holderAccess === "write" };
+        // Out of 20: 10 `count` through the holder, 2 `count` through the root name, 3 an append, 2 a second slice, 3 nothing.
+        const variant = (operation.extra + operation.second + operation.third) % 20;
+        if (variant <= 9) {
+            touchPlace(count, operation.third, locals);
+        } else if (variant <= 11) {
+            touchPlace({ place: fieldOf(nameOf(crate.name), "count"), type: intType, writable: true }, operation.third, locals);
+        } else if (variant <= 14 && holderAccess === "write") {
+            pushStatement({ kind: "append", list: fieldOf(base, "values"), value: literalOf(operation.third), line: 0 });
+        } else if (variant <= 16) {
+            const second = declare(false, { kind: "items", access: "read", place: fieldOf(base, "values") }, sliceOf("read", intType));
+            locals.push(second, declare(false, valueOf(firstElementOf(nameOf(second.name))), intType));
+        }
+        touchPlace({ place: firstElementOf(nameOf(view.name)), type: intType, writable: sliceAccess === "write" }, operation.extra, locals);
+        if (roll(30)) {
+            touchPlace(count, operation.second + 1, locals);
+        }
+        for (const binding of locals) {
+            binding.hidden = true;
+        }
+    };
+    // `match v3.*.shape { ... }` for `val v3 = &v2;` and a `Figure`. In the arm of the case that the value has, the code uses
+    // `count` through `v3` or the root name, the union field, or the whole value, and then the binding.
+    const applyUnionFieldOperation = (operation: Operation): void => {
+        useCarriers("Figure");
+        const isSpot = operation.first % 4 === 0;
+        let payload: Expression = literalOf(operation.first);
+        if (isSpot) {
+            const point = buildSimpleValue(pointType, operation.second);
+            if (!point) {
+                return;
+            }
+            payload = borrowOf(nameOf(declare(true, point, pointType).name));
+        }
+        const shapeOf = (caseName: string, value: Expression): Expression => ({ kind: "variant", typeName: "Shape", caseName, value });
+        const figure = declare(true, { kind: "structure", typeName: "Figure", fields: [{ name: "shape", value: shapeOf(isSpot ? "Spot" : "Circle", payload) }, { name: "count", value: literalOf(operation.third) }] }, figureType);
+        const holderAccess: Access = operation.second % 6 === 0 ? "read" : "write";
+        const holder = declare(false, { kind: "borrow", access: holderAccess, place: nameOf(figure.name) }, { kind: "reference", access: holderAccess, target: figureType });
+        const base = derefOf(nameOf(holder.name));
+        const matchAccess: Access = holderAccess === "write" && operation.first % 3 === 1 ? "write" : "read";
+        const rawRead = (place: Place): Statement => ({ kind: "declare", mutable: false, name: nameSource.createName(), value: valueOf(place), line: 0 });
+        const rawTouch = (place: Place, writable: boolean, value: Expression, seed: number): Statement =>
+            writable && seed % 5 < 3 ? { kind: "assign", target: place, value, line: 0 } : rawRead(place);
+        const middle: Statement[] = [];
+        // Out of 20: 11 `count` through the holder, 2 `count` through the root name, 3 the union field, 1 the whole value, 3 nothing.
+        const variant = (operation.extra + operation.second + operation.third) % 20;
+        if (variant <= 10) {
+            middle.push(rawTouch(fieldOf(base, "count"), holderAccess === "write", literalOf(operation.third), operation.third));
+        } else if (variant <= 12) {
+            middle.push(rawTouch(fieldOf(nameOf(figure.name), "count"), true, literalOf(operation.third), operation.third));
+        } else if (variant <= 15) {
+            middle.push(rawTouch(fieldOf(base, "shape"), holderAccess === "write", shapeOf("Circle", literalOf(operation.third)), operation.third));
+        } else if (variant === 16) {
+            const fresh: Expression = { kind: "structure", typeName: "Figure", fields: [{ name: "shape", value: shapeOf("Circle", literalOf(operation.second)) }, { name: "count", value: literalOf(operation.third) }] };
+            middle.push(rawTouch(base, holderAccess === "write", fresh, operation.third));
+        }
+        const arms: MatchArm[] = ["Circle", "Spot"].map((caseName) => {
+            const binding = nameSource.createName();
+            const isTaken = (caseName === "Spot") === isSpot;
+            const use: Statement =
+                caseName === "Circle"
+                    ? rawTouch(derefOf(nameOf(binding)), matchAccess === "write", literalOf(operation.extra), operation.extra)
+                    : rawRead(fieldOf(derefOf(derefOf(nameOf(binding))), "x"));
+            const body = isTaken ? [...middle, use] : roll(50) ? [use] : [];
+
+            return { caseName, binding, body, line: 0, endLine: 0 };
+        });
+        pushStatement({ kind: "match", access: matchAccess, place: fieldOf(base, "shape"), arms, line: 0, endLine: 0 });
+        if (roll(30)) {
+            pushStatement(rawTouch(fieldOf(base, "count"), holderAccess === "write", literalOf(operation.second), operation.second));
+        }
+        holder.hidden = true;
+    };
+    // `for v5 in items(v2) { v4 = v5; }` for `var v4 = *v3;`, then a use of `v4` after the loop, while the list is still
+    // alive. Sometimes the code appends to the list or writes an element in between (rejected), or writes the first target.
+    const applyKeptLoopBindingOperation = (operation: Operation): void => {
+        const elements = operation.first % 3 === 0 ? [literalOf(operation.first)] : [literalOf(operation.first), literalOf(operation.second)];
+        const list = declare(true, { kind: "list", elements }, listOf(intType));
+        const access: Access = operation.second % 3 === 0 ? "write" : "read";
+        const zero = declare(true, literalOf(operation.third), intType);
+        const kept = declare(true, { kind: "borrow", access, place: nameOf(zero.name) }, { kind: "reference", access, target: intType });
+        const locals: Binding[] = [kept];
+        const element = nameSource.createName();
+        const store: Statement = { kind: "assign", target: nameOf(kept.name), value: valueOf(nameOf(element)), line: 0 };
+        const loopBody: Statement[] = operation.third % 4 === 0 ? [{ kind: "if", then: [store], otherwise: null, line: 0, thenEndLine: 0, otherwiseEndLine: 0 }] : [store];
+        pushStatement({ kind: "for", binding: element, iterable: { kind: "items", access, place: nameOf(list.name) }, body: loopBody, line: 0, endLine: 0, id: 0, drain: false });
+        // Out of 20: 10 nothing, 3 a read through a new slice, 3 an append, 2 a write through a new slice, 2 a write to the first target.
+        const variant = (operation.extra + operation.first + operation.third) % 20;
+        if (variant <= 9) {
+            // Nothing between the loop and the use.
+        } else if (variant <= 12) {
+            const view = declare(false, { kind: "items", access: "read", place: nameOf(list.name) }, sliceOf("read", intType));
+            locals.push(view, declare(false, valueOf(firstElementOf(nameOf(view.name))), intType));
+        } else if (variant <= 15) {
+            pushStatement({ kind: "append", list: nameOf(list.name), value: literalOf(operation.third), line: 0 });
+        } else if (variant <= 17) {
+            const view = declare(false, { kind: "items", access: "write", place: nameOf(list.name) }, sliceOf("write", intType));
+            locals.push(view);
+            pushStatement({ kind: "assign", target: firstElementOf(nameOf(view.name)), value: literalOf(operation.third), line: 0 });
+        } else {
+            assignLiteral(zero, operation.third);
+        }
+        touchPlace({ place: derefOf(nameOf(kept.name)), type: intType, writable: access === "write" }, operation.extra, locals);
+        for (const binding of locals) {
+            binding.hidden = true;
+        }
+    };
+    // Picks one of the slice 18 patterns. The `match` pattern needs the unions of slice 12.
+    const applyBorrowThroughHolderOperation = (operation: Operation): void => {
+        if (features.unions && roll(60)) {
+            applyUnionFieldOperation(operation);
+            return;
+        }
+        const choice = operation.second % 10;
+        if (choice <= 3) {
+            applyFieldBorrowOperation(operation);
+        } else if (choice <= 6) {
+            applyListFieldOperation(operation);
+        } else {
+            applyKeptLoopBindingOperation(operation);
+        }
+    };
+
     // A recursive function starts with its base case, then calls itself.
     if (body.self) {
         emitExit("return", true, seed);
@@ -2233,6 +2916,28 @@ function buildStatements(
             continue;
         }
         switch (operation.kind) {
+            case 29:
+                // List element results, write references in by-value parameters, and closures passed to generic functions.
+                // Most of these operations do nothing, because many of the patterns end in a rejection on purpose.
+                // Slice 18 borrows through a holder take a part of the operations that did nothing, so the others keep their share.
+                if (closureDepth > 0) {
+                    break;
+                }
+                if (roll(25)) {
+                    applyBorrowThroughHolderOperation(operation);
+                    break;
+                }
+                if (roll(53)) {
+                    break;
+                }
+                if (roll(34)) {
+                    applyElementResultOperation(operation);
+                } else if (roll(50)) {
+                    applyOwnedWriterOperation(operation);
+                } else {
+                    applyClosureGenericOperation(operation);
+                }
+                break;
             case 24: {
                 if (closureDepth >= 1) {
                     break;
@@ -2616,10 +3321,11 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
     const fieldResultFunctions = features.fieldResults ? listFieldResultTemplates().filter((template) => !brokenFieldResultFunctions.has(template.name) || template.name === brokenFieldResultFunction) : [];
     const recursiveTypeFunctions = features.recursiveTypes ? listRecursiveTypeTemplates() : [];
     const functions: FunctionDeclaration[] = [...generics];
+    const usedCarriers = new Set<string>();
     for (const [index, plan] of plans.entries()) {
-        functions.push(buildFunction(plan, index, { functions: [...functions], arenaFunctions, recursiveFunctions, fieldResultFunctions, recursiveTypeFunctions, nameSource, features }));
+        functions.push(buildFunction(plan, index, { functions: [...functions], arenaFunctions, recursiveFunctions, fieldResultFunctions, recursiveTypeFunctions, nameSource, features, usedCarriers }));
     }
-    const built = buildStatements(operations, [], { functions, arenaFunctions, recursiveFunctions, fieldResultFunctions, recursiveTypeFunctions, nameSource, features }, choices.length + operations.length, 0, null, {
+    const built = buildStatements(operations, [], { functions, arenaFunctions, recursiveFunctions, fieldResultFunctions, recursiveTypeFunctions, nameSource, features, usedCarriers }, choices.length + operations.length, 0, null, {
         kind: "program",
         fallible: features.errors,
         self: null,
@@ -2627,8 +3333,22 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
     });
     const source = formatProgram({
         explicitFrees: features.explicitFrees,
-        structures: [...literalStructures, ...(features.arenas ? [quadStructure] : []), ...(features.unions ? unionStructures : []), ...(features.recursiveTypes ? recursiveStructures : [])],
-        functions: [...generics, ...arenaFunctions, ...recursiveFunctions, ...fieldResultFunctions, ...recursiveTypeFunctions, ...functions.slice(generics.length)],
+        structures: [
+            ...literalStructures,
+            ...(features.arenas ? [quadStructure] : []),
+            ...(features.unions ? unionStructures : []),
+            ...(features.recursiveTypes ? recursiveStructures : []),
+            ...carrierStructures.filter((structure) => usedCarriers.has(structure.name)),
+        ],
+        functions: [
+            ...generics,
+            ...arenaFunctions,
+            ...recursiveFunctions,
+            ...fieldResultFunctions,
+            ...recursiveTypeFunctions,
+            ...listCarrierTemplates().filter((template) => usedCarriers.has(template.name)),
+            ...functions.slice(generics.length),
+        ],
         body: built.statements,
     });
 
@@ -2642,7 +3362,7 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
 
 // Without `noBias`, fast-check prefers 0 and 1, which open scopes and leave them empty.
 const operationArbitrary = fc.record({
-    kind: fc.noBias(fc.nat({ max: 28 })),
+    kind: fc.noBias(fc.nat({ max: 29 })),
     first: fc.noBias(fc.nat({ max: 60 })),
     second: fc.noBias(fc.nat({ max: 60 })),
     third: fc.noBias(fc.nat({ max: 60 })),

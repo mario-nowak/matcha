@@ -110,7 +110,7 @@ describe("arenas", () => {
         it("rejects with R9 when checking a function with a plain arrow into the arena that is called twice", () => {
             const result = checkAutomatic([...findAny, "val arena = Arena();", "val handle = *arena;", "val first = findAny(handle);", "val second = findAny(handle);", "first.*.x = 2;", "second.*.x = 3;"]);
 
-            expectRejection(result, "R9", 8);
+            expectRejection(result, "R9", 7);
         });
 
         it("rejects with R44 when checking a callee that returns an existing arena value under a new arrow", () => {

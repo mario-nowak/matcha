@@ -24,7 +24,7 @@ A throwaway prototype that tests whether the reference rules in `docs/feature-de
 
 ## Slices
 
-Each slice goes through the whole loop before the next one starts. A slice is done when 1,000,000 generated programs find no hole. All sixteen are done. `FINDINGS.md` starts with a summary.
+Each slice goes through the whole loop before the next one starts. A slice is done when 1,000,000 generated programs find no hole. All eighteen are done. `FINDINGS.md` starts with a summary.
 
 1. Locals, `*`, `&`, blocks, and the lock rule
 2. Branches and loops
@@ -42,6 +42,8 @@ Each slice goes through the whole loop before the next one starts. A slice is do
 14. Precise call results
 15. Closures that capture places
 16. Recursive structures
+17. Closures that leave a call
+18. Direct borrows keep their path
 
 ## Use
 
@@ -73,7 +75,7 @@ npm run check -- examples/case-seven.mt t
 npm test
 ```
 
-5. Fuzz. The default is 1,000,000 programs, about 4 to 7 minutes. Set `FUZZ_RUNS` for fewer.
+5. Fuzz. The default is 1,000,000 programs, about 25 minutes in one process. Set `FUZZ_RUNS` for fewer.
 
 ```bash
 npm run fuzz
@@ -87,7 +89,25 @@ FUZZ_RUNS=20000 npm run fuzz
 
 A failure prints the shrunk program, the `?` choices and the interpreter's error.
 
-6. Type check:
+6. Fuzz on all CPU cores. The command starts one process per core. Each process gets its own random seed and an equal part of the programs. The default is 1,000,000 programs in total, about 6 minutes on 12 cores.
+
+```bash
+npm run fuzz:parallel
+```
+
+```bash
+npm run fuzz:parallel -- --runs 200000 --workers 4
+```
+
+`--runs` (or `FUZZ_RUNS`) sets the total. `--workers` sets the number of processes. `FUZZ_SLICES` and `FUZZ_ARENAS` go to every process.
+
+The command prints a line when a process finishes. At the first failure, it stops the other processes. It prints the seed, the shrunk program, the `?` choices, the interpreter's error and a command that repeats the failing process alone:
+
+```bash
+FUZZ_SEED=1145507864 FUZZ_RUNS=16667 npm run fuzz
+```
+
+7. Type check:
 
 ```bash
 npm run typecheck

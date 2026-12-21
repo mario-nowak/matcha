@@ -4,13 +4,18 @@ Date: 2026-12-21.
 
 ## 1. Purpose and status
 
-This document states Matcha's reference rules as they apply now. It is written for two readers: a human who wants to understand the model, and the agents that build the checker of the real compiler.
+This document states Matcha's reference rules as they apply now. It has two audiences:
+
+- **Programmers** read sections 2 to 4 and 6. These sections state every rule in terms of source code.
+- **Builders of the real checker** also read section 5. It describes how the prototype checker works, and the internal names it uses for places.
+
+The document relates to the other sources like this:
 
 1. **This document** describes only the current version of each rule. It does not tell how a rule came about.
-2. **`experiments/reference-checker/RULES.md`** stays as the history. It lists the rules R1 to R55 slice by slice, with every replaced version. Each rule here gives the old R numbers it comes from, in brackets.
+2. **`experiments/reference-checker/RULES.md`** stays as the history. It lists the rules R1 to R57 slice by slice, with every replaced version. Each rule here gives the old R numbers it comes from, in brackets.
 3. **`experiments/reference-checker/FINDINGS.md`** tells why rules changed.
-4. **The prototype checker** (`experiments/reference-checker/src/checker.ts` and `src/types.ts`) is the implementation that runs. Where this document and the code disagree, the code decides what "applies now" means, and the disagreement is a bug in this document.
-5. **The fuzzer** is the evidence. Each slice ended with 1,000,000 generated programs, checked by the checker and run by an independent interpreter, without a hole.
+4. **The prototype checker** (`experiments/reference-checker/src/checker.ts`, `src/types.ts` and `src/captures.ts`) is the implementation that runs. The code can be wrong too. Where this document and the code disagree, one of them has a bug. Until the bug is found, the code decides what "applies now" means.
+5. **The fuzzer** is evidence, not proof. Each slice ended with 1,000,000 generated programs without a hole. Each program was checked by the checker and run by an independent interpreter. Still, a review on 2026-12-21 found three holes after all slices were done. The fuzzer had missed all three. They are fixed now, and FINDINGS.md describes them. Slice 18 found four more holes by hand, in call results that keep their path (FN7). The fuzzer had missed those too.
 6. **This document is not a formal proof.** Some rules have a soundness argument in RULES.md. None has a proof.
 
 ### The syntax of the examples
@@ -30,8 +35,9 @@ Each example starts with a comment that states the verdict of the prototype:
 - `// Accepted.` means the checker accepts the program.
 - `// Rejected on line 6: LK1 (checker R8).` means the checker rejects the program on line 6. LK1 is the rule in this document. R8 is the rule name that the prototype reports.
 - `(checker type R18)` means a type rule. The prototype reports it with the rule `type`, and its message starts with `R18:`.
+- `(checker type)` means a type rule whose message has no rule number.
 
-Line numbers count from the comment line, which is line 1. Every example was checked with `npm run check -- <file>` in `experiments/reference-checker`.
+Line numbers count from the comment line, which is line 1. The script `experiments/reference-checker/scripts/spec-examples/verify.sh` extracts every example and checks it with the prototype. It fails if a verdict, a line or a rule differs.
 
 ## 2. Concepts
 
@@ -53,21 +59,16 @@ origin.y = 4;
 
 `origin` is a place. `origin.y` is a place inside it.
 
-### Path
+The code names a place with a name and a few steps:
 
-A path is the name of a place. It starts at a name and adds one segment per step:
-
-| Segment | Step | Source code |
-|---|---|---|
-| `x` | a field | `point.x` |
-| `*` | follows a reference to its target | `reader.*` |
-| `box` | enters the value that a box owns | `boxed.*` on a `Box` |
-| `_` | all elements of a list, as one place | `slice[0]` |
-| `Case` | the payload of a union case | only through `match` |
-| `#3`, `#c7` | a cell of an arena, named after a `create` site or a call | `create(arena, v)` |
-| `**`, `box**`, `_**` | a summary place of a recursive type | none |
-
-A path is not always the text of the source. `boxed.*` on a box is the path `boxed.box`, and `items(l)[1]` is the path `l._`.
+| Source code | Place |
+|---|---|
+| `point.x` | the field `x` of `point` |
+| `reader.*` | the place that the reference in `reader` points at |
+| `boxed.*` on a `Box` | the value that the box owns |
+| `slice[0]` | an element of the list behind the slice |
+| a `match` binding | the payload of a union case |
+| the result of `create(arena, v)` | a cell of the arena |
 
 ### Reference
 
@@ -91,7 +92,7 @@ writer.* = 2;
 
 ### Holder
 
-A holder is a place that holds a reference. It can be a name, a field or a list element. It can also be the hidden name of a `for` loop, or a captured path inside a closure value. The checker records three facts for each holder: its targets, its loans and its parents.
+A holder is a place that holds a reference. It can be a name, a field or a list element. It can also be the hidden name of a `for` loop, or a captured place inside a closure value. The checker records three facts for each holder: its targets, its loans, and the holders it was reached through.
 
 ### Target
 
@@ -103,6 +104,8 @@ An arrow is the relation "holder may point into target", written `holder -> targ
 
 1. In a body, the checker infers the arrows. After `val reader = *count;` the checker knows `reader -> count`.
 2. In a signature, the code writes the arrows: `-> first.*` after a result, or `{ target -> point.* }` after a write reference parameter.
+3. An arrow is written like a place. It starts at a parameter. `.*` follows a reference, and `values[_]` follows a slice to its elements.
+4. An arrow may name a union case, as in `-> given.*.Spot.*`. The code cannot name a case in a statement, but an arrow can.
 
 ```matcha
 // Accepted.
@@ -122,13 +125,13 @@ A loan is the lock that a holder has on a place. There are three kinds:
 
 - **shared**: from a read reference. It forbids writes, moves and frees of the place through other names.
 - **unique**: from a write reference. It forbids every other access to the place.
-- **keep**: from a call result or a closure, on a holder it was reached through. It keeps that holder in use, so the holder's own loans stay active. It forbids nothing.
+- **keep**: from any reference, on each holder it was reached through (LK4). It keeps that holder in use, so the holder's own loans stay active. It forbids nothing.
 
 A loan only counts while its holder is in use.
 
-### Parent
+### Reached through
 
-A parent of a holder is a holder that the reference was reached through. `val inner = &outer.*;` gives `inner` the parent `outer`.
+A reference is reached through a holder if the code follows that holder to get it. `val inner = &outer.*;` reaches `inner` through `outer`. The checker calls `outer` a parent of `inner`.
 
 ### In use
 
@@ -136,20 +139,56 @@ A holder is in use at a point if some path from that point reads its value befor
 
 ### Overlap
 
-Two places overlap if one path starts with the other. `line` overlaps `line.from` and `line.from.x`. `line.from` does not overlap `line.to`. A summary place also overlaps every place inside it.
+Two places overlap if one contains the other. `line` overlaps `line.from` and `line.from.x`. `line.from` does not overlap `line.to`. A summary place overlaps every place that it stands for.
 
 ### Summary place
 
-A summary place is one place that stands for many values. The checker cannot tell those values apart, so it treats them as one. The summary places are:
+A summary place is one place that stands for many values. The checker cannot tell those values apart, so it treats them as one place. These are the summary places:
 
-1. `l._`: every element of the list `l`.
-2. An arena: every cell of the arena, when the checker cannot name the cell.
-3. `a.#3`: every value that the `create` site 3 makes, in every run of the site.
-4. `**`, `box**`, `_**`: the deeper values of a recursive type.
+1. **All elements of a list count as one place.** So a reference into one element locks the whole list.
+2. **All values made by one `create` call count as one place.** This holds for every run of that call, for example in a loop.
+3. **All cells that one call with a `new` arrow gives back count as one place.** This also holds for every run of that call, in a loop or through recursion.
+4. **All cells of an arena count as one place** when the checker cannot tell which cell a reference reaches.
+5. **The nodes of a chain further down count as one place.** The first node behind a name stays a place of its own.
+6. **All forks of a tree that sit in boxes or lists count as one place.** That includes the left and the right subtree of every fork.
+
+A store into a summary place adds to the old references there (PL3). The checker never replaces them, because the store may hit only one of the values.
 
 ### Moving type and owner
 
 A moving type is a type whose values move on assignment instead of being copied. An owner is a name that may still own a value that must be consumed before its scope ends. Rule MV1 lists the moving types. Rule OW1 lists the owner types.
+
+### Evaluation order
+
+The checker follows the order in which a statement evaluates its parts. A read later in the same statement counts (US1).
+
+1. Operands are evaluated from left to right. The arguments of a call are evaluated from left to right, then the call runs.
+2. The fields of a structure literal are evaluated in the written order. So are the elements of a list literal.
+3. A binding and an assignment evaluate the value first, then the target.
+4. `replace(&place, value)` evaluates the value first, then the place.
+5. `create(arena, value)` evaluates the value first, then the arena.
+6. `append(list, value)` evaluates the value first, then the list.
+7. Creating a closure borrows its captured places one after the other.
+
+```matcha
+// Accepted.
+var count = 1;
+val old = replace(&count, count + 1);
+```
+
+The value `count + 1` reads `count` before `replace` writes it. So the read does not conflict with the write.
+
+```matcha
+// Rejected on line 7: MV2 (checker R4).
+item bump(counter: &int): int = {
+    return counter.* + 1;
+};
+var a = 1;
+var writer = &a;
+writer.* = bump(writer);
+```
+
+The value `bump(writer)` moves `writer` first. Then the target `writer.*` uses the moved name.
 
 ## 3. Rules
 
@@ -157,11 +196,11 @@ The rules are grouped by topic. Each rule has a stable name: two letters for the
 
 ### 3.1 Places and overlap
 
-#### PL1. Places overlap by path [R12]
+#### PL1. Places overlap when one contains the other [R12]
 
-1. A place is named by a path (see Concepts).
+1. Each place has one name in the code: a name followed by fields, `.*` steps and indexes.
 2. Fields are inline. A field step adds no access and follows no reference.
-3. Two places overlap if one path starts with the other.
+3. Two places overlap if one contains the other.
 4. A loan on a place covers every place that overlaps it. A loan on `line.from` covers `line`, `line.from` and `line.from.x`. It does not cover `line.to`.
 
 ```matcha
@@ -196,7 +235,7 @@ line.from.x = 9;
 start.*.x = 1;
 ```
 
-#### PL2. An access through a path accesses every holder on it [R13]
+#### PL2. An access through a reference accesses every holder on the way [R13]
 
 1. An access to `p.*` also accesses the holder `p`, with the same mode.
 2. So a write through `p.*` is a write to `p`, and a read through `p.*` is a read of `p`.
@@ -220,11 +259,13 @@ p.* = 3;
 val seen = reader.*.*;
 ```
 
-#### PL3. A store into a summary place merges [R11, R28, R43, R54, slice 10 decision 2]
+#### PL3. A store into a summary place adds to the old references [R11, R28, R43, R54, slice 10 decision 2]
 
-1. A store replaces the old references in its place (a strong update) if two conditions hold. The store has exactly one possible place, and that place is not a summary place.
-2. Otherwise the store merges the new references with the old ones (a weak update). The old targets stay.
-3. This applies to assignments, `replace`, `append`, `create`, and stores that a callee makes through a parameter arrow.
+1. A store replaces the old references in its place if two conditions hold. The store has exactly one possible place, and that place is not a summary place. This is a strong store.
+2. Otherwise the store adds the new references to the old ones. The old targets stay. This is a weak store.
+3. Bindings, assignments and `replace` can be strong or weak.
+4. `append` and `create` are always weak, because they store into a summary place.
+5. A store that a callee makes through a parameter arrow is always weak (FN5).
 
 ```matcha
 // Accepted.
@@ -247,7 +288,7 @@ a = 3;
 val v = slots[1].*;
 ```
 
-The store into `slots[0]` is a store into `refs._`, which stands for both elements. So `refs._` still points at `a`.
+The store into `slots[0]` is a store into all elements of `refs`, because they count as one place. So the elements still point at `a`.
 
 ### 3.2 References and write capability
 
@@ -286,10 +327,11 @@ val v = r.*;
 1. A write needs a writable place.
 2. A name is writable if it is a `var`.
 3. A field is writable if the value that holds it is writable. So a field of a `val` is frozen, unless it is reached through a write reference.
-4. `reference.*` is writable if the reference is a write reference. Every reference on the path must be a write reference.
-5. The value in a box is writable if the box is writable.
-6. A `val` that holds a write reference can still write through it.
-7. These are writes: an assignment, `&place`, `replace`, `append`, `mutableItems`, `match &`, a closure that writes a captured place, and a call of such a closure.
+4. `reference.*` is writable if the reference is a write reference. Every reference on the way must be a write reference.
+5. `slice[i]` is writable if the slice is a write slice `[&]T`. Every slice and every reference on the way must allow writes.
+6. The value in a box is writable if the box is writable.
+7. A `val` that holds a write reference or a write slice can still write through it.
+8. These are writes: an assignment, `&place`, `replace`, `append`, `mutableItems`, `match &`, a closure that writes a captured place, and a call of such a closure.
 
 ```matcha
 // Accepted.
@@ -307,6 +349,13 @@ val deep = &reader.*.*;
 ```
 
 `reader` is a read reference to a write reference. A write reference through it would give write access through a read reference.
+
+```matcha
+// Rejected on line 4: RF2 (checker R2).
+var numbers = List(1, 2);
+val reader = items(numbers);
+reader[0] = 5;
+```
 
 ### 3.3 Copies and moves
 
@@ -405,9 +454,12 @@ val taken = lever.handle;
 
 #### MV4. Parameters take ownership with `^` [R3 for parameters]
 
-1. A by-value parameter of a moving type needs `^` (type rule). Its argument needs `^` too.
-2. A `&T` parameter takes a write reference, and the call moves it (MV2).
-3. To keep a write reference, pass a reborrow: `bump(&writer.*)`. Rule FN7 says when the reborrow ends.
+1. A by-value parameter of a moving type needs `^` (type rule).
+2. A `&T` or `[&]T` parameter needs no `^`. It takes the reference, and the call moves it (MV2).
+3. An argument has `^` exactly when its parameter has `^` (type rule).
+4. A `^` argument must be a place, such as a name (type rule).
+5. A parameter of a copy type may have `^`. The call then copies the argument, so nothing moves.
+6. To keep a write reference, pass a reborrow: `bump(&writer.*)`. Rule FN7 says when the reborrow ends.
 
 ```matcha
 // Accepted.
@@ -431,16 +483,48 @@ bump(writer);
 bump(writer);
 ```
 
+```matcha
+// Rejected on line 8: MV4 (checker R4).
+item fill(values: [&]int): unit = {
+    values[0] = 1;
+};
+var numbers = List(1, 2);
+val writer = mutableItems(numbers);
+fill(writer);
+fill(writer);
+```
+
+```matcha
+// Accepted.
+item keep(^count: int): int = {
+    return count;
+};
+var n = 1;
+val k = keep(^n);
+val again = n;
+```
+
+```matcha
+// Rejected on line 7: MV4 (checker type).
+item bump(counter: &int): unit = {
+    counter.* = counter.* + 1;
+};
+var count = 0;
+var writer = &count;
+bump(^writer);
+```
+
 ### 3.4 In use
 
 #### US1. A holder is in use until the last read of its value [R6, R15]
 
 1. A holder is in use from its creation to the last read of its value, on any path.
-2. Reads count in evaluation order, also later in the same statement.
+2. Reads count in evaluation order, also later in the same statement (see Concepts).
 3. Reads count also through references created later, as in `second.*.*` where `second = *first`.
 4. A call reads what its arguments reach (FN6).
 5. A value read in a later loop iteration is in use at the end of the current one.
-6. An assignment that gives a holder a new value for sure ends the old value's use.
+6. Only three statements end the use of a holder's old value: a binding, an assignment to a place without `.*`, and the binding of a `drain` iteration.
+7. A strong store through a reference, such as `p.* = value`, does not end the use of the old value. Neither does `replace`. Section 6 lists this as K12.
 
 ```matcha
 // Accepted.
@@ -586,9 +670,10 @@ writer.* = 2;
 #### LK3. An access through a holder is exempt from its loans [R9, checker `accessCell`]
 
 1. An access through a holder does not conflict with the loans of that holder.
-2. It also does not conflict with the loans of every parent of that holder, and their parents.
+2. It also does not conflict with the loans of every holder that holder was reached through, and so on.
 3. So `writer.* = 2` writes `x` through `writer`, although `writer` has a unique loan on `x`.
-4. A reborrow `&writer.*` is a new holder with `writer` as its parent. While it is in use, `writer` cannot be used directly.
+4. A reborrow `&writer.*` is a new holder, reached through `writer`. While it is in use, an access through `writer` to the same place is rejected (LK4).
+5. An access through a reference stored in an arena cell is also exempt from the references that callees stored into that arena (AR3). If the checker cannot tell which cell it is, the access is also exempt from every reference inside the arena.
 
 ```matcha
 // Accepted.
@@ -608,12 +693,18 @@ writer.* = 3;
 again.* = 2;
 ```
 
-#### LK4. A direct borrow also locks the holders on its path [R2, R52 "Left out", checker `evaluateExpression` case `borrow`]
+The accepted example of AR3 shows point 5. Its last line reads `a` through the arena, while the arena holds a unique loan on `a`.
 
-1. A borrow written in the code, such as `&keeper.*.count`, takes a loan on its target.
-2. It also takes a loan of the same kind on every holder on its path, here `keeper`.
-3. A call result (FN7) and a closure (CL1) take only keep loans on those holders. A `create` takes shared loans on the holders on its arena path.
-4. This rule is stricter than needed. Section 6 lists it.
+#### LK4. A borrow keeps the holders on its way in use, but does not lock them [R57, R52, R53, R50, R29]
+
+1. A borrow written in the code, such as `&keeper.*.count`, takes a loan of its own kind on its target: unique for `&`, shared for `*`.
+2. On every holder on its way, here `keeper`, it takes only a keep loan. So `keeper` stays in use, and its own loans stay active (US2). But the borrow does not lock `keeper`.
+3. `items` and `mutableItems`, a `match` binding, a `for` binding, a call result (FN7) and a closure (CL1) do the same.
+4. So an access through `keeper` to another place is allowed while the borrow is in use. An access to the borrowed place, or to a place that contains it, is rejected (LK1, LK2). It goes through `keeper`, but not through the borrow.
+5. While the borrow is in use, a holder on its way can get a new value or end with its block. The borrow points past the holder, so nothing breaks.
+6. While the borrow is in use, the value of such a holder cannot leave as a whole if its loans conflict with the borrow. So the holder cannot be moved, copied, borrowed itself, captured, or taken out with `replace`. The new owner, such as a callee, could reach the borrowed place without a path through the holder. The checker tests each loan that leaves like an access. A borrow with `*` tests them as reads.
+7. An access through the borrow is exempt from the loans of the holders on its way (LK3). It is not exempt from a holder that may have got its value from the borrow on some path, as in `keeper = &held.*` after `held = &keeper.*`.
+8. A `create` still takes shared loans on the holders on its way to the arena.
 
 ```matcha
 // Accepted.
@@ -624,9 +715,11 @@ item Stock = structure {
 var depot = Stock { count = 1, total = 2 };
 val keeper = &depot;
 val held = &keeper.*.count;
-held.* = 3;
 keeper.*.total = 5;
+held.* = 3;
 ```
+
+The same borrow through a helper function is accepted too (FN7).
 
 ```matcha
 // Rejected on line 9: LK4 (checker R9).
@@ -637,9 +730,52 @@ item Stock = structure {
 var depot = Stock { count = 1, total = 2 };
 val keeper = &depot;
 val held = &keeper.*.count;
-keeper.*.total = 5;
+keeper.*.count = 5;
 held.* = 3;
 ```
+
+```matcha
+// Rejected on line 12: LK4 (checker R9).
+item Stock = structure {
+    count: int;
+    total: int;
+};
+item poke(other: &Stock): unit = {
+    other.*.count = 9;
+};
+var depot = Stock { count = 1, total = 2 };
+val keeper = &depot;
+val held = &keeper.*.count;
+poke(keeper);
+held.* = 3;
+```
+
+`poke` gets a write reference to all of `depot`, so it could write `depot.count` while `held` is in use.
+
+```matcha
+// Accepted.
+item Bag = moving structure {
+    values: List<int>;
+    count: int;
+};
+var bag = Bag { values = List(1, 2), count = 0 };
+val keeper = &bag;
+val reader = items(keeper.*.values);
+keeper.*.count = 1;
+val v = reader[0];
+```
+
+```matcha
+// Rejected on line 6: LK4 (checker R9).
+var x = 1;
+var keeper = &x;
+val held = &keeper.*;
+keeper = &held.*;
+held.* = 3;
+keeper.* = 2;
+```
+
+`keeper` gets its new value from `held`, so the write through `held` is not exempt from `keeper`.
 
 ### 3.6 Scopes and frees
 
@@ -735,13 +871,14 @@ val v = chosen.*;
 
 The body never returns `second`, but the signature allows it.
 
-#### FN2. A result points where its arrows say [R21]
+#### FN2. A result points where its arrows say [R21, slice 12 decision 2]
 
-1. Every reference in a result needs an arrow (type rule).
+1. Every reference in a result needs an arrow (type rule). A value of a type parameter counts as a reference. So does a function value (CL6).
 2. An arrow starts at a parameter and follows at least one reference: `-> point.*.x`. It cannot name the parameter itself (type rule).
 3. A structure result can give one arrow per field: `Pair { start -> first.*, end -> second.* }`.
-4. At every `return`, every reference in the result must point within a place that an arrow names.
-5. So a function cannot return a reference to a local or to a by-value parameter.
+4. An arrow may name a union case: `-> given.*.Spot.*`.
+5. At every `return`, every reference in the result must point within a place that an arrow names.
+6. So a function cannot return a reference to a local or to a by-value parameter.
 
 ```matcha
 // Accepted.
@@ -767,12 +904,41 @@ item noArrow(input: *int): *int = {
 };
 ```
 
-#### FN3. A plain arrow stays inside the value [R24, slice 16 decision 1]
+```matcha
+// Rejected on line 21: FN2 (checker R8).
+item Shape = union {
+    Circle: int,
+    Spot: *int
+};
+item spotOf(given: *Shape, fallback: *int): *int -> given.*.Spot.*, fallback.* = {
+    var found = fallback;
+    match given.* {
+        Circle(radius) => {
+        }
+        Spot(spot) => {
+            found = spot.*;
+        }
+    }
+    return found;
+};
+var a = 1;
+var zero = 0;
+val shape = Shape.Spot(*a);
+val got = spotOf(*shape, *zero);
+a = 2;
+val v = got.*;
+```
+
+The arrow `-> given.*.Spot.*` names the target of the reference in the case `Spot`. So `got` may point at `a`.
+
+#### FN3. A plain arrow stays inside the value [R24 corrected, R28, slice 16 decision 1]
 
 1. An arrow allows every place inside the place it names.
-2. Inside means through fields, box values and list elements. It does not mean through references.
+2. Inside means through fields, union cases, box values and list elements. It does not mean through references.
 3. So `-> pair.*` does not allow `pair.*.start.*`. That needs `-> pair.*.start.*` or `-> pair.*.*` (FN4).
-4. At a call, the result's loan covers the whole place that the arrow names. When the result is followed, the target narrows to the places inside it of the referenced type.
+4. At a call, the result's loan covers the whole place that the arrow names.
+5. When the caller follows the result, it narrows the target to the places inside of the referenced type. It looks through fields, box values and list elements, as the callee does.
+6. So a result under `-> values.*` may point at an element of the list `values`. The caller follows it there.
 
 ```matcha
 // Accepted.
@@ -820,13 +986,42 @@ val v = x.*;
 
 The arrow `-> point.*` covers all of `spot`. The arrow `-> point.*.x` would cover only `spot.x`.
 
+```matcha
+// Accepted.
+item firstOf(values: *List<*int>): **int -> values.* = {
+    val reader = items(values.*);
+    return *reader[0];
+};
+var a = 1;
+var b = 2;
+var refs = List(*a, *a);
+val first = firstOf(*refs);
+b = 3;
+val v = first.*.*;
+```
+
+```matcha
+// Rejected on line 9: FN3 (checker R8).
+item firstOf(values: *List<*int>): **int -> values.* = {
+    val reader = items(values.*);
+    return *reader[0];
+};
+var a = 1;
+var refs = List(*a, *a);
+val first = firstOf(*refs);
+a = 3;
+val v = first.*.*;
+```
+
+The result `first` points at an element of `refs`. That element points at `a`, so `first.*.*` reads `a`.
+
 #### FN4. `.*` at the end of an arrow follows references transitively [R55, R36, slice 4 language 6]
 
 1. In an arrow, `.*` on a reference follows the reference. `.*` on a box enters the value in the box.
 2. `.*` at the end of an arrow, on a structure, means every place that the references inside it point at.
 3. That is transitive: it also means every place that the references in those places point at, and so on.
 4. The callee checks with that set, and the caller resolves the arrow to the same set.
-5. On a type parameter, `.*` has the meaning of GN2.
+5. On a type parameter, `.*` has the meaning of GN2. On a function value, it has the meaning of CL6.
 
 ```matcha
 // Accepted.
@@ -870,12 +1065,16 @@ b.x = 5;
 val v = s.*.x;
 ```
 
-#### FN5. Parameter arrows add targets [R22]
+#### FN5. A callee changes the caller's references only where an arrow allows [R22 corrected]
 
 1. Only a write reference parameter can have arrows (type rule).
-2. A parameter arrow says where the references behind the parameter may point after the call: `selection: &Selection { target -> point.* }` or `list: &List<T> -> item.*`.
-3. The body checks this at every exit. Each reference behind a write reference parameter must point where it pointed before, or within a place that an arrow names.
-4. At the call, the arrows add targets to the caller's place. They never replace the old targets, because the body may store on some paths only.
+2. A parameter arrow says where the references directly inside the place behind the parameter may point after the call: `selection: &Selection { target -> point.* }` or `list: &List<T> -> item.*`. "Directly inside" means without following another reference.
+3. The body checks every reference that it can reach in the caller's memory. That memory is every place behind a reference that a parameter's value holds.
+4. This includes a write reference inside a `^` parameter, such as `lever.handle` in `^lever: Lever`. It includes a closure parameter too (CL4). It also includes places behind a second reference, such as the place behind `lever.*.handle`.
+5. At every exit, each of these references must point where it pointed before.
+6. A reference directly inside the place behind the parameter's own write reference may also point where an arrow of that parameter allows. That is the only place where the caller adds an arrow's targets.
+7. A reference in an arena cell may also point into that arena (AR3).
+8. At the call, the arrows add targets to the caller's place. They never replace the old targets, because the body may store on some paths only (PL3).
 
 ```matcha
 // Accepted.
@@ -927,6 +1126,46 @@ val x = chosen.target.*.x;
 
 After the call, `chosen.target` may still point at `left`.
 
+```matcha
+// Accepted.
+item Lever = moving structure {
+    handle: &*int;
+};
+item touch(^lever: Lever): unit = {
+    lever.handle.* = lever.handle.*;
+};
+var a = 1;
+var slot = *a;
+var myLever = Lever { handle = &slot };
+touch(^myLever);
+val v = slot.*;
+```
+
+```matcha
+// Rejected on line 8: FN5 (checker R22).
+item Lever = moving structure {
+    handle: &*int;
+};
+item stash(^lever: Lever): unit = {
+    val local = 5;
+    lever.handle.* = *local;
+};
+```
+
+`lever.handle` is a write reference into the caller's memory. The store leaves a reference to the local `local` there.
+
+```matcha
+// Rejected on line 7: FN5 (checker R22).
+item Lever = moving structure {
+    handle: &*int;
+};
+item stash(lever: &Lever { handle -> other.* }, other: *int): unit = {
+    lever.*.handle.* = other;
+};
+```
+
+The arrow allows a new target for `lever.*.handle`. The store changes the place behind `lever.*.handle`, which lies behind a second reference. No arrow can allow that.
+
 #### FN6. A call reads everything its arguments reach [R23]
 
 1. A call may read every value that its arguments reach, through any number of references.
@@ -966,8 +1205,9 @@ val v = look(*holder);
 2. Until the call returns, the borrows are held like a value under construction (US3). A later argument of the same call still conflicts with them.
 3. After the call, the result has loans only on the places that its arrows resolve to.
 4. The result also has keep loans on the holders its arguments were reached through. So those holders stay in use (US2), but the result does not lock them.
-5. References that the callee stored through parameter arrows (FN5) follow the same rule. They belong to the places they were stored in.
-6. The call itself still reads everything its arguments reach (FN6).
+5. While the result is in use, such a holder can get a new value or end with its block. The result does not point at the holder, so nothing breaks. The holder cannot be moved or passed on as a whole while its loans conflict with the result (LK4).
+6. References that the callee stored through parameter arrows (FN5) follow the same rule. They belong to the places they were stored in.
+7. The call itself still reads everything its arguments reach (FN6).
 
 ```matcha
 // Accepted.
@@ -1005,14 +1245,55 @@ held.* = 1;
 
 `held` keeps `keeper` in use, and `keeper` has a unique loan on all of `depot`. A write to `keeper.*.count` is rejected too, because `held` has a unique loan on `depot.count`.
 
+```matcha
+// Accepted.
+item Stock = structure {
+    count: int;
+    total: int;
+};
+item reserve(stock: &Stock, amount: int): &int -> stock.*.count = {
+    stock.*.total = stock.*.total + amount;
+    return &stock.*.count;
+};
+var depot = Stock { count = 0, total = 0 };
+var spare = Stock { count = 0, total = 0 };
+var keeper = &depot;
+val held = reserve(&keeper.*, 3);
+keeper = &spare;
+keeper.*.count = 2;
+held.* = 1;
+```
+
+```matcha
+// Accepted.
+item Stock = structure {
+    count: int;
+    total: int;
+};
+item reserve(stock: &Stock, amount: int): &int -> stock.*.count = {
+    stock.*.total = stock.*.total + amount;
+    return &stock.*.count;
+};
+var depot = Stock { count = 0, total = 0 };
+var zero = 0;
+var held = &zero;
+{
+    val keeper = &depot;
+    held = reserve(&keeper.*, 3);
+}
+held.* = 1;
+```
+
+`keeper` gets a new value in the first example, and ends with its block in the second. `held` still points into `depot`.
+
 ### 3.8 Heap values
 
 #### HP1. The value in a box is part of the box [R25, R26, R27]
 
-1. The value in box `b` is the inline place `b.box`, like a field.
-2. An access to a place inside the box is also an access to the box `b`, with the same mode. A field step does no such access.
+1. The value in a box is an inline part of the box, like a field.
+2. An access to a place inside the box is also an access to the box itself, with the same mode. A field step does no such access.
 3. So a loan inside the box conflicts with a write to any other place inside it. A unique loan inside the box conflicts with any other access inside it. Section 6 lists this as K4.
-4. Freeing `b` frees its value (SC1). Moving or assigning `b` is a write that overlaps every reference into its value (LK1, LK2).
+4. Freeing the box frees its value (SC1). Moving or assigning the box is a write that overlaps every reference into its value (LK1, LK2).
 5. Assigning a new box drops the old one. LK1 and LK2 reject that while a reference into the old value is in use.
 6. The value in a box is writable if the box is writable (RF2).
 
@@ -1035,8 +1316,8 @@ val v = inside.*;
 
 #### HP2. All elements of a list are one place [R28]
 
-1. The checker cannot tell indexes apart. Every element of list `l` is the one place `l._`.
-2. So a reference to one element conflicts with a write to any other element.
+1. The checker cannot tell indexes apart. All elements of a list count as one place (a summary place).
+2. So a reference into one element locks the whole list. It conflicts with a write to any other element.
 
 ```matcha
 // Accepted.
@@ -1059,10 +1340,10 @@ val v = second.*;
 
 #### HP3. A slice borrows the elements [R28, slice 6 language 2 and 3]
 
-1. `items(l)` makes a read slice `[]T`. Its holder has a shared loan on `l._`.
-2. `mutableItems(l)` makes a write slice `[&]T` with a unique loan on `l._`. It needs a writable list (RF2).
+1. `items(l)` makes a read slice `[]T`. It has a shared loan on all elements of `l`.
+2. `mutableItems(l)` makes a write slice `[&]T`. It has a unique loan on all elements of `l`. It needs a writable list (RF2).
 3. A read slice copies, and a write slice moves.
-4. `slice[i]` names the place `l._`. An index needs a slice. A list has no index of its own.
+4. `slice[i]` names an element, which is all elements (HP2). An index needs a slice. A list has no index of its own.
 
 ```matcha
 // Accepted.
@@ -1082,6 +1363,7 @@ val writer = mutableItems(numbers);
 1. `for x in slice { }` keeps the slice in a hidden holder for the whole loop.
 2. Each iteration borrows an element through it: `x` is `*T` from `[]T`, and `&T` from `[&]T`.
 3. So the list stays locked in every iteration, and the body cannot grow it.
+4. The binding takes only a keep loan on the hidden holder (LK4). So a binding kept in a name stays valid after the loop. Its own loan still locks the list.
 
 ```matcha
 // Accepted.
@@ -1098,6 +1380,29 @@ var numbers = List(1, 2);
 for number in items(numbers) {
     append(numbers, number.*);
 }
+```
+
+```matcha
+// Accepted.
+var numbers = List(1, 2);
+var zero = 0;
+var kept = *zero;
+for number in items(numbers) {
+    kept = number;
+}
+val v = kept.*;
+```
+
+```matcha
+// Rejected on line 8: HP4 (checker R8).
+var numbers = List(1, 2);
+var zero = 0;
+var kept = *zero;
+for number in items(numbers) {
+    kept = number;
+}
+append(numbers, 3);
+val v = kept.*;
 ```
 
 #### HP5. Growing a list is a write to the whole list [R30]
@@ -1125,15 +1430,15 @@ val v = reader[0];
 
 #### CL1. A closure captures places [R53, R31]
 
-1. A closure captures each outer path that it uses, such as `counter.*` or `stats.hits`.
-2. A path is a name followed by fields and `*`. `*` follows a reference or enters a box. An index ends the path: `values[0]` captures `values`.
-3. A path inside another captured path is left out. The outer path gets the stronger mode.
+1. A closure captures each outer place that it uses, such as `counter.*` or `stats.hits`.
+2. A captured place is a name followed by fields and `.*` steps. `.*` follows a reference or enters a box. An index ends it: `values[0]` captures `values`.
+3. A place inside another captured place is left out. The outer place gets the stronger mode.
 4. The mode is write if the body writes the place, and read otherwise.
-5. Creating the closure borrows each path once, like `*path` or `&path`. So RF2 applies: `&counter.*` is allowed when `counter` holds a write reference, even in a `val`.
+5. Creating the closure borrows each place once, like `*place` or `&place`. So RF2 applies: `&counter.*` is allowed when `counter` holds a write reference, even in a `val`.
 6. `[^name]` in front of the closure moves the whole name in instead.
-7. The closure resolves each path once, when it is created. A closure over `counter.*` keeps the old target of `counter`, also after `counter` gets a new value.
-8. The closure holds the loans until its last use. Like a call result (FN7), it holds only keep loans on the holders on each path.
-9. Two closures with disjoint paths do not conflict. Two closures that write the same path conflict (LK2).
+7. The closure resolves each place once, when it is created. A closure over `counter.*` keeps the old target of `counter`, also after `counter` gets a new value.
+8. The closure holds the loans until its last use. Like every borrow (LK4), it holds only keep loans on the holders on the way to each place.
+9. Two closures with disjoint places do not conflict. Two closures that write the same place conflict (LK2).
 
 ```matcha
 // Accepted.
@@ -1178,12 +1483,14 @@ count = 5;
 bump();
 ```
 
-#### CL2. A closure type says what the closure owns and writes [R31, FINDINGS "Changes to the design" 5]
+#### CL2. A closure type says what the closure owns and writes [R31, FINDINGS "Changes to the design" 5, R35 corrected]
 
 1. A closure that writes a captured place, or owns moved values, is a moving type (MV1).
-2. A function type written in the code, such as `(int) => unit`, stands for any closure. So it counts as owning.
-3. A value goes into a place only if the place's type allows at least what the closure writes and owns (type rule).
-4. So a closure behind a reference can be called, but not copied out (MV3).
+2. A function type written in the code, such as `(int) => unit`, stands for a closure that may own moved values. So it counts as owning.
+3. A written function type counts as not writing. So a by-value place of a written function type takes no closure that writes.
+4. A value goes into a place only if the place's type allows at least what the closure writes and owns (type rule).
+5. Point 4 also applies inside a structure field, a box, a list, a list literal, `append` and `replace`.
+6. So a closure behind a reference can be called, but not copied out (MV3).
 
 ```matcha
 // Accepted.
@@ -1198,6 +1505,45 @@ item run(action: &(int) => unit): unit = {
     var copy = action.*;
 };
 ```
+
+```matcha
+// Accepted.
+item run(^action: (int) => unit): unit = {
+    action(1);
+};
+var total = 0;
+val peek = (n: int) => {
+    val seen = total + n;
+};
+run(^peek);
+```
+
+```matcha
+// Rejected on line 9: CL2 (checker type).
+item run(^action: (int) => unit): unit = {
+    action(1);
+};
+var total = 0;
+var add = (n: int) => {
+    total = total + n;
+};
+run(^add);
+```
+
+```matcha
+// Rejected on line 10: CL2 (checker type).
+var total = 0;
+var add = (n: int) => {
+    total = total + n;
+};
+val peek = (k: int) => {
+    val seen = total + k;
+};
+var actions = List(peek);
+append(actions, add);
+```
+
+The list `actions` holds closures that only read. `append` cannot put a closure that writes into it.
 
 #### CL3. Calling a closure that writes is a write [R32]
 
@@ -1235,14 +1581,15 @@ var addToSum = (n: int) => {
 apply(*addToSum);
 ```
 
-#### CL4. A closure body cannot take from its captures [R33, R38, slice 9 decisions 2 and 3]
+#### CL4. A closure body cannot take from its captures [R33, R38, R22 corrected, slice 9 decisions 2 and 3]
 
-1. A closure body is checked like a function body. Each captured path stands for an unknown outer place, like a parameter.
+1. A closure body is checked like a function body. Each captured place stands for an unknown outer place, like a parameter.
 2. The body cannot move a captured value out (R3). It cannot `free`, `close` or `drain` a captured name either (R3).
 3. The body cannot overwrite a captured owner (R38), because it cannot know whether the capture still owns its value.
 4. The body cannot store a new reference into a captured place, because a closure type has no arrows to say so (R33).
 5. A closure parameter is passed by value without `^`, so the body owns it (OW1).
-6. The result of a closure may point into its captured places, and everything they reach.
+6. A closure parameter can hold a write reference into the caller's memory. FN5 applies to it: the body cannot change where a reference behind it points.
+7. The result of a closure may point into its captured places, and everything they reach.
 
 ```matcha
 // Accepted.
@@ -1273,6 +1620,19 @@ var retarget = () => {
 };
 ```
 
+```matcha
+// Rejected on line 10: CL4 (checker R22).
+item Lever = moving structure {
+    handle: &*int;
+};
+var a = 1;
+var slot = *a;
+val stash = (lever: Lever) => {
+    val local = 5;
+    lever.handle.* = *local;
+};
+```
+
 #### CL5. A call through a closure reads what its captures reach [R34]
 
 1. A call through a closure reads every value that its captured places reach (FN6).
@@ -1299,6 +1659,82 @@ val seen = peek();
 count = 2;
 val v = seen.*;
 ```
+
+#### CL6. A function value holds the references of its captures [R56]
+
+1. A value of a function type counts as holding references: the references of the closure's captures.
+2. So a result of a function type needs an arrow (FN2, type rule). A callee that stores a function value through a parameter needs an arrow there (FN5).
+3. A type parameter already counts as holding references (GN1). When a call gives it a function type, the same loans apply.
+4. In an arrow, `.*` at the end on a function value means wherever its captures point. That is transitive, as in FN4.
+5. A call of a closure parameter gives references into the places that the closure captured. In the callee's arrows, `f.*` names those places for a closure parameter `f`.
+6. At the call, the caller keeps the loans of the captures. So a closure that leaves a function through its result, or through a parameter arrow, still locks what it captured.
+7. Without this rule, a closure that leaves a function loses the loans of its captures. FINDINGS.md describes that hole.
+
+```matcha
+// Accepted.
+item pass(^value: (int) => unit): (int) => unit -> value.* = {
+    return value;
+};
+var count = 1;
+val reader = (n: int) => {
+    val seen = count + n;
+};
+var passed = pass(^reader);
+passed(1);
+count = 2;
+```
+
+```matcha
+// Rejected on line 10: CL6 (checker R8).
+item pass(^value: (int) => unit): (int) => unit -> value.* = {
+    return value;
+};
+var count = 1;
+val reader = (n: int) => {
+    val seen = count + n;
+};
+var passed = pass(^reader);
+count = 2;
+passed(1);
+```
+
+`passed` is the closure `reader`. It still holds a shared loan on `count`.
+
+```matcha
+// Rejected on line 2: CL6 (checker type R21).
+item pass(^value: (int) => unit): (int) => unit = {
+    return value;
+};
+```
+
+```matcha
+// Rejected on line 4: CL6 (checker R22).
+item keep(list: &List<(int) => int>, ^value: (int) => int): unit = {
+    append(list.*, value);
+};
+```
+
+```matcha
+// Rejected on line 14: CL6 (checker R8).
+item keep(list: &List<(int) => int> -> value.*, ^value: (int) => int): unit = {
+    append(list.*, value);
+};
+var sum = 0;
+var reader = (m: int) => {
+    return sum + m;
+};
+val same = (k: int) => {
+    return k;
+};
+var actions = List(same);
+keep(&actions, ^reader);
+sum = 5;
+for action in items(actions) {
+    val y = action(1);
+}
+```
+
+The arrow `-> value.*` gives the elements of `actions` the loans of the closure `reader`. So they still lock `sum`.
 
 ### 3.10 Generics
 
@@ -1369,6 +1805,52 @@ a = 3;
 val v = head.*;
 ```
 
+#### GN3. A generic call checks its arguments like a plain call [R32 and R35 corrected]
+
+1. The call first infers the type parameters from the arguments.
+2. Then each argument gets the checks of a plain call, with the inferred types (type rules).
+3. A closure must fit its parameter's type (CL2). A `*` parameter of a function type takes no closure that writes (CL3).
+4. An argument has `^` exactly when its parameter has `^`, and a `^` argument must be a place (MV4).
+5. A write reference parameter whose target contains a type parameter, such as `slot: &T` or `list: &List<T>`, needs more. Its argument must point at a place that can take every value the call may store there (type rule).
+
+```matcha
+// Rejected on line 9: GN3 (checker type R32).
+item apply<T: Copyable>(action: *(int) => unit, given: T): unit = {
+    action(1);
+};
+var sum = 0;
+var addToSum = (n: int) => {
+    sum = sum + n;
+};
+apply(*addToSum, 1);
+```
+
+```matcha
+// Rejected on line 6: GN3 (checker type).
+item pass<T>(^value: T): T -> value.* = {
+    return value;
+};
+var a = 1;
+val r = pass(^&a);
+```
+
+```matcha
+// Rejected on line 12: GN3 (checker type).
+item put<T>(^value: T, slot: &T -> value.*): unit = {
+    val old = replace(&slot.*, value);
+};
+var reader = (k: int) => {
+    val z = k;
+};
+var sum = 0;
+var addToSum = (n: int) => {
+    sum = sum + n;
+};
+put(^addToSum, &reader);
+```
+
+The call gives `T` the type of `addToSum`, a closure that writes. `reader` has the type of a closure that only reads. So `put` would store a closure that writes into a place that does not allow it.
+
 ### 3.11 Explicit frees and resources
 
 #### OW1. Every owner is consumed on every path [R37]
@@ -1432,7 +1914,8 @@ free(boxed);
 1. `free(x)` frees all memory that the name `x` owns, recursively. It needs a value without a `File` (type rule).
 2. `close(f)` closes a `File` (type rule).
 3. Both consume the name like a move. A move is a write, so LK1 and LK2 apply.
-4. `free` of a reference or an `int` is allowed. It consumes the name and frees nothing.
+4. Both read the whole value first. So they use every reference inside it (US2). Section 6 lists this as K14.
+5. `free` of a reference or an `int` is allowed. It consumes the name and frees nothing.
 
 ```matcha
 // Accepted.
@@ -1487,7 +1970,8 @@ val v = reader.*;
 #### OW5. A `File` sits in few places [R40]
 
 1. A `File` can be a local, a parameter, a result or an element of a list. A reference or a slice can point at it.
-2. A `File` cannot be a structure field or a union payload. It cannot sit inside a `Box`, be captured with `^`, or be a type argument (type rules).
+2. No structure field and no union case may contain a `File` (type rule). That includes a field of type `List<File>`, and a field of a structure type that contains a `File`.
+3. A `File` cannot sit inside a `Box`, be captured with `^`, or be a type argument (type rules).
 
 ```matcha
 // Accepted.
@@ -1503,11 +1987,19 @@ item Log = moving structure {
 };
 ```
 
+```matcha
+// Rejected on line 2: OW5 (checker type R40).
+item Log = moving structure {
+    files: List<File>;
+};
+```
+
 #### OW6. `drain` moves each element out [R41]
 
-1. `for x in drain(l) { }` moves the list out of the name `l`, which must be a name of a list type.
-2. Each iteration moves one element into `x`. The body must consume `x` by the end of the iteration (OW1).
-3. The loop frees the buffer itself.
+1. `for x in drain(l) { }` moves the list out of the name `l`.
+2. The parser accepts only a name inside `drain(...)`. The type pass then needs a list type (type rule).
+3. Each iteration moves one element into `x`. The body must consume `x` by the end of the iteration (OW1).
+4. The loop frees the buffer itself.
 
 ```matcha
 // Accepted.
@@ -1530,9 +2022,10 @@ for boxed in drain(boxes) {
 #### OW7. `replace` swaps a value [R42]
 
 1. `replace(&place, value)` writes `value` into `place` and gives back the old value.
-2. It needs a writable place (RF2).
-3. It is a write to the place, so LK1 and LK2 apply.
-4. The receiver owns the old value.
+2. It evaluates `value` first, then the place (see Concepts).
+3. It needs a writable place (RF2).
+4. It is a write to the place, so LK1 and LK2 apply.
+5. The receiver owns the old value.
 
 ```matcha
 // Accepted.
@@ -1561,9 +2054,9 @@ free(boxed);
 #### AR1. A value from an arena is a borrow [R43]
 
 1. `create(a, v)` moves `v` into a new cell of the arena and gives a `*T` to it. `createMutable(a, v)` gives a `&T`.
-2. The cell is the place `a.#<id>`, named after the `create` site. One site gives one place for all its runs (PL3 makes stores into it weak).
+2. All values that one `create` call makes count as one place, in every run of the call (a summary place). So stores into it are weak (PL3).
 3. `v` must own nothing (type rule).
-4. `create` reads only the allocation state `a.#alloc`. So it does not conflict with references into the arena's cells.
+4. `create` reads only the arena's allocation state. So it does not conflict with references into the arena's cells.
 5. Freeing, moving, writing or borrowing the whole arena overlaps every cell in it.
 6. In automatic mode, an arena is freed at the end of its scope. In explicit mode, it must be freed (OW1).
 
@@ -1600,9 +2093,9 @@ val cell = create(arena, Box(1));
 #### AR2. A `new` arrow gives each call a new cell [R44, R51]
 
 1. `-> new a.*` needs `a` to be a `*Arena` or `&Arena` parameter, and the result to be one reference (type rules).
-2. In the body, the result may only point into cells that this body created in the arena. These are `a.*.#<id>` from a `create`, and `a.*.#c<id>` from a call with a `new` arrow.
-3. At the call, the result points at the new place `<arena>.#c<call id>`. It overlaps no other cell of the arena.
-4. One call site gives one place for all its runs, in a loop or through recursion.
+2. In the body, the result may only point into cells that this body made in the arena. A body makes a cell with `create`, or with a call that has a `new` arrow.
+3. At the call, the result points at a new cell for this call. It overlaps no other cell of the arena.
+4. One call gives one cell for all its runs, in a loop or through recursion (a summary place).
 5. A plain arrow `-> a.*` resolves to the whole arena.
 
 ```matcha
@@ -1636,8 +2129,10 @@ item fake(cells: *Arena, given: *Point): *Point -> new cells.* = {
 1. A callee may store references into the cells of an arena behind a parameter.
 2. A reference into the same arena needs no arrow.
 3. Any other reference needs an arrow on a `&Arena` parameter (FN5).
-4. At the call, these targets go to the hidden holder `<arena>.#refs`. Its loans are unique, because the stored references may be write references.
-5. A reference read from a cell points where its holder says, plus the targets of `<arena>.#refs`. If the checker cannot name the cell, it may also point at any target of any reference in the arena.
+4. At the call, the arena keeps these targets in one hidden holder for the whole arena. Its loans are unique, because the stored references may be write references (K10).
+5. A reference read from a cell points where its holder says. It may also point at every target of that hidden holder.
+6. A cell that a callee made may also point into the arena itself, because the callee may link its cells. The same holds for a cell that the checker cannot name.
+7. A cell that the checker cannot name may also point at any target of any reference in the arena.
 
 ```matcha
 // Accepted.
@@ -1795,8 +2290,8 @@ item run(): unit ! = {
 1. `item Shape = union { Circle: int, Spot: *int };` declares a union with one payload type per case.
 2. A union with a moving case must be a `moving union` (type rule).
 3. `Shape.Circle(5)` builds a value of the case `Circle`. It moves its payload. The payload must have the case's type (type rule).
-4. The payload of a case is the place `u.Case`. Two cases are disjoint places. Only a write to the whole union changes the case, and that overlaps every case.
-5. Source code cannot name `u.Case`, and a structure literal cannot build a union (type rules). Only `match` reaches a payload.
+4. The payload of each case is a place of its own. Two cases are disjoint places. Only a write to the whole union changes the case, and that overlaps every case.
+5. A statement cannot name a payload, and a structure literal cannot build a union (type rules). Only `match` reaches a payload. An arrow can name a case (FN2).
 6. A union that owns memory is an owner (OW1, OW2).
 
 ```matcha
@@ -1827,8 +2322,9 @@ val radius = shape.Circle;
 1. `match place` borrows the payload of each case with `*`. `match &place` borrows with `&`, which needs a writable place (RF2).
 2. The binding of each arm is that reference. It keeps the union in use like any reference.
 3. So the union cannot be assigned, moved or freed while a binding is in use.
-4. Each case has exactly one arm. The binding is visible only in its arm (type rules). Each arm body is a block.
-5. The checker treats every arm as possible.
+4. The binding takes only keep loans on the holders on the way to the union (LK4). So a write through such a holder to another place is allowed.
+5. Each case has exactly one arm. The binding is visible only in its arm (type rules). Each arm body is a block.
+6. The checker treats every arm as possible.
 
 ```matcha
 // Accepted.
@@ -1865,16 +2361,40 @@ match shape {
 }
 ```
 
+```matcha
+// Accepted.
+item Shape = union {
+    Circle: int,
+    Spot: *int
+};
+item Figure = structure {
+    shape: Shape;
+    count: int;
+};
+var figure = Figure { shape = Shape.Circle(5), count = 0 };
+val keeper = &figure;
+match keeper.*.shape {
+    Circle(radius) => {
+        keeper.*.count = 1;
+        val seen = radius.*;
+    }
+    Spot(spot) => {
+        val seen2 = spot.*.*;
+    }
+}
+```
+
 ### 3.15 Recursive structures
 
 #### RC1. A recursive type gets summary places [R54]
 
 1. A structure or union may refer to itself through a reference, a `Box` or a `List`. A type cannot contain itself inline (type rule).
-2. Every path has one finite name. A `*` step that enters a type that already occurs earlier on the path becomes the summary `**`. Example: `node.*.next.Next.**` stands for the second node behind `node` and every node behind it.
-3. A `box` or `_` step that enters an inline-recursive type becomes the summary `box**` or `_**` at once. Example: every fork of a tree in `tree` is `tree.Branch.box**`.
-4. A summary place stands for many values. So a store into it, or into a place inside it, is weak (PL3).
-5. A summary overlaps everything it stands for. A value read from a place inside an inline summary holds the references of the whole summary.
-6. `**` follows references, so a place inside it is not inside the value of the place before it. `box**` and `_**` stay inside the value, like `box` and `_`.
+2. In a chain of nodes behind references, the first node behind a name is a place of its own. The nodes further down count as one place.
+3. In a tree held in boxes or lists, all forks count as one place from the first fork on. That includes the left and the right subtree of every fork.
+4. These summary places do not grow with depth. A node or fork further down ends in the same summary place, however deep it sits.
+5. A store into a summary place, or into a place inside it, is weak (PL3).
+6. A summary place overlaps everything it stands for. A value read from a fork holds the references of every fork.
+7. The nodes further down a chain lie behind references, so they are not part of the first node's value. The forks of a tree stay part of the tree's value, like the value in a box.
 
 ```matcha
 // Accepted.
@@ -1912,12 +2432,12 @@ b = 3;
 val moved = tree;
 ```
 
-The reference to `b` sits two levels deep, in the summary `tree.Branch.box**`. Moving `tree` reads it.
+The reference to `b` sits in a fork two levels deep. All forks count as one place, and moving `tree` reads it.
 
 #### RC2. A chain of references is reached with `.*.*` [R55, R54]
 
 1. On a recursive structure, `-> node.*.*` means every node that the references inside `node.*` reach, transitively (FN4).
-2. In a callee, `node.*` and the summary `node.*.next.Next.**` are disjoint places, as two parameters are.
+2. In a callee, the first node behind a parameter and the nodes further down are disjoint places, as two parameters are.
 
 ```matcha
 // Accepted.
@@ -1975,6 +2495,32 @@ tail.value = 5;
 val v = found.*.value;
 ```
 
+### 3.16 Statements
+
+#### ST1. A unit value cannot be bound [type pass]
+
+1. A binding needs a value. The result of a call that returns `unit` cannot be bound (type rule).
+
+```matcha
+// Rejected on line 6: ST1 (checker type).
+item bump(counter: &int): unit = {
+    counter.* = counter.* + 1;
+};
+var count = 0;
+val nothing = bump(&count);
+```
+
+#### ST2. Only a call can stand alone [slice 4 language 5, slice 9 language 7]
+
+1. An expression can stand alone as a statement only if it is a call, a `try`, `replace`, `create`, `createMutable`, `open()`, `Arena()` or `size` (type rule).
+2. A statement that stands alone cannot drop an owner (OW1).
+
+```matcha
+// Rejected on line 3: ST2 (checker type).
+var numbers = List(1, 2);
+items(numbers);
+```
+
 ## 4. Type rules at a glance
 
 Some rules are checked by the type pass, before the reference checker runs. They need types only, no flow. The prototype reports them with the rule `type`.
@@ -1982,15 +2528,17 @@ Some rules are checked by the type pass, before the reference checker runs. They
 | Rule | Type rule |
 |---|---|
 | MV1 | A structure with a moving field is a `moving structure`. |
-| MV4 | A by-value parameter of a moving type needs `^`, and so does its argument. |
+| MV4 | A by-value parameter of a moving type needs `^`. A `&T` or `[&]T` parameter needs none. An argument has `^` exactly when its parameter has `^`. A `^` argument is a place. |
 | FN2 | Every reference in a result needs an arrow. An arrow starts at a parameter and follows a reference. |
 | FN5 | Only a write reference parameter has arrows. |
-| CL2 | A closure goes only into a place whose type allows what it writes and owns. |
+| CL2 | A closure goes only into a place whose type allows what it writes and owns. This holds in fields, boxes, lists, list literals, `append` and `replace` too. A written function type owns and does not write. |
 | CL3 | A `*` parameter of a function type takes no closure that writes. |
+| CL6 | A result of a function type needs an arrow, as a result with a reference does. |
 | GN1 | A `Copyable` type parameter takes no moving type. |
+| GN3 | A generic call checks each argument like a plain call, with the inferred types. A write reference argument must point at a place that takes every value the call may store. |
 | OW3 | `free` takes no value with a `File`. `close` takes a `File`. |
-| OW5 | A `File` is no field, payload, box value, `^` capture or type argument. |
-| OW6 | `drain` takes a name of a list type. |
+| OW5 | No field or case contains a `File`, also not in a list. A `File` is no box value, `^` capture or type argument. |
+| OW6 | `drain` takes a list. The parser accepts only a name there. |
 | AR1 | A value in an arena owns nothing. |
 | AR2 | `new a.*` needs an arena parameter behind a reference, and a result that is one reference. |
 | EX1 | Every `return` gives the result type. `return` stands only in a function or closure body. |
@@ -1998,12 +2546,64 @@ Some rules are checked by the type pass, before the reference checker runs. They
 | UN1 | A union with a moving case is a `moving union`. Only `match` reaches a payload. |
 | UN2 | One arm per case. The binding is visible in its arm only. |
 | RC1 | A type cannot contain itself inline. |
+| ST1 | A unit value cannot be bound. |
+| ST2 | Only a call, `try`, `replace`, `create`, `createMutable`, `open()`, `Arena()` or `size` can stand alone. |
 
 ## 5. How the checker works
 
 This section is for the builders of the real checker. It describes `checkProgram()` in `experiments/reference-checker/src/checker.ts`.
 
-### 5.1 Units and the graph
+### 5.1 Internal names for places
+
+The checker gives every place one internal name, called a path. **These names never appear in source code.** The prototype shows them raw in its error messages, such as `'a' is written while the read reference 'refs._' into it is still in use`. A real compiler's error messages must translate them into source terms. Examples are "a value created on line 12" and "a node further down the chain".
+
+A path starts at a name and adds one segment per step:
+
+| Segment | Step | Source code |
+|---|---|---|
+| `x` | a field | `point.x` |
+| `*` | follows a reference or a slice to its target | `reader.*` |
+| `box` | enters the value that a box owns | `boxed.*` on a `Box` |
+| `_` | all elements of a list, as one place | `slice[0]` |
+| `Case` | the payload of a union case | only through `match` or an arrow |
+| `#3` | the cell that the `create` site with id 3 makes | `create(arena, v)` |
+| `#c7` | the cell that the call with id 7 makes under a `new` arrow | `make(*arena)` |
+| `#alloc` | the allocation state of an arena | none |
+| `#refs` | the hidden holder for references that callees stored into an arena | none |
+| `**` | the nodes further down a chain of references | none |
+| `box**`, `_**` | all forks of a tree in boxes or lists | none |
+
+A path is not always the text of the source. `boxed.*` on a box is the path `boxed.box`, and `items(l)[1]` is the path `l._`.
+
+This table maps the terms of sections 2 and 3 to internal names:
+
+| Term in the rules | Internal name | Rules |
+|---|---|---|
+| all elements of the list `l` | `l._` | HP2, HP3, PL3 |
+| the value in the box `b` | `b.box` | HP1 |
+| the payload of the case `Spot` of `u` | `u.Spot` | UN1, UN2 |
+| all values that one `create` call makes | `a.#<site id>` | AR1, K7 |
+| the cell that one call with a `new` arrow gives back | `a.#c<call id>` | AR2, K3 |
+| the allocation state that `create` reads | `a.#alloc` | AR1 |
+| the hidden holder for references that callees stored into an arena | `a.#refs` | AR3, LK3, K10 |
+| all cells of an arena, when the cell is unknown | `a` itself | AR3 |
+| the unknown place behind a parameter | `point.*` | FN5, 5.3 |
+| the nodes further down a chain behind `node` | `node.*.next.Next.**` | RC1, RC2 |
+| all forks of a tree in `tree` | `tree.Branch.box**` | RC1, K4 |
+| the hidden holder of a `for` loop | `__for<loop id>` | HP4, LK4 |
+| a captured place `counter.*` inside the closure `bump` | `bump.counter/*` | CL1 |
+
+The summary segments follow these rules (`normalizeSegments()` in `src/types.ts`):
+
+1. A `*` step that enters a type that already occurs earlier on the path becomes the summary `**`. Example: `node.*.next.Next.**` stands for the second node behind `node` and every node behind it. The first node `node.*` stays precise.
+2. A `box` or `_` step that enters an inline-recursive type becomes the summary `box**` or `_**` at once. A type is inline-recursive if a value of it can hold another value of it through boxes and lists. Example: every fork of a tree in `tree` is `tree.Branch.box**`.
+3. A step that enters the type of a summary earlier on the path ends in that summary. A `**` summary takes any such step. An inline summary takes only a step of its own kind, without a `*` or `**` step in between. So an inline summary never stands for memory outside the value that holds it. This rule keeps every path finite.
+4. A place inside an inline summary, such as `tree.Branch.box**.left`, holds the summary again. A value read from it holds the references of the whole summary, at the route back to it (`Branch.box**`).
+5. `**` follows references, so a place inside it is not inside the value of the place before it. `box**` and `_**` stay inside the value, like `box` and `_`.
+
+Two paths overlap if one starts with the other. A path also overlaps every path inside a summary that it reaches again (rule 4). A store is weak if its path contains `_`, a summary segment, or a step into an arena (PL3).
+
+### 5.2 Units and the graph
 
 1. The type pass `checkTypes()` (`src/types.ts`) runs first. It gives every name its type and applies the type rules of section 4.
 2. The checker then checks each unit on its own: each function body, each closure body, and the program body.
@@ -2013,36 +2613,36 @@ This section is for the builders of the real checker. It describes `checkProgram
    - `free`: the end of a scope. It lists the names that end there.
    - `drainBind`: one iteration of a `drain` loop moves an element into the binding.
    - `return`: evaluates the result and checks FN2.
-   - `parameterCheck`: checks FN5 and the store part of CL4 at the end of a function or closure body.
+   - `parameterCheck`: checks FN5 and the store part of CL4 at every exit of a function or closure body.
    - `tryExit`: the error edge of one `try`. It evaluates the statement up to the failing call.
 4. Deferred statements are copied to every end of their scope: the normal end and each exit (EX1, EX2).
-5. A `for` loop gets a hidden holder `__for<id>` for its slice. Each iteration binds the element through it (HP4).
-6. A function body starts with `createParameterState()`. Each reference that a parameter reaches gets a holder whose target is an unknown place, such as `point.*`. Owned parameters start as owners.
+5. A `for` loop gets a hidden holder `__for<id>` for its slice. Each iteration binds the element through it (HP4). A `match` arm binds a borrow of `place.Case` (UN2).
 
-### 5.2 The state
+### 5.3 The state
 
-The state before each node has three parts:
+1. A function body starts with `createParameterState()`. Each reference that a parameter's value reaches gets a holder whose target is an unknown place, such as `point.*`. Owned parameters start as owners. A closure body starts the same way. Its captured names count as parameters.
+2. The state before each node has three parts:
+   - `holders`: for each holder path, its targets, its loans and its parents.
+   - `consumed`: the names that may be moved on some path (MV2).
+   - `owners`: the names that may still own a value that must be consumed (OW1).
+3. `parameterCheck` walks every holder whose path leaves a parameter through `*` or `**`. Each must point within its old target `holder.*`. A holder whose only such step is the first one, such as `selection.*.target`, may also point where an arrow of that parameter allows. A holder below an arena may also point into that arena (FN5, AR3).
 
-1. `holders`: for each holder path, its targets, its loans and its parents.
-2. `consumed`: the names that may be moved on some path (MV2).
-3. `owners`: the names that may still own a value that must be consumed (OW1).
-
-### 5.3 The passes
+### 5.4 The passes
 
 1. **Fixpoint.** A worklist runs each node in mode `propagate` and computes the state after it. Where paths meet, the states merge: targets, loans, parents, consumed names and owners are each the union. The pass repeats until no state changes.
 2. **Record.** Each node runs again in mode `record`. It lists every holder and place it reads, in evaluation order. That includes reads through references (US1) and everything a call reaches (FN6).
-3. **Liveness.** A backward pass computes, for each node, which holders some later path reads (US1). A node that replaces a path for sure ends the liveness of that path. Only a binding, an assignment to a path without `.*`, and the binding of a `drain` iteration do that.
-4. **Check.** Each node runs a third time in mode `check`, in line order. The holders in use are those live after the node and those read later in the same node. The temporaries of values under construction are in use too (US3). The checker closes this set under US2. Each access then tests the loans of every holder in use, except the holders it goes through and their parents (LK3). A `free` node tests SC1 and OW1.
+3. **Liveness.** A backward pass computes, for each node, which holders some later path reads (US1). A node that replaces a path for sure ends the liveness of that path. Only a binding, an assignment to a path without `.*`, and the binding of a `drain` iteration do that (`getDefinedPath()`).
+4. **Check.** Each node runs a third time in mode `check`, in line order. The holders in use are those live after the node and those read later in the same node. The temporaries of values under construction are in use too (US3). The checker closes this set under US2. Each access then tests the loans of every holder in use (`accessCell()`). It skips the holders it goes through, their parents, and the arena holders of LK3. It does not skip a parent that may have been reached through the accessing holder (LK4). A value that leaves its place as a whole tests the loans of every holder inside it again, along each chain of references (`checkLeavingLoans()`, LK4). A `free` node tests SC1 and OW1.
 5. **Result.** The first error ends the check. The prototype reports one rule, one line and one message.
 
-### 5.4 What a MIR must give the checker
+### 5.5 What a MIR must give the checker
 
 The real checker needs these facts from the MIR:
 
 1. **Basic blocks with edges** for branches, loops, `match` arms, and early exits.
 2. **Error edges in the middle of a statement**, right after each call under `try` (EX4).
 3. **Places as paths:** a local, then projections for fields, `*`, the value in a box, list elements, union cases and arena cells. Each place needs its type.
-4. **Evaluation order within a statement.** Reads later in the same statement count (US1).
+4. **Evaluation order within a statement.** Reads later in the same statement count (US1). The value of an assignment, `replace`, `create` and `append` comes before its place (Concepts).
 5. **Temporaries** for values under construction and for call arguments, which stay alive until the call returns (US3, FN7).
 6. **Explicit borrows, copies and moves.** A move must be marked as a move, because it is a write (LK1).
 7. **Scope ends** that list the names ending there, with the deferred statements expanded on each path (SC1, OW4, EX1).
@@ -2050,42 +2650,11 @@ The real checker needs these facts from the MIR:
 9. **Signatures:** arrows, `^`, `!`, and the inferred type arguments at each call (FN, GN).
 10. **Closures as separate bodies,** with the list of captured paths and their modes. Closure creation is an aggregate of borrows (CL1).
 11. **Source spans** on each statement, and the next use of each holder, for the second span of a diagnostic ("still in use here").
+12. **Source descriptions of internal places**, so that a diagnostic can say "a value created on line 12" instead of `arena.#3` (5.1).
 
 ## 6. Known strictness
 
-The checker rejects these correct programs. Each one is safe at run time. Each one comes from FINDINGS.md or RULES.md.
-
-#### K1. A direct borrow locks the name it went through [LK4, R52 and R53 "Left out"]
-
-The same borrow through a call is accepted (FN7). Rust accepts this program, because it tracks the paths `keeper.*.count` and `keeper.*.total` apart.
-
-```matcha
-// Rejected on line 9: LK4 (checker R9).
-item Stock = structure {
-    count: int;
-    total: int;
-};
-var depot = Stock { count = 1, total = 2 };
-val keeper = &depot;
-val held = &keeper.*.count;
-keeper.*.total = 5;
-held.* = 3;
-```
-
-#### K2. A `for` binding kept after the loop [HP4, LK4]
-
-The binding borrows through the hidden holder of the loop, so it also locks that holder. The hidden holder ends with the loop, so a binding kept after the loop is rejected. The element itself is still valid.
-
-```matcha
-// Rejected on line 8: SC1 (checker R10).
-var numbers = List(1, 2);
-var zero = 0;
-var kept = *zero;
-for number in items(numbers) {
-    kept = number;
-}
-val v = kept.*;
-```
+The checker rejects these correct programs. Each one is safe at run time. Each one comes from FINDINGS.md, RULES.md or the code.
 
 #### K3. Borrowing an arena twice [AR1, AR2]
 
@@ -2108,9 +2677,9 @@ first.*.x = second.*.x;
 
 #### K4. Disjoint places inside a box overlap, and so do the forks of a tree [HP1, RC1]
 
-1. An access inside a box is also an access to the box itself (HP1). The box path is a prefix of every place inside it.
+1. An access inside a box is also an access to the box itself (HP1).
 2. So two disjoint fields of a boxed value conflict when one access writes or one loan is unique. This holds for any box, also without recursion.
-3. RULES.md names a second cause for trees: all forks inside boxes are the summary `box**`, so their left and right subtrees are one place. In the prototype, the box access of point 1 already rejects these programs. Behind a reference, LK4 rejects them too.
+3. RULES.md names a second cause for trees: all forks in boxes count as one place, so their left and right subtrees are one place. In the prototype, the box access of point 1 already rejects these programs.
 4. A fork in a local is precise: `&fork.left` and `*fork.right` are accepted.
 
 ```matcha
@@ -2169,12 +2738,12 @@ val moved = boxed;
 val v = inside.*;
 ```
 
-#### K6. Two elements of one list [HP2, LK4]
+#### K6. Two elements of one list [HP2]
 
-Two write references to two different elements are rejected. Two causes apply: all elements are the one place `l._` (HP2), and each borrow through the slice locks the slice (LK4). Library functions with unsafe code inside, such as a split, can cover these cases.
+Two write references to two different elements are rejected, because all elements count as one place (HP2). Library functions with unsafe code inside, such as a split, can cover these cases.
 
 ```matcha
-// Rejected on line 5: LK4 (checker R9).
+// Rejected on line 5: HP2 (checker R9).
 var numbers = List(1, 2);
 val writer = mutableItems(numbers);
 val first = &writer[0];
@@ -2182,9 +2751,9 @@ val second = &writer[1];
 first.* = second.*;
 ```
 
-#### K7. One `create` site in a loop is one place [AR1, R51]
+#### K7. One `create` call in a loop is one place [AR1, R51]
 
-Values that one `create` site makes in different iterations are one place. So they conflict, although they are different cells.
+All values that one `create` call makes in different iterations count as one place. So they conflict, although they are different cells.
 
 ```matcha
 // Rejected on line 7: AR1 (checker R9).
@@ -2229,7 +2798,7 @@ val copy = reader;
 
 #### K10. References that a callee stores into an arena get unique loans [AR3]
 
-The stored references may be write references, so the hidden holder `<arena>.#refs` has unique loans. A read reference stored there still blocks reads of its target.
+The stored references may be write references, so the arena's hidden holder has unique loans. A read reference stored there still blocks reads of its target.
 
 ```matcha
 // Rejected on line 11: AR3 (checker R9).
@@ -2244,6 +2813,75 @@ var a = 1;
 val link = remember(&arena, *a);
 val copy = a;
 val v = link.*.target.*;
+```
+
+#### K11. A closure that writes through an index of a `val` write slice [CL1, RF2]
+
+An index ends a captured place, so the closure captures the whole name `writer` with mode write. A write capture of a name needs a `var`. Writing through `writer[0]` directly needs no `var` (RF2).
+
+```matcha
+// Rejected on line 4: CL1 (checker R2).
+var numbers = List(1, 2);
+val writer = mutableItems(numbers);
+var reset = () => {
+    writer[0] = 0;
+};
+reset();
+```
+
+```matcha
+// Accepted.
+var numbers = List(1, 2);
+var writer = mutableItems(numbers);
+var reset = () => {
+    writer[0] = 0;
+};
+reset();
+```
+
+#### K12. A store through a reference does not end the old value's use [US1]
+
+`writer.* = *y` replaces the reference in `slot` for sure. But only a store to a place without `.*` ends the use of the old value. So `slot` still locks `x` on line 6, although its old value is never read again.
+
+```matcha
+// Rejected on line 6: US1 (checker R8).
+var x = 1;
+var y = 2;
+var slot = *x;
+val writer = &slot;
+x = 3;
+writer.* = *y;
+val v = slot.*;
+```
+
+#### K14. `free` of a list uses the references inside it [OW3]
+
+`free` reads the whole value, so it uses every reference inside the list. At run time, `free` does not follow those references.
+
+```matcha
+// Rejected on line 5: OW3 (checker R8).
+explicit frees;
+var a = 1;
+var refs = List(*a);
+a = 2;
+free(refs);
+```
+
+#### K15. A write through a parameter locks every place behind it [PL1, PL2, LK4]
+
+A function body sees the target of a parameter `keeper` as the place `keeper.*`, which counts as inside `keeper`. A write through `keeper.*` writes `keeper` (PL2), so it overlaps every loan behind `keeper`. So LK4 and FN7 do not help for a parameter inside a function body. The same code with a local `keeper` is accepted (LK4).
+
+```matcha
+// Rejected on line 8: PL2 (checker R9).
+item Stock = structure {
+    count: int;
+    total: int;
+};
+item work(keeper: &Stock): unit = {
+    val held = &keeper.*.count;
+    keeper.*.total = 5;
+    held.* = 3;
+};
 ```
 
 #### Other known strictness
@@ -2265,25 +2903,26 @@ This table maps each rule group to the stage of `compiler-plan.md` where it arri
 | Places and overlap | PL1, PL2 | 1, 3 | 3. The checker, first part |
 | References and write capability | RF1, RF2 | 1, 2, 3 | 3 |
 | Copies and moves | MV1 to MV3 | 1, 3 | 3 |
-| In use | US1 to US3 | 1, 2, 3 | 3 |
-| Read and write locks | LK1 to LK4 | 1, 3 | 3 |
+| In use, and evaluation order | US1 to US3 | 1, 2, 3 | 3 |
+| Read and write locks | LK1 to LK4 | 1, 3, 18 | 3 |
 | Scopes and frees | SC1, SC2 | 1, 2 | 3 |
+| Statements | ST1, ST2 | 1, 4, 9 | 3 |
 | Functions, arrows and calls | FN1 to FN7, MV4 | 4, 14 | 4. Functions with arrows |
 | Recursion | FN1 | 13 | 4 (needs nothing beyond FN1, although the plan lists slice 13 in stage 6) |
-| Weak stores into summary places | PL3 | 6, 10 | 5. Heap memory (the first summary place is `l._`) |
+| Weak stores into summary places | PL3 | 6, 10 | 5. Heap memory (the first summary place is all elements of a list) |
 | Heap values | HP1 to HP5 | 5, 6 | 5 |
 | Explicit frees and resources | OW1 to OW7 | 9 | 5 |
 | Arenas and `new` arrows | AR1 to AR3 | 10 | 5 |
 | Exits, errors and `errdefer` | EX1 to EX4 | 11 | 6. Errors, unions and recursion |
 | Unions and `match` | UN1, UN2 | 12 | 6 |
 | Recursive structures | RC1, RC2, FN4 transitive part | 16 | 6 |
-| Closures | CL1 to CL5 | 7, 15 | 7. Closures and generics |
-| Generics | GN1, GN2 | 8 | 7 |
+| Closures | CL1 to CL6 | 7, 15, review | 7. Closures and generics |
+| Generics | GN1 to GN3 | 8, review | 7 |
 
 Two notes for the stages:
 
 1. Stage 5 makes memory explicit from the start. The prototype also has an automatic mode, where only files are owners. The real compiler may need only explicit mode. Then OW1 applies to all owners from stage 5 on.
-2. FN4 says what `.*` at the end of an arrow means on a structure. Stage 4 needs it for non-recursive structures. Stage 6 adds the summaries that keep it finite on recursive types.
+2. FN4 says what `.*` at the end of an arrow means on a structure. Stage 4 needs it for non-recursive structures. Stage 6 adds the summary places that keep it finite on recursive types.
 
 ## 8. Index of old rule numbers
 
@@ -2311,18 +2950,18 @@ This table maps each rule of RULES.md to the rules here that state its current v
 | R19 | US3 |
 | R20 | RF2 |
 | R21 | FN1, FN2 |
-| R22 | FN5, AR3 |
+| R22 | FN5, AR3, CL4 |
 | R23 | FN6 |
 | R24 | FN3 |
 | R25 to R27 | HP1 |
-| R28 | HP2, HP3, PL3 |
-| R29 | HP4 |
+| R28 | HP2, HP3, PL3, FN3 |
+| R29 | HP4, LK4 |
 | R30 | HP5 |
 | R31 | CL1, CL2 (the name rule is replaced by R53) |
-| R32 | CL3 |
+| R32 | CL3, GN3 |
 | R33 | CL4 |
 | R34 | CL5 |
-| R35 | GN1 |
+| R35 | GN1, GN3, CL2 |
 | R36 | GN2, FN4 |
 | R37 | OW1 |
 | R38 | OW2, CL4 |
@@ -2337,9 +2976,11 @@ This table maps each rule of RULES.md to the rules here that state its current v
 | R47 | EX3 |
 | R48 | EX4 |
 | R49 | UN1, MV1 |
-| R50 | UN2 |
+| R50 | UN2, LK4 |
 | R51 | FN1, AR2 |
 | R52 | FN7, US3, LK4 |
 | R53 | CL1 |
 | R54 | RC1, PL3 |
 | R55 | FN4, RC2, GN2 |
+| R56 | CL6, FN2 |
+| R57 | LK4, HP4, UN2, FN7 |

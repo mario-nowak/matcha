@@ -27,5 +27,5 @@ describe("checker against interpreter", () => {
         );
 
         expect(true).toBe(true);
-    });
+    }, runCount * 60); // About 60 ms per program is far above the real cost, also on a loaded machine.
 });

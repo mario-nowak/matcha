@@ -179,10 +179,10 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a write to the field that the arrow names through a reference moved out of the reborrowed one", () => {
+    it("rejects with R9 when checking a move of the reborrowed reference while the result is in use", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "val keeper = &depot;", "val held = reserve(&keeper.*, 3);", "val moved = keeper;", "moved.*.count = 2;", "held.* = 4;"]);
 
-        expectRejection(result, "R9", 5);
+        expectRejection(result, "R9", 4);
     });
 
     it("accepts a later argument that reads another field when checking a call result passed to an outer call", () => {
