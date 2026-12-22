@@ -52,6 +52,8 @@ const bugs = [
     ["arena: all cells of one create are one place", "paths", ' || step === "own" || isCellStep(step) ||', ' || step === "own" ||'],
     ["arena: a function may store anything in its cells", "checker", "promisedByHolder.set(holder, new Set([arena, ...(promisedByArena.get(arena) ?? [])]));", ""],
     ["arena: a new cell forgets its references", "checker", "writeReferences(state, resolvePath(state, place, paths).cells, value, paths);", ""],
+    ["reader: every reference on the way counts as a read reference", "checker", 'isPointer(type) && getAccess(type) === "read";', "isPointer(type);"],
+    ["reader: a fold with one read reference is enough", "checker", ".every((reached) => !isPointer(reached) || isReader(reached))", ".some(isReader)"],
 ].filter(([name]) => name.includes(namePart));
 
 const folder = mkdtempSync(join(tmpdir(), "planted-"));

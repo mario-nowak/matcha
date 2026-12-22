@@ -1296,8 +1296,130 @@ function createArenaSource(numbers: number[], isKept: StatementFilter): string {
     return lines.join("\n");
 }
 
+// Values that hold read references next to write references, functions that change such values, and readers of what is behind them.
+function createViewSource(numbers: number[], isKept: StatementFilter): string {
+    let position = 0;
+    let nameCount = 0;
+    const roll = (count: number): number => (numbers[position++] ?? 0) % count;
+    const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
+    const createName = (): string => `n${(nameCount += 1)}`;
+    const functions = [
+        "item View = moving structure { cells: []int; seen: *int; slot: &int; count: int; };",
+        "item Outer = moving structure { view: *View; count: int; };",
+        "item Keeper = moving structure { view: &View; count: int; };",
+        "item Node = structure { value: int; next: Next; };",
+        "item Next = union { End: int, More: *Node };",
+        "item Ring = moving structure { value: int; link: Link; };",
+        "item Link = moving union { Stop: int, Read: *Ring, Write: &Ring };",
+        "item step(step1: &View): *int -> step1.*.cells.* = { step1.*.count = step1.*.count + 1; return *step1.*.cells[0]; };",
+        "item look(look1: &View): *int -> look1.*.seen.* = { step(&look1.*); return look1.*.seen; };",
+        "item poke(poke1: &View): unit = { poke1.*.count = 1; if ? { poke1.*.slot.* = 5; } };",
+        "item turn(turn1: &View { cells -> turn2.*, seen -> turn3.* }, turn2: []int, turn3: *int): unit = { if ? { turn1.*.cells = turn2; } turn1.*.seen = turn3; };",
+        "item count(count1: &Outer): *int -> count1.*.view.*.slot.* = { count1.*.count = 3; return *count1.*.view.*.slot.*; };",
+        "item keep(keep1: &Keeper): *int -> keep1.*.view.*.slot.* = { poke(&keep1.*.view.*); return *keep1.*.view.*.slot.*; };",
+        "item cut(cut1: &Node { next -> cut2.* }, cut2: *Node): unit = { cut1.*.value = 9; cut1.*.next = Next.More(cut2); };",
+        "item spin(spin1: &Ring): unit = { spin1.*.value = 9; match &spin1.*.link { Stop(spin2) => { } Read(spin3) => { } Write(spin4) => { spin(&spin4.*.*); } } };",
+    ];
+    let lines = [...functions, "var x = 1;", "var y = 2;", "var z = 3;", "var a = List(1, 2);", "var b = List(3, 4);", "var d = Node { value = 1, next = Next.End(0) };", "var e = Node { value = 2, next = Next.End(0) };", "var r = *z;"];
+    const add = (...added: string[]): boolean => {
+        const extended = [...lines, ...added];
+        const isAccepted = isKept(extended.join("\n"));
+        lines = isAccepted ? extended : lines;
+
+        return isAccepted;
+    };
+    const readers: string[] = ["r"];
+    const views: string[] = [];
+    const outers: string[] = [];
+    const keepers: string[] = [];
+    const nodes: string[] = ["d", "e"];
+    const rings: string[] = [];
+    const number = (): string => pick(["x", "y", "z"]);
+    const list = (): string => pick(["a", "b"]);
+    const anyOf = (items: string[]): string => (items.length > 0 ? pick(items) : "none");
+    const declare = (group: string[], value: string): void => {
+        const name = createName();
+        if (add(`var ${name} = ${value};`)) {
+            group.push(name);
+        }
+    };
+    const createReader = (): string =>
+        pick([
+            `step(&${anyOf(views)})`,
+            `look(&${anyOf(views)})`,
+            `*${anyOf(views)}.cells[1]`,
+            `${anyOf(views)}.seen`,
+            `*${anyOf(views)}.slot.*`,
+            `count(&${anyOf(outers)})`,
+            `keep(&${anyOf(keepers)})`,
+            `*${anyOf(outers)}.view.*.${pick(["slot.*", "seen.*", "count"])}`,
+            `*${anyOf(keepers)}.view.*.${pick(["slot.*", "seen.*", "count"])}`,
+            `*${anyOf(nodes)}.value`,
+            `*${anyOf(rings)}.value`,
+            `*${number()}`,
+        ]);
+    for (let count = 10 + roll(18); count > 0; count -= 1) {
+        const name = createName();
+        const reader = pick(readers);
+        switch (roll(14)) {
+            case 0:
+            case 1:
+                declare(views, `View { cells = items(${list()}), seen = *${number()}, slot = &${number()}, count = 0 }`);
+                break;
+            case 2:
+                declare(outers, `Outer { view = *${anyOf(views)}, count = 0 }`);
+                break;
+            case 3:
+                declare(keepers, `Keeper { view = &${anyOf(views)}, count = 0 }`);
+                break;
+            case 4:
+                declare(nodes, `Node { value = 3, next = Next.More(*${anyOf(nodes)}) }`);
+                break;
+            case 5:
+                declare(rings, `Ring { value = 1, link = ${pick(["Link.Stop(0)", `Link.Read(*${anyOf(rings)})`, `Link.Write(&${anyOf(rings)})`])} }`);
+                break;
+            case 6:
+            case 7:
+                declare(readers, createReader());
+                break;
+            case 8:
+                add(`match ${anyOf(nodes)}.next { End(${name}) => { } More(${name}m) => { ${reader} = ${pick([`*${name}m.*.*.value`, `*${name}m.*.*.value`])}; } }`);
+                break;
+            case 9:
+                add(`match ${anyOf(rings)}.link { Stop(${name}) => { } Read(${name}r) => { ${reader} = *${name}r.*.*.value; } Write(${name}w) => { ${reader} = *${name}w.*.*.value; } }`);
+                break;
+            case 10:
+                add(`${reader} = ${createReader()};`);
+                break;
+            default: {
+                // The value of `reader` stays in use over the change.
+                const change = pick([
+                    `step(&${anyOf(views)});`,
+                    `poke(&${anyOf(views)});`,
+                    `turn(&${anyOf(views)}, items(${list()}), *${number()});`,
+                    `val ${name} = &${anyOf([...views, ...outers, ...keepers])};`,
+                    `count(&${anyOf(outers)});`,
+                    `keep(&${anyOf(keepers)});`,
+                    `cut(&${anyOf(nodes)}, *${anyOf(nodes)});`,
+                    `spin(&${anyOf(rings)});`,
+                    `val ${name} = ${anyOf([...views, ...outers, ...keepers, ...rings])};`,
+                    `${number()} = 7;`,
+                    `append(${list()}, 5);`,
+                    `${anyOf(nodes)}.value = 8;`,
+                ]);
+                add(change, `val ${name}v = ${reader}.*;`);
+            }
+        }
+    }
+    for (const reader of readers) {
+        add(pick([`append(${list()}, 6);`, `${number()} = 4;`, `poke(&${anyOf(views)});`]), `val ${createName()} = ${reader}.*;`);
+    }
+
+    return lines.join("\n");
+}
+
 function createAnySource([kind = 0, ...numbers]: number[], isKept: StatementFilter): string {
-    switch (kind % 8) {
+    switch (kind % 9) {
         case 1:
             return createChainSource(numbers, isKept);
         case 2:
@@ -1308,6 +1430,8 @@ function createAnySource([kind = 0, ...numbers]: number[], isKept: StatementFilt
             return createFreeSource(numbers, isKept);
         case 5:
             return createArenaSource(numbers, isKept);
+        case 6:
+            return createViewSource(numbers, isKept);
         default:
             return createSource(numbers, isKept);
     }

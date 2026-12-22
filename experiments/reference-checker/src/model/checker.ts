@@ -716,6 +716,21 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
     }
 }
 
+// Whether the way from `place` to the locked place goes through a read reference.
+function isBehindReader(place: Path, locked: Path, paths: PathTools): boolean {
+    if (place.some((step, index) => step !== locked[index])) {
+        return false;
+    }
+    const isReader = (type: Type): boolean => isPointer(type) && getAccess(type) === "read";
+
+    return locked.slice(place.length).some((step, index) => {
+        const type = paths.getPathType(locked.slice(0, place.length + index));
+
+        // A step such as `~*Node` hides which references it follows. So all of them must be read references.
+        return step.startsWith("~*") ? paths.listReachedTypes(type).every((reached) => !isPointer(reached) || isReader(reached)) : isReader(type);
+    });
+}
+
 // Checks one operation against the general rules.
 function checkOperation({ operation, line }: Step, state: State, entryState: State, used: Set<string>, graph: Graph, mustRelease: MustRelease): void {
     const active = listActiveLocks(state, used, graph.paths);
@@ -724,7 +739,8 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
         for (const lock of active) {
             // A read of an arena reaches none of its cells.
             const isInCell = lock.place.slice(place.length).some(isCellStep) && !place.some(isCellStep);
-            if (!mayTouch(lock.place, place, reach) || (access === "read" && (lock.access === "read" || isInCell))) {
+            const canOnlyRead = access === "read" || isBehindReader(place, lock.place, graph.paths);
+            if (!mayTouch(lock.place, place, reach) || (canOnlyRead && (lock.access === "read" || isInCell))) {
                 continue;
             }
             const law: Law = lock.access === "write" ? "L1 exclusive writer" : "L2 stable reader";

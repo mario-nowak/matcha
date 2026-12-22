@@ -81,6 +81,16 @@ An operation touches a locked place in two cases:
 1. The locked path is the start of the path that the operation uses.
 2. The path that the operation uses is the start of the locked path. A store and the end of a name do not touch what is behind a reference. A copy, a move and a borrow do, because the new value gives access to it.
 
+**Nobody can write through a read reference.** So a write that gets to the locked place only through a read reference counts as a read:
+
+```matcha
+val first = *parser.tokens[0];    // `parser.tokens` is a read slice
+advance(&parser);                 // may replace `parser.tokens`, but cannot change an element behind it
+val v = first.*;
+```
+
+The element stays safe, because `first` also locks it under the name of its owner.
+
 ## 6. Calls
 
 A call needs no rule of its own. **An arrow is a borrow through the argument.**
@@ -134,7 +144,8 @@ A recursive type is harder, because its paths never end: `tree.left.left.left`. 
 
 1. A fold does not name one place for sure. So the three points about elements in section 7 hold for folds too.
 2. A lock with a fold touches every place that the fold may stand for.
-3. The path that the code writes is never folded. So `left` and `right` of one fork can be borrowed at the same time.
+3. `node.~*Node` counts as behind a read reference only if every reference that `node` can lead to is a read reference.
+4. The path that the code writes is never folded. So `left` and `right` of one fork can be borrowed at the same time.
 
 A call needs care, because a function sees less than its caller. The caller may know three nodes as `one`, `two` and `three`. In the function, all nodes after the first one are the same fold.
 
