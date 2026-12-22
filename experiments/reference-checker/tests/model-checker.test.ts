@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { interpret } from "../src/interpreter.ts";
 import { checkProgram, type Verdict } from "../src/model/checker.ts";
 import { createCoreProgramArbitrary } from "../src/model/generator.ts";
-import { UnsupportedError } from "../src/model/operations.ts";
+import { UnsupportedError } from "../src/model/paths.ts";
 import { parseProgram } from "../src/parser.ts";
 
-// The new checker, built from docs/feature-designs/value-semantics/path-model.md. It covers the core of the language, functions, boxes and lists.
+// The new checker, built from docs/feature-designs/value-semantics/path-model.md. It covers the core of the language, functions, boxes, lists and unions.
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -273,6 +273,34 @@ describe("model checker", () => {
             const result = checkSource([...list, "var z = 3;", "val s = mutableItems(l);", "val first = replace(&s[0], &z);", "s[1] = first;", "s[0].* = 4;", "s[1].* = 5;"]);
 
             expect(result).toEqual({ accepted: true });
+        });
+    });
+
+    describe("unions", () => {
+        const shape = ["item Shape = union { Circle: int, Spot: *int };", "var shape = Shape.Circle(5);"];
+
+        it("accepts a write through the binding of a match", () => {
+            const result = checkSource([...shape, "match &shape {", "    Circle(radius) => { radius.* = 6; }", "    Spot(spot) => { val seen = spot.*.*; }", "}", "shape = Shape.Circle(7);"]);
+
+            expect(result).toEqual({ accepted: true });
+        });
+
+        it("rejects another case for the union while the binding is in use", () => {
+            const lines = [...shape, "match shape {", "    Circle(radius) => {", "        shape = Shape.Circle(6);", "        val seen = radius.*;", "    }", "    Spot(spot) => { }", "}"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L2 stable reader", line: 5 });
+            expect(findViolations(lines)).not.toEqual([]);
+        });
+
+        it("keeps the target of a payload locked while the union is in use", () => {
+            const lines = ["item Shape = union { Circle: int, Spot: *int };", "var a = 1;", "val shape = Shape.Spot(*a);", "a = 2;", "match shape {", "    Circle(radius) => { }", "    Spot(spot) => { val seen = spot.*.*; }", "}"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L2 stable reader", line: 4 });
+            expect(findViolations(lines)).toEqual(["shared-write"]);
         });
     });
 

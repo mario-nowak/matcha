@@ -8,7 +8,13 @@ A throwaway prototype that tests whether the reference rules in `docs/feature-de
 
 ## The new checker
 
-`src/model/` holds a second checker, built from the short model in `docs/feature-designs/value-semantics/path-model.md`. So far it covers numbers, structures, references, branches, loops, blocks, functions, boxes and lists. It throws an `UnsupportedError` for other programs. If a program breaks it, the model changes first and the code second.
+`src/model/` holds a second checker, built from the short model in `docs/feature-designs/value-semantics/path-model.md`. So far it covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions and recursive types. It throws an `UnsupportedError` for other programs. If a program breaks it, the model changes first and the code second.
+
+Three things test it:
+
+1. `node scripts/model/hunt.mjs [seed] [seconds]` grows random programs along the border of what the checker accepts, and runs them. It stops at the first program that breaks.
+2. `examples/model/` holds small programs made by hand. The first line of each says what the checker must answer, and why. `tests/model-examples.test.ts` checks them.
+3. `node scripts/model/plant-bugs.mjs [seconds]` plants bugs in copies of the checker. It shows whether the first two find them. A bug that nothing finds means that the attack is too weak there.
 
 ## Method
 
