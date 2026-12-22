@@ -3,10 +3,9 @@ import { describe, expect, it } from "vitest";
 import { interpret } from "../src/interpreter.ts";
 import { checkProgram, type Verdict } from "../src/model/checker.ts";
 import { createCoreProgramArbitrary } from "../src/model/generator.ts";
-import { UnsupportedError } from "../src/model/paths.ts";
 import { parseProgram } from "../src/parser.ts";
 
-// The new checker, built from docs/feature-designs/value-semantics/path-model.md. It covers the core of the language, functions, boxes, lists and unions.
+// The new checker, built from docs/feature-designs/value-semantics/path-model.md. 
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -351,12 +350,6 @@ describe("model checker", () => {
 
             expect(result).toEqual({ accepted: true });
         });
-    });
-
-    it("refuses programs outside the core instead of giving a verdict", () => {
-        const program = parseProgram("var arena = Arena();");
-
-        expect(() => checkProgram(program)).toThrow(UnsupportedError);
     });
 
     it("accepts no program that breaks at run time when growing random programs along its border", () => {

@@ -1,6 +1,6 @@
 # The path model
 
-Status: draft of 2026-12-22. It covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions, recursive types, closures, generic functions, explicit frees and errors. The new checker in `experiments/reference-checker/src/model/` implements it.
+Status: draft of 2026-12-22. It covers the whole language of the prototype. The new checker in `experiments/reference-checker/src/model/` implements it.
 
 This is the short model. It replaces the exemptions of `core-model.md` (section 2.3 there) with a simpler idea: **a reference locks its target under every name that reaches the target.**
 
@@ -40,6 +40,7 @@ The checker translates each statement into these operations:
 | `end` | ends the names of a block |
 | `bundle` | puts several references into one closure |
 | `call` | gives new references to a result, and to places behind the arguments |
+| `create` | puts a value into a new cell of an arena, and makes a reference to the cell |
 | `make` | finishes a new value that may own memory or a file |
 | `release` | frees or closes a value |
 | `attempt` | the call before may have failed, and then the function leaves through an error |
@@ -197,17 +198,32 @@ The first box is only in a temporary. The error ends the temporary, so L7 reject
 
 A `drain` loop frees the list itself. The elements that it did not reach are still a debt, so an exit out of the loop needs elements that own nothing.
 
-## 12. Known strictness
+## 12. Arenas
+
+A cell is an inner part of its arena, like a field: `arena.#3` stands for all cells that one `create` made. So a reference to a cell locks the arena against a free, a move and a write.
+
+**An arena offers no way to reach its cells.** Only the reference from `create` leads to a cell. Two things follow:
+
+1. A read of the arena touches no cell. So `create(arena, …)` and `*arena` are allowed while other cells are in use.
+2. A function that gets only the arena can only return cells that it made itself. So the caller knows that the cell is new, and `-> new arena.*` means the same as `-> arena.*`.
+
+The caller does not see what a function stored in its new cells:
+
+1. The arrows of the arena parameter say where these references may point, for example `cells: &Arena -> value.*`.
+2. They may also point into the same arena. This needs no arrow, because the function may have linked its cells. The caller counts on it.
+
+## 13. Known strictness
 
 1. A reference that is copied, moved or borrowed counts as read, also if nothing follows it later.
 2. After `pair.g = &pair.f.*;`, the whole `pair` cannot be moved while `g` is in use. The lock is on `pair.f.*`, and a move would change that path.
 3. After `slice[0] = &slice[0].*;`, the list counts as linked, although the new reference replaces its own source.
 4. A store through a reference, such as `slot.* = other;`, does not end the use of the old value. So the old value still counts as in use before the store.
 5. L7 looks at the type of a union, not at the active case.
-6. A result of a closure that owns values counts as pointing into the closure, also if it is a copy of a reference that was moved in.
+6. Two results of a closure that creates cells count as the same cell.
+7. A result of a closure that owns values counts as pointing into the closure, also if it is a copy of a reference that was moved in.
+8. `replace(&r, *r.*)` is rejected, because the old value of `r` leaves while the new one was reached through it.
 
-## 13. Open
+## 14. Open
 
-1. Arenas are missing.
-2. The soundness is argued and tested, not proven.
-3. The checker is not built for speed. One expression with dozens of nested calls took 21 seconds, because the number of names grows with each level.
+1. The soundness is argued and tested, not proven.
+2. The checker is not built for speed. One expression with dozens of nested calls took 21 seconds, because the number of names grows with each level.

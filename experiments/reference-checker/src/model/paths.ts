@@ -11,10 +11,8 @@ import { getFieldType, type NameInfo, type Structures } from "../types.ts";
 // - `?` stands for any place that a closure captured, and `own` for the values that were moved into it. In a generic
 //   function, `?` also stands for any place that a value of `T` points at. The type does not say what is there, so a path
 //   has no further steps behind them.
+// - `#3:Point` stands for the cells that one `create` made in an arena, and `#any:Point` for the cells that functions made.
 export type Path = string[];
-
-// The program uses a part of the language that the new checker does not cover yet.
-export class UnsupportedError extends Error {}
 
 // A closure counts as a pointer: it holds references to the places it captured. So does a value of a type parameter,
 // which may hold references that the generic function cannot see.
@@ -28,6 +26,9 @@ export const isUnknown = (type: Type): boolean => type.kind === "unit";
 // The memory of the caller that a function body can reach. `@caller.p.*` is what the parameter `p` pointed at first.
 export const callerRoot = "@caller";
 
+// A cell of an arena. The arena itself offers no way to reach its cells: only the reference from `create` leads there.
+export const isCellStep = (step: string): boolean => step.startsWith("#");
+
 const isFold = (step: string): boolean => step.startsWith("~");
 
 export const isFollowing = (step: string): boolean => step === "*" || step === "[_]" || step === "?" || step.startsWith("~*");
@@ -35,7 +36,7 @@ export const isFollowing = (step: string): boolean => step === "*" || step === "
 export const leavesValue = (path: Path): boolean => path.some(isFollowing);
 
 // Whether the path names one place. An element step or a fold may name another place each time.
-export const isSinglePlace = (path: Path): boolean => !path.some((step) => step === "_" || step === "[_]" || step === "?" || step === "own" || isFold(step));
+export const isSinglePlace = (path: Path): boolean => !path.some((step) => step === "_" || step === "[_]" || step === "?" || step === "own" || isCellStep(step) || isFold(step));
 
 export const formatPath = (path: Path): string => path.join(".");
 
@@ -82,6 +83,14 @@ export type PathTools = ReturnType<typeof createPathTools>;
 // `names` gives the types of the names. Temporaries can be added later.
 // `captured`: the names that a closure body captured. They stand for places of the caller.
 export function createPathTools(names: Map<string, NameInfo>, structures: Structures, captured: Set<string> = new Set()) {
+    // The step to the cells of an arena that hold a value of the type. `site` is the id of a `create`, or "any".
+    const typeByCell = new Map<string, Type>();
+    const getCellStep = (site: string, type: Type): string => {
+        const step = `#${site}:${formatType(type)}`;
+        typeByCell.set(step, type);
+
+        return step;
+    };
     // The step to any place of the type that is reached through at least one reference.
     const typeByFold = new Map<string, Type>();
     const getReachStep = (type: Type): string => {
@@ -114,6 +123,9 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         if (type.kind === "function" && step === "own") {
             return unknownType;
         }
+        if (type.kind === "arena" && isCellStep(step)) {
+            return typeByCell.get(step) as Type;
+        }
         if (isPointer(type) && step === getFollowingStep(type)) {
             return getPointedType(type);
         }
@@ -125,7 +137,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         }
         const field = getFieldType(type, step, structures);
         if (!field) {
-            throw new UnsupportedError(`a '${step}' step on the type '${type.kind}'`);
+            throw new Error(`internal: a '${step}' step on the type '${formatType(type)}'`);
         }
 
         return field;
@@ -152,7 +164,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         };
         const visitParts = (type: Type): void => {
             listInnerSteps(type).forEach((step) => visit(stepInto(type, step)));
-            if (scope === "all" && isOpaque(type)) {
+            if (scope === "all" && (isOpaque(type) || type.kind === "arena")) {
                 reached.add("?");
             } else if (scope === "all" && isPointer(type)) {
                 visit(getPointedType(type));
@@ -179,7 +191,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
             return wanted.kind !== "structure" && names.some((name) => listPartTypes(name).some((part) => part.kind !== "structure" && leadsTo(part, wanted)));
         }
 
-        if (isOpaque(type)) {
+        if (isOpaque(type) || type.kind === "arena") {
             return true;
         }
 
@@ -256,7 +268,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         }
         const isPossible = step.startsWith("~*")
             ? listInnerPlaces(type, isPointer).some((inner) => leadsTo(getPointedType(inner.type as PointerType), stepInto(type, step)))
-            : isFold(step) || (isPointer(type) && step === getFollowingStep(type)) || (type.kind === "function" && step === "own") || listInnerSteps(type).includes(step);
+            : isFold(step) || (isPointer(type) && step === getFollowingStep(type)) || (type.kind === "function" && step === "own") || (type.kind === "arena" && isCellStep(step)) || listInnerSteps(type).includes(step);
 
         return isPossible && hasPath(stepInto(type, step), rest);
     };
@@ -294,6 +306,25 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         },
         captured,
         getReachStep,
+        getCellStep,
+        listInnerArenas: (type: Type): Path[] => listInnerPlaces(type, (inner) => inner.kind === "arena").map(({ path }) => path),
+        // Every type that a value of the type leads to, itself included.
+        listReachedTypes: (type: Type): Type[] => {
+            const found = new Map<string, Type>();
+            const visit = (current: Type): void => {
+                if (found.has(formatType(current))) {
+                    return;
+                }
+                found.set(formatType(current), current);
+                listInnerSteps(current).forEach((step) => visit(stepInto(current, step)));
+                if (isPointer(current)) {
+                    visit(getPointedType(current));
+                }
+            };
+            visit(type);
+
+            return [...found.values()];
+        },
         // The key of a place in the state.
         toCell: (path: Path): string => formatPath(fold(captured.has(path[0] as string) ? [callerRoot, ...path] : path, "place")),
         foldName: (path: Path): Path => fold(path, "name"),
@@ -308,10 +339,11 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         // The places of recursive types inside a value of the type.
         listInnerNodes: (type: Type): TypedPath[] => listInnerPlaces(type, (inner) => isSameCycle(inner, inner, "all")),
         // Where a reference to the wanted type may point inside a value of the type. A closure in the value may own values
-        // that its type does not show.
+        // that its type does not show. For an arena, it is a cell that a function made.
         listInnerPlacesOfType: (type: Type, wanted: Type): Path[] => [
             ...listInnerPlaces(type, (inner) => isSameType(inner, wanted)).map(({ path }) => path),
             ...listInnerPlaces(type, (inner) => inner.kind === "function" && inner.owns).map(({ path }) => [...path, "own"]),
+            ...listInnerPlaces(type, (inner) => inner.kind === "arena").map(({ path }) => [...path, getCellStep("any", wanted)]),
         ],
     };
 }

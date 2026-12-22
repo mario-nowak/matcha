@@ -1,7 +1,7 @@
 import { intType, isSameType, substituteType, type Access, type Arrow, type Expression, type FunctionDeclaration, type Place, type Statement, type Type } from "../ast.ts";
 import { isMovingType, type Functions, type NameInfo, type Structures } from "../types.ts";
 import { findCapturedPlaces } from "../captures.ts";
-import { createPathTools, formatPath, getAccess, getFollowingStep, getPointedType, isOpaque, isPointer, isUnknown, leavesValue, parsePath, UnsupportedError, type Path, type PathTools, type PointerType, type TypedPath } from "./paths.ts";
+import { createPathTools, formatPath, getAccess, getFollowingStep, getPointedType, isOpaque, isPointer, isUnknown, leavesValue, parsePath, type Path, type PathTools, type PointerType, type TypedPath } from "./paths.ts";
 
 // The basic operations of the model. A statement becomes several of them, with a temporary such as `%3` for each value.
 export type Operation =
@@ -18,6 +18,8 @@ export type Operation =
     // - "assign": the old value is dropped.
     // - "add": the old values stay next to the new one, as in a list.
     | { kind: "store"; place: Path; from: Path; mode: "fill" | "assign" | "add" }
+    // The value in the temporary `from` goes into a new cell of the arena, and `into` gets a reference to the cell.
+    | { kind: "create"; into: Path; access: Access; arena: Path; cell: string; from: Path }
     // `into` now holds a complete new value that may own memory or a file.
     | { kind: "make"; into: Path }
     // The value in the temporary is freed or closed.
@@ -45,7 +47,8 @@ export type Operation =
 export type CallReference = { into: Path; names: Path[]; access: Access; sources: Path[]; copied: Path[] };
 // What a signature allows: the reference in `holder` may point into the places. `isNew`: no old target is allowed.
 // `isFromCaptures`: it may also point at everything that the captured names reach.
-export type SignaturePromise = { holder: Path; allowed: Path[]; isNew: boolean; isFromCaptures: boolean };
+// `isArena`: `holder` is an arena, and the promise counts for the references in its cells.
+export type SignaturePromise = { holder: Path; allowed: Path[]; isNew: boolean; isFromCaptures: boolean; isArena: boolean };
 
 export type Step = { operation: Operation; line: number; successors: number[] };
 type ClosureExpression = Extract<Expression, { kind: "closure" }>;
@@ -55,38 +58,6 @@ export type ClosureBody = { expression: ClosureExpression; captured: Set<string>
 // `names` holds the types of the names and of the temporaries. `closures`: the closures that the body creates.
 export type Graph = { closures: ClosureBody[]; steps: Step[]; entry: number; names: Map<string, NameInfo>; paths: PathTools };
 export type TypeInfo = { names: Map<string, NameInfo>; structures: Structures; functions: Functions };
-
-function requireSupportedType(type: Type, structures: Structures, visited = new Set<string>()): void {
-    switch (type.kind) {
-        case "int":
-        case "unit":
-        case "file":
-            return;
-        case "reference":
-        case "slice":
-            requireSupportedType(getPointedType(type), structures, visited);
-            return;
-        case "parameter":
-            return;
-        case "function":
-            [...type.parameters, type.result].forEach((part) => requireSupportedType(part, structures, visited));
-            return;
-        case "box":
-            requireSupportedType(type.target, structures, visited);
-            return;
-        case "list":
-            requireSupportedType(type.element, structures, visited);
-            return;
-        case "structure":
-            if (!visited.has(type.name)) {
-                visited.add(type.name);
-                structures.get(type.name)?.fields.forEach((field) => requireSupportedType(field.type, structures, visited));
-            }
-            return;
-        default:
-            throw new UnsupportedError(`type '${type.kind}'`);
-    }
-}
 
 // The places that an arrow names, as paths that start at the parameter. In an arrow, `.*` follows a reference or a slice,
 // and enters a box. At the end, on a structure, it means everything that the references in it reach, through any number
@@ -215,13 +186,6 @@ function listDeclaredNames(statements: Statement[]): string[] {
     });
 }
 
-function requireSupportedFunction(declaration: FunctionDeclaration, structures: Structures): void {
-    if (declaration.resultArrows.some((arrow) => arrow.fresh)) {
-        throw new UnsupportedError(`the arena function '${declaration.name}'`);
-    }
-    [...declaration.parameters.map((parameter) => parameter.type), declaration.resultType].forEach((type) => requireSupportedType(type, structures));
-}
-
 // Turns a program body, or the body of `declaration`, into a graph of basic operations.
 // The graph is built from the end to the start, so each step knows the steps after it.
 // `captured`: the names that the body captured, if it is the body of a closure.
@@ -273,10 +237,8 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
         if (!callee) {
             return listClosureCallOperations(expression, into);
         }
-        requireSupportedFunction(callee, types.structures);
         const typeArguments = expression.typeArguments ?? new Map<string, Type>();
         const getActualType = (type: Type): Type => substituteType(type, typeArguments);
-        [...typeArguments.values()].forEach((type) => requireSupportedType(type, types.structures));
         const temporaries = new Map(callee.parameters.map((parameter) => [parameter.name, createTemporary(getActualType(parameter.type))]));
         const getTemporary = (parameter: string): string => temporaries.get(parameter) as string;
         // The place that an argument such as `&cursor` was written with.
@@ -288,7 +250,17 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             }),
         );
         const toArgument = ([root, ...steps]: Path): Path => [getTemporary(root as string), ...steps];
-        const references = listSignatureReferences(callee, paths).flatMap(({ parameter, relative, type: declaredType, arrows }) => {
+        // What the function may have stored in cells that it made. The caller can reach such a cell through the result or
+        // through a stored reference, so only the types that these lead to matter.
+        const reachedTypes = [callee.resultType, ...callee.parameters.map((parameter) => parameter.type)].flatMap(paths.listReachedTypes);
+        const inCells = callee.parameters.flatMap((parameter) =>
+            parameter.type.kind !== "reference" || parameter.arrows.length === 0
+                ? []
+                : paths.listInnerArenas(parameter.type.target).flatMap((arena) =>
+                      reachedTypes.flatMap((type) => paths.listInnerReferences(type).map((inner) => ({ parameter: parameter.name, relative: [...arena, paths.getCellStep("any", getActualType(type)), ...inner.path], type: inner.type as PointerType, arrows: selectArrows(parameter.arrows, arena) }))),
+                  ),
+        );
+        const references = [...listSignatureReferences(callee, paths), ...inCells].flatMap(({ parameter, relative, type: declaredType, arrows }) => {
             const targets = arrows.flatMap((arrow) => expandArrow(arrow, callee, paths));
 
             // A value of `T` can hold several references, as the type shows that this call gives `T`.
@@ -329,7 +301,6 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
         const nameType = paths.getPathType([expression.callee]);
         const place = nameType.kind === "reference" ? [expression.callee, "*"] : [expression.callee];
         const closureType = paths.getPathType(place) as Extract<Type, { kind: "function" }>;
-        requireSupportedType(closureType, types.structures);
         // Through a write reference, the closure may write, even if its written type does not say so.
         const access: Access = closureType.writes || (nameType.kind === "reference" && nameType.access === "write") ? "write" : "read";
         const closure = createTemporary({ kind: "reference", access, target: closureType });
@@ -374,7 +345,6 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             const [root, ...steps] = parsePath(text) as [string, ...string[]];
             const place = steps.reduce((path: Path, step) => [...path, step === "*" && paths.getPathType(path).kind === "box" ? "box" : step], [root]);
             const type = paths.getPathType(place);
-            requireSupportedType(type, types.structures);
 
             return { place, mode, type };
         });
@@ -401,7 +371,6 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             case "place": {
                 const place = toPath(expression.place);
                 const type = paths.getPathType(place);
-                requireSupportedType(type, types.structures);
 
                 return [...listIndexOperations(expression.place), { kind: isMovingType(type, types.structures) ? "move" : "copy", into, place }];
             }
@@ -438,7 +407,14 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             case "try":
                 return [...listCallOperations(expression.call, into), { kind: "attempt" }, { kind: "make", into }];
             case "open":
+            case "arena":
                 return [{ kind: "make", into }];
+            case "create": {
+                const type = (paths.getPathType(into) as PointerType & { kind: "reference" }).target;
+                const from = [createTemporary(type)];
+
+                return [...listOperations(expression.value, from), ...listIndexOperations(expression.arena), { kind: "create", into, access: expression.access, arena: toPath(expression.arena), cell: paths.getCellStep(String(expression.id), type), from }];
+            }
             case "size": {
                 const place = toPath(expression.place);
 
@@ -446,8 +422,6 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             }
             case "closure":
                 return listClosureOperations(expression, into);
-            default:
-                throw new UnsupportedError(`expression '${expression.kind}'`);
         }
     };
 
@@ -464,6 +438,8 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                     return [operation.from[0], operation.place[0]];
                 case "release":
                     return [operation.from[0]];
+                case "create":
+                    return [operation.into[0], operation.from[0]];
                 default:
                     return "into" in operation ? [operation.into[0]] : [];
             }
@@ -500,15 +476,24 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
     const buildExit = (kind: "normal" | "error", frames: Frame[], line: number, result: string | null): number =>
         frames.reduce((next, frame) => buildBlockEnd(kind, frame, line, next), declaration ? addStep({ kind: "leave", result, promises: listPromises(result) }, line, []) : addStep({ kind: "junction" }, line, []));
 
-    const listPromises = (result: string | null): SignaturePromise[] =>
-        listSignatureReferences(declaration as FunctionDeclaration, paths)
+    const listPromises = (result: string | null): SignaturePromise[] => {
+        const signature = declaration as FunctionDeclaration;
+        const listAllowed = (arrows: Arrow[]): Path[] => arrows.flatMap((arrow) => expandArrow(arrow, signature, paths)).map((place) => place.path);
+        const references = listSignatureReferences(signature, paths)
             .filter(({ parameter }) => parameter !== null || result !== null)
             .map(({ parameter, relative, arrows }) => ({
                 holder: parameter === null ? [result as string, ...relative] : [parameter, "*", ...relative],
-                allowed: arrows.flatMap((arrow) => expandArrow(arrow, declaration as FunctionDeclaration, paths)).map((place) => place.path),
+                allowed: listAllowed(arrows),
                 isNew: parameter === null,
                 isFromCaptures: parameter === null && captured !== undefined,
+                isArena: false,
             }));
+        const arenas = signature.parameters.flatMap((parameter) =>
+            parameter.type.kind === "reference" ? paths.listInnerArenas(parameter.type.target).map((arena) => ({ holder: [parameter.name, "*", ...arena], allowed: listAllowed(selectArrows(parameter.arrows, arena)), isNew: false, isFromCaptures: false, isArena: true })) : [],
+        );
+
+        return [...references, ...arenas];
+    };
 
     // `outer`: the blocks around this one. `first`: names that the block has before its first statement.
     // `buildEnd` builds the normal end of the block.
@@ -541,7 +526,6 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
         switch (statement.kind) {
             case "declare": {
                 const { type } = types.names.get(statement.name) as NameInfo;
-                requireSupportedType(type, types.structures);
                 const from = [createTemporary(type)];
 
                 return addOperations([...listOperations(statement.value, from), { kind: "store", place: [statement.name], from, mode: "fill" }], statement.line, next, frames);
@@ -563,7 +547,6 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             case "for": {
                 const hidden = `__for${statement.id}`;
                 const iterableType = paths.getPathType([hidden]);
-                requireSupportedType(iterableType, types.structures);
                 const from = [createTemporary(iterableType)];
                 const element = [createTemporary(paths.getPathType([statement.binding]))];
                 const bind: Operation = statement.drain
@@ -600,7 +583,6 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                 const place = toPath(statement.place);
                 const arms = statement.arms.map((arm) => {
                     const bindingType = paths.getPathType([arm.binding]);
-                    requireSupportedType(bindingType, types.structures);
                     const from = [createTemporary(bindingType)];
                     const body = buildBlock(arm.body, arm.endLine, next, frames, [arm.binding]);
 
@@ -616,8 +598,8 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             case "free":
             case "close":
                 return buildRelease(statement, next);
-            default:
-                throw new UnsupportedError(`statement '${statement.kind}'`);
+            case "defer":
+                throw new Error("internal: a `defer` belongs to the end of its block");
         }
     };
 
@@ -627,7 +609,6 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
 
         return { entry, steps, names, paths, closures };
     }
-    requireSupportedFunction(declaration, types.structures);
     const entry = buildScope(body, [], declaration.parameters.map((parameter) => parameter.name), (frame) => buildReturn(declaration.result, declaration.result ? declaration.resultLine : declaration.endLine, [frame]));
 
     return { entry, steps, names, paths, closures };

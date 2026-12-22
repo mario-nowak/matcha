@@ -1,19 +1,18 @@
 import { formatType, type Access, type FunctionDeclaration, type Program, type Statement, type Type } from "../ast.ts";
 import { checkTypes, mustConsume, type NameInfo } from "../types.ts";
 import { buildOperations, type CallReference, type ClosureBody, type Graph, type Operation, type Step } from "./operations.ts";
-import { callerRoot, formatPath, getAccess, getFollowingStep, getPointedType, isBehind, isFollowing, isOpaque, isUnknown, isSinglePlace, leavesValue, mayTouch, parsePath, type Path, type PathTools, type PointerType } from "./paths.ts";
+import { callerRoot, formatPath, getAccess, getFollowingStep, getPointedType, isBehind, isCellStep, isFollowing, isOpaque, isPointer, isUnknown, isSinglePlace, leavesValue, mayTouch, parsePath, type Path, type PathTools, type PointerType } from "./paths.ts";
 
 // The checker for the model in docs/feature-designs/value-semantics/path-model.md.
-// It covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions, recursive
-// types, closures, generic functions, explicit frees and errors. Other programs throw an `UnsupportedError`.
+// It covers the whole language of the prototype.
 
 // The general rule that a program breaks.
 export type Law = "types" | "L1 exclusive writer" | "L2 stable reader" | "L3 no dangling" | "L4 write permission" | "L5 one owner" | "L6 honest signature" | "L7 nothing forgotten";
 export type Verdict = { accepted: true } | { accepted: false; law: Law; line: number; message: string };
 
 // A lock on a place under one of its names, for as long as a reference that carries it is in use.
-// `step` is the operation that made it.
-type Lock = { access: Access; place: Path; step: number };
+// `step` is the operation that made it. `isPermanent`: the name never gets outdated.
+type Lock = { access: Access; place: Path; step: number; isPermanent?: boolean };
 // What the checker knows about a reference: where it may point, and the locks it carries. After `val w = &x;`, the
 // reference `&w.*` points at `x` and carries two locks, because its target has two names: `w.*` and `x`.
 type Reference = { targets: Set<string>; locks: Set<Lock> };
@@ -87,12 +86,34 @@ const toHolder = (cell: string): string => cell.replace(/\.own$/, "");
 
 const isTemporary = ([root]: Path): boolean => (root as string).startsWith("%");
 
+const isCurrent = (state: State, lock: Lock): boolean => lock.isPermanent === true || state.current.has(lock);
+
+// The reference that a place holds. In a cell that a function made, a reference may also point into the same arena,
+// because the function may have linked its cells. The signature does not say so, but the caller must count on it.
+function getReference(state: State, cell: string, paths: PathTools): Reference | undefined {
+    const stored = state.references.get(toHolder(cell));
+    const path = parsePath(cell);
+    const position = path.reduce((last, step, index) => (step.startsWith("#any:") ? index : last), -1);
+    const type = position < 0 ? null : paths.getPathType(path);
+    if (type === null || !isPointer(type)) {
+        return stored;
+    }
+    const arena = path.slice(0, position);
+    const target = isOpaque(type) ? arena : [...arena, paths.getCellStep("any", getPointedType(type))];
+    const lock: Lock = linkLocks.get(`${getAccess(type)} ${formatPath(target)}`) ?? { access: getAccess(type), place: target, step: entryStep, isPermanent: true };
+    linkLocks.set(`${getAccess(type)} ${formatPath(target)}`, lock);
+    const link: Reference = { targets: new Set([formatPath(target)]), locks: new Set([lock]) };
+
+    return stored ? mergeReferences([stored, link]) : link;
+}
+const linkLocks = new Map<string, Lock>();
+
 // The references inside the places, by their path inside the place. All places hold a value of the type.
 function readReferences(state: State, cells: Iterable<string>, type: Type, paths: PathTools): Map<string, Reference> {
     const value = new Map<string, Reference>();
     for (const cell of cells) {
         for (const inner of paths.listInnerReferences(type)) {
-            const reference = state.references.get(toHolder(paths.toCell([...parsePath(cell), ...inner.path])));
+            const reference = getReference(state, paths.toCell([...parsePath(cell), ...inner.path]), paths);
             if (reference) {
                 addReference(value, formatPath(inner.path), reference);
             }
@@ -145,7 +166,7 @@ function resolvePath(state: State, path: Path, paths: PathTools): { cells: Set<s
         } else if (step.startsWith("~*")) {
             cells = followFold(state, cells, step, rest, routes, paths);
         } else {
-            const references = [...cells].flatMap((cell) => state.references.get(toHolder(cell)) ?? []);
+            const references = [...cells].flatMap((cell) => getReference(state, cell, paths) ?? []);
             routes.push(...references.map((reference) => ({ reference, rest })));
             cells = new Set(references.flatMap((reference) => [...reference.targets]));
         }
@@ -216,7 +237,7 @@ function createReference(state: State, access: Access, path: Path, step: number,
             const lock = getLock(table, step, access, rest.length === 0 ? parentLock.place : paths.foldName([...parentLock.place, ...rest]));
             locks.add(lock);
             // A name that starts with an old name is an old name too.
-            if (state.current.has(parentLock)) {
+            if (isCurrent(state, parentLock)) {
                 state.current.add(lock);
             }
         }
@@ -243,7 +264,7 @@ function listReached(state: State, cells: Iterable<string>, paths: PathTools): M
         const type = paths.getPathType(parsePath(cell));
         const holders = isUnknown(type) ? [cell] : paths.listInnerReferences(type).map((inner) => paths.toCell([...parsePath(cell), ...inner.path]));
         for (const holder of holders.map(toHolder)) {
-            const reference = state.references.get(holder);
+            const reference = getReference(state, holder, paths);
             if (reference) {
                 found.set(holder, reference);
                 pending.push(...reference.targets);
@@ -259,7 +280,7 @@ function listReached(state: State, cells: Iterable<string>, paths: PathTools): M
 const createCallReference = (state: State, { access, sources, copied }: CallReference, step: number, table: LockTable, paths: PathTools): Reference =>
     mergeReferences([
         ...sources.map((source) => createReference(state, access, source, step, table, paths)),
-        ...copied.flatMap((holder) => [...resolvePath(state, holder, paths).cells].flatMap((cell) => state.references.get(toHolder(cell)) ?? [])),
+        ...copied.flatMap((holder) => [...resolvePath(state, holder, paths).cells].flatMap((cell) => getReference(state, cell, paths) ?? [])),
     ]);
 
 // A closure that writes may move references between places that its body sees as one fold. The type does not show which
@@ -287,7 +308,7 @@ function mixBehindClosures(state: State, cells: Iterable<string>, paths: PathToo
                 }
             }
             for (const inner of paths.listInnerReferences(type)) {
-                pending.push(...(state.references.get(toHolder(paths.toCell([...parsePath(place), ...inner.path])))?.targets ?? []));
+                pending.push(...(getReference(state, paths.toCell([...parsePath(place), ...inner.path]), paths)?.targets ?? []));
             }
         }
     }
@@ -362,6 +383,15 @@ function applyOperation(before: State, operation: Operation, step: number, table
         case "make":
             noteOwner(operation.into);
             break;
+        case "create": {
+            const source = formatPath(operation.from);
+            const place = [...operation.arena, operation.cell];
+            const value = readReferences(state, [source], paths.getPathType(operation.from), paths);
+            removeReferences(state, source);
+            writeReferences(state, resolvePath(state, place, paths).cells, value, paths);
+            writeReferences(state, new Set([paths.toCell(operation.into)]), new Map([["", createReference(state, operation.access, place, step, table, paths)]]), paths);
+            break;
+        }
         case "release":
             removeReferences(state, formatPath(operation.from));
             state.owing.delete(operation.from[0] as string);
@@ -495,6 +525,11 @@ function listUses(operation: Operation, paths: PathTools): string[] {
     if (operation.kind === "release") {
         return [formatPath(operation.from)];
     }
+    if (operation.kind === "create") {
+        const arenaHolder = getHolder(operation.arena, paths);
+
+        return [formatPath(operation.from), ...(arenaHolder === null ? [] : [arenaHolder])];
+    }
     if (operation.kind === "call") {
         return operation.arguments;
     }
@@ -571,7 +606,7 @@ function listActiveLocks(state: State, used: Set<string>, paths: PathTools): Loc
         }
         reached.add(place);
         for (const cell of listInside(place)) {
-            const reference = state.references.get(cell);
+            const reference = getReference(state, cell, paths);
             if (reference) {
                 pending.push(...reference.targets);
                 addAll(active, reference.locks);
@@ -579,7 +614,7 @@ function listActiveLocks(state: State, used: Set<string>, paths: PathTools): Loc
         }
     }
 
-    return [...active].filter((lock) => state.current.has(lock));
+    return [...active].filter((lock) => isCurrent(state, lock));
 }
 
 // Whether every reference on the way can write.
@@ -608,15 +643,34 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
             promisedByHolder.set(holder, new Set());
         }
     }
+    // A reference in a cell may always point into the same arena.
+    const promisedByArena = new Map<string, Set<string>>();
+    const getArena = (holder: string): string | null => {
+        const position = parsePath(holder).findIndex(isCellStep);
+
+        return position < 0 ? null : formatPath(parsePath(holder).slice(0, position));
+    };
     const capturedPlaces = [...paths.captured].map((name) => paths.toCell([name]));
     const fromCaptures = new Set<string>();
-    for (const { holder, allowed, isNew, isFromCaptures } of operation.promises) {
+    for (const { holder, allowed, isNew, isFromCaptures, isArena } of operation.promises) {
+        if (isArena) {
+            for (const arena of resolvePath(entryState, holder, paths).cells) {
+                promisedByArena.set(arena, new Set([...(promisedByArena.get(arena) ?? []), ...allowed.flatMap((path) => [...resolvePath(entryState, path, paths).cells])]));
+            }
+            continue;
+        }
         if (isFromCaptures) {
             fromCaptures.add(paths.toCell(holder));
         }
         const places = allowed.flatMap((path) => [...resolvePath(entryState, path, paths).cells]);
         for (const cell of isNew ? [paths.toCell(holder)] : resolvePath(entryState, holder, paths).cells) {
             promisedByHolder.set(cell, new Set([...(promisedByHolder.get(cell) ?? []), ...places]));
+        }
+    }
+    for (const holder of state.references.keys()) {
+        const arena = isInside(holder, callerRoot) ? getArena(holder) : null;
+        if (arena !== null) {
+            promisedByHolder.set(holder, new Set([arena, ...(promisedByArena.get(arena) ?? [])]));
         }
     }
     const reject = (place: string, problem: string): never => {
@@ -643,7 +697,7 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
         }
         const unannounced = [...known].filter((place) => !isIn(place, promised));
         const isForeign = (lock: Lock): boolean => {
-            if (!state.current.has(lock) || lock.place[0] !== callerRoot || original?.locks.has(lock) || isIn(paths.toCell(lock.place), promised)) {
+            if (!isCurrent(state, lock) || lock.place[0] !== callerRoot || original?.locks.has(lock) || isIn(paths.toCell(lock.place), promised)) {
                 return false;
             }
             if (lock.step !== entryStep && canWriteThrough(lock.place, paths)) {
@@ -668,7 +722,9 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
     // L1 and L2. `reach`: "place" covers only the memory of the place. "behind" also covers everything behind its references.
     const checkAccess = (place: Path, access: Access, reach: "place" | "behind"): void => {
         for (const lock of active) {
-            if (!mayTouch(lock.place, place, reach) || (lock.access === "read" && access === "read")) {
+            // A read of an arena reaches none of its cells.
+            const isInCell = lock.place.slice(place.length).some(isCellStep) && !place.some(isCellStep);
+            if (!mayTouch(lock.place, place, reach) || (access === "read" && (lock.access === "read" || isInCell))) {
                 continue;
             }
             const law: Law = lock.access === "write" ? "L1 exclusive writer" : "L2 stable reader";
@@ -693,6 +749,14 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
         if (forgotten !== undefined) {
             forget(forgotten, graph.paths.getPathType([forgotten]), "it ends here");
         }
+
+        return;
+    }
+    if (operation.kind === "create") {
+        if (state.moved.has(operation.arena[0] as string)) {
+            throw new Rejection("L5 one owner", line, `'${operation.arena[0]}' may have been moved and is used again`);
+        }
+        checkAccess(operation.arena, "read", "place");
 
         return;
     }

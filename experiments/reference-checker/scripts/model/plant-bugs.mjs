@@ -22,7 +22,7 @@ const bugs = [
     ["a fold gives no direct names", "checker", "                    routes.push({ reference, rest: [...inner, ...rest] });\n", ""],
     ["arrows are not folded", "operations", 'const fold = (path: Path): Path => paths.foldSteps(parameter.type, path, "place");\n    const reached', 'const fold = (path: Path): Path => (path.length > 6 ? paths.foldSteps(parameter.type, path, "place") : path);\n    const reached'],
     ["a folded lock touches nothing else", "paths", "placeRest.length > 0 && !isFold(lockedRest[0] as string) && !isFold(placeRest[0] as string)", "placeRest.length > 0"],
-    ["a fold counts as one place", "paths", ' || step === "own" || isFold(step))', ' || step === "own")'],
+    ["a fold counts as one place", "paths", " || isCellStep(step) || isFold(step))", " || isCellStep(step))"],
     ["an element counts as one place", "paths", '=> step === "_" || step === "[_]" || step === "?"', '=> step === "?"'],
     ["references behind a used one are not in use", "checker", "                pending.push(...reference.targets);\n                addAll(active", "                addAll(active"],
     ["closure: a result does not point into the closure", "operations", 'sources: [reached, ...(closureType.owns ? [[closure, "*", "own"]] : [])],', "sources: [reached],"],
@@ -46,6 +46,12 @@ const bugs = [
     ["free: an exit forgets the hidden list of a loop", "operations", "[...frames, { names: [hidden], deferred: [] }], [statement.binding]);", "frames, [statement.binding]);"],
     ["free: an exit leaves only the inner block", "operations", "frames.reduce((next, frame) => buildBlockEnd(kind, frame, line, next),", "frames.slice(-1).reduce((next, frame) => buildBlockEnd(kind, frame, line, next),"],
     ["free: a released value can still be used", "checker", "state.moved.add(operation.place[0] as string);", "state.moved.delete(operation.place[0] as string);"],
+    ["arena: a write to the arena leaves its cells alone", "checker", '(access === "read" && (lock.access === "read" || isInCell))', '(isInCell || (access === "read" && lock.access === "read"))'],
+    ["arena: nobody asks what a function stored in its cells", "operations", "const references = [...listSignatureReferences(callee, paths), ...inCells]", "const references = [...listSignatureReferences(callee, paths)]"],
+    ["arena: a function never links its cells", "checker", "return stored ? mergeReferences([stored, link]) : link;", "return stored;"],
+    ["arena: all cells of one create are one place", "paths", ' || step === "own" || isCellStep(step) ||', ' || step === "own" ||'],
+    ["arena: a function may store anything in its cells", "checker", "promisedByHolder.set(holder, new Set([arena, ...(promisedByArena.get(arena) ?? [])]));", ""],
+    ["arena: a new cell forgets its references", "checker", "writeReferences(state, resolvePath(state, place, paths).cells, value, paths);", ""],
 ].filter(([name]) => name.includes(namePart));
 
 const folder = mkdtempSync(join(tmpdir(), "planted-"));
