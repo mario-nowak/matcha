@@ -11,8 +11,11 @@ export type CheckResult = { accepted: true } | { accepted: false; rule: Rule; li
 // call result, a closure, and a borrow in the code (`&keeper.*.count`, `items`, `match` and `for` bindings).
 type LoanKind = "shared" | "unique" | "keep";
 type Loan = { kind: LoanKind; cell: string };
-// A name that holds a reference: where it may point, the loans it holds, and the holders it was reached through.
-type Holder = { targets: Set<string>; loans: Loan[]; parents: Set<string> };
+// A name that holds a reference: where it may point, and the loans it holds.
+// `parents`: every holder that the reference may have been reached through, directly or not, on some path.
+// `permits`: the holders whose loans an access through the reference never breaks, on every path (R58).
+// The first is a possible fact, so a merge unites it. The second is a guarantee, so a merge keeps what holds on both sides.
+type Holder = { targets: Set<string>; loans: Loan[]; parents: Set<string>; permits: Set<string> };
 // The state before a node, merged over every path that reaches it. Holders are never removed: a freed or moved
 // holder is simply never in use again, and keeping it lets the first pass record reads that the second pass rejects.
 // `owners`: the names that may still own a value that must be consumed (R37), on some path.
@@ -82,7 +85,7 @@ function isReplacedBy(path: string, definedPath: string | null): boolean {
 // a summary that is a prefix of the path, such as `tree.Branch.box**` for `tree.Branch.box**.left`. `route` is the way
 // from the path to the summary again, such as `Branch.box**`. The value at the path holds every value of the summary.
 type Reentry = { summary: string; route: string };
-type PathTools = { normalizePath: (path: string) => string; listReentries: (path: string) => Reentry[]; getPathType: (path: string) => Type };
+type PathTools = { normalizePath: (path: string) => string; listReentries: (path: string) => Reentry[]; getPathType: (path: string) => Type; overlaps: Overlaps };
 
 const pathTools = new WeakMap<Map<string, NameInfo>, PathTools>();
 
@@ -144,7 +147,10 @@ function getPathTools(environment: Pick<Environment, "names" | "structures" | "a
 
         return result;
     };
-    const tools = { normalizePath, listReentries, getPathType };
+    // R12, R54: a summary overlaps every place inside it, so a path whose value holds the summary again overlaps it all.
+    const overlaps = (left: string, right: string): boolean =>
+        isOverlapping(left, right) || listReentries(left).some((reentry) => isWithin(right, reentry.summary)) || listReentries(right).some((reentry) => isWithin(left, reentry.summary));
+    const tools = { normalizePath, listReentries, getPathType, overlaps };
     pathTools.set(names, tools);
 
     return tools;
@@ -408,14 +414,46 @@ function findLastLine(statements: Statement[]): number {
 }
 
 function cloneHolder(holder: Holder): Holder {
-    return { targets: new Set(holder.targets), loans: holder.loans.map((loan) => ({ ...loan })), parents: new Set(holder.parents) };
+    return { targets: new Set(holder.targets), loans: holder.loans.map((loan) => ({ ...loan })), parents: new Set(holder.parents), permits: new Set(holder.permits) };
+}
+
+// The places that a reference may access: its targets, and the places it locks.
+function listAccessibleCells(holder: Holder): Set<string> {
+    return new Set([...holder.targets, ...holder.loans.filter((loan) => loan.kind !== "keep").map((loan) => loan.cell)]);
+}
+
+type Overlaps = (left: string, right: string) => boolean;
+
+function isAnyOverlapping(left: Iterable<string>, right: Iterable<string>, overlaps: Overlaps): boolean {
+    const others = [...right];
+
+    return [...left].some((cell) => others.some((other) => overlaps(cell, other)));
+}
+
+// One possible origin of a reference: the places it may access, what it permits, and the holders at that point.
+type Alternative = { cells: Set<string>; permits: Set<string>; holders: Map<string, Holder> };
+
+// R58: the reference comes from one of the alternatives, and the checker does not know which one. So it permits a holder
+// only if every alternative does. An alternative that shares no place with the holder cannot break the holder's loans.
+function mergePermits(alternatives: Alternative[], overlaps: Overlaps): Set<string> {
+    const candidates = new Set(alternatives.flatMap((alternative) => [...alternative.permits]));
+    const isPermittedBy = (alternative: Alternative, name: string): boolean => {
+        if (alternative.permits.has(name)) {
+            return true;
+        }
+        const holder = alternative.holders.get(name);
+
+        return !holder || !isAnyOverlapping(alternative.cells, listAccessibleCells(holder), overlaps);
+    };
+
+    return new Set([...candidates].filter((name) => alternatives.every((alternative) => isPermittedBy(alternative, name))));
 }
 
 function cloneState(state: State): State {
     return { holders: new Map([...state.holders].map(([name, holder]) => [name, cloneHolder(holder)])), consumed: new Set(state.consumed), owners: new Set(state.owners) };
 }
 
-function mergeHolders(left: Holder, right: Holder): Holder {
+function mergeHolders(left: Holder, right: Holder, overlaps: Overlaps, leftHolders: Map<string, Holder>, rightHolders: Map<string, Holder>): Holder {
     const loans = [...left.loans];
     for (const loan of right.loans) {
         if (!loans.some((existing) => existing.kind === loan.kind && existing.cell === loan.cell)) {
@@ -423,15 +461,23 @@ function mergeHolders(left: Holder, right: Holder): Holder {
         }
     }
 
-    return { targets: new Set([...left.targets, ...right.targets]), loans, parents: new Set([...left.parents, ...right.parents]) };
+    const permits = mergePermits(
+        [
+            { cells: listAccessibleCells(left), permits: left.permits, holders: leftHolders },
+            { cells: listAccessibleCells(right), permits: right.permits, holders: rightHolders },
+        ],
+        overlaps,
+    );
+
+    return { targets: new Set([...left.targets, ...right.targets]), loans, parents: new Set([...left.parents, ...right.parents]), permits };
 }
 
-function mergeStates(left: State, right: State): State {
+function mergeStates(left: State, right: State, overlaps: Overlaps): State {
     const holders = new Map<string, Holder>();
     for (const name of new Set([...left.holders.keys(), ...right.holders.keys()])) {
         const leftHolder = left.holders.get(name);
         const rightHolder = right.holders.get(name);
-        holders.set(name, leftHolder && rightHolder ? mergeHolders(leftHolder, rightHolder) : cloneHolder((leftHolder ?? rightHolder) as Holder));
+        holders.set(name, leftHolder && rightHolder ? mergeHolders(leftHolder, rightHolder, overlaps, left.holders, right.holders) : cloneHolder((leftHolder ?? rightHolder) as Holder));
     }
 
     return { holders, consumed: new Set([...left.consumed, ...right.consumed]), owners: new Set([...left.owners, ...right.owners]) };
@@ -443,7 +489,7 @@ function describeState(state: State): string {
         .map(([name, holder]) => {
             const loans = holder.loans.map((loan) => `${loan.kind}:${loan.cell}`).sort();
 
-            return `${name}>${[...holder.targets].sort().join(",")}|${loans.join(",")}|${[...holder.parents].sort().join(",")}`;
+            return `${name}>${[...holder.targets].sort().join(",")}|${loans.join(",")}|${[...holder.parents].sort().join(",")}|${[...holder.permits].sort().join(",")}`;
         });
 
     return `${holders.join(";")}#${[...state.consumed].sort().join(",")}#${[...state.owners].sort().join(",")}`;
@@ -472,7 +518,7 @@ function getDefinedPath(node: Node): string | null {
 // the node reads in evaluation order, and "check" applies the rules.
 function executeNode(environment: Environment, node: Node, inState: State, mode: Mode, recordedUses: string[], context: CheckContext | null): State {
     const { names, structures, functions, arenaSites, explicitFrees } = environment;
-    const { normalizePath, listReentries } = getPathTools(environment);
+    const { normalizePath, listReentries, overlaps } = getPathTools(environment);
     const state = cloneState(inState);
     const isOwnerType = (type: Type): boolean => mustConsume(type, structures, explicitFrees);
     const isChecking = mode === "check";
@@ -511,9 +557,6 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     // R54: a value at a path inside an inline summary holds every value of that summary too.
     const isInsideValue = (key: string, path: string): boolean => isWithinInline(key, path) || listReentries(path).some((reentry) => isWithinInline(key, reentry.summary));
     const listHoldersWithin = (path: string): string[] => [...state.holders.keys()].filter((key) => isInsideValue(key, path));
-    // R12, R54: a summary overlaps every place inside it, so a path whose value holds the summary again overlaps it all.
-    const overlaps = (left: string, right: string): boolean =>
-        isOverlapping(left, right) || listReentries(left).some((reentry) => isWithin(right, reentry.summary)) || listReentries(right).some((reentry) => isWithin(left, reentry.summary));
     if (isChecking) {
         inUse = computeNamesInUse();
     }
@@ -547,31 +590,19 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         }
     };
 
-    const collectAncestors = (holderNames: Set<string>): Set<string> => {
-        const ancestors = new Set<string>();
-        const pending = [...holderNames].flatMap((name) => [...(state.holders.get(name)?.parents ?? [])]);
-        while (pending.length > 0) {
-            const parent = pending.pop() as string;
-            if (!ancestors.has(parent)) {
-                ancestors.add(parent);
-                pending.push(...(state.holders.get(parent)?.parents ?? []));
-            }
-        }
-
-        return ancestors;
-    };
-
-    // R57: the holders that an access through `via` is exempt from: `via` itself, and every holder it was reached through.
-    // A holder can get a new value while a reference reached through it is in use (R52, R57). Its new value can come from
-    // that reference, as in `keeper = &held.*` after `held = &keeper.*`, and on another path the link can run the other way.
-    // So a holder that may have been reached through `via` is never exempt, even if `via` may also have been reached
-    // through it: on some path the access goes around a reference derived from `via`.
+    // R58: the holders that an access through `via` is exempt from: `via` itself, and every holder that `via` permits.
+    // A reference that is made through `via` permits the same holders: the access that makes it was checked against all others.
     const collectExempt = (via: Set<string>): Set<string> => {
-        const isDerivedFromVia = (name: string): boolean => !via.has(name) && [...collectAncestors(new Set([name]))].some((ancestor) => via.has(ancestor));
-        const ancestors = [...collectAncestors(via)].filter((name) => !isDerivedFromVia(name));
+        const alternatives = [...via].map((name): Alternative => {
+            const holder = state.holders.get(name);
 
-        return new Set([...via, ...ancestors, ...[...via].flatMap(listArenaSources)]);
+            return { cells: holder ? listAccessibleCells(holder) : new Set(), permits: holder?.permits ?? new Set(), holders: state.holders };
+        });
+
+        return new Set([...via, ...mergePermits(alternatives, overlaps), ...[...via].flatMap(listArenaSources)]);
     };
+
+    const collectParents = (holderNames: string[]): Set<string> => new Set(holderNames.flatMap((name) => [name, ...(state.holders.get(name)?.parents ?? [])]));
 
     // R8, R9, R12: an access conflicts with a loan on the same cell held by another holder that is in use.
     // The accessing holders and every holder they were reached through are exempt (see `collectExempt`).
@@ -852,9 +883,50 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         return targets;
     };
 
+    const mergeInState = (left: Holder, right: Holder): Holder => mergeHolders(left, right, overlaps, state.holders, state.holders);
+
+    // R58: the holders at `keys` get new references. A permission names a holder with its old reference, so it ends here,
+    // unless the new reference shares no place with the holder that has the permission.
+    const endPermits = (stored: Value): void => {
+        for (const [key, added] of stored) {
+            const cells = listAccessibleCells(added);
+            for (const holder of state.holders.values()) {
+                if (holder.permits.has(key) && isAnyOverlapping(listAccessibleCells(holder), cells, overlaps)) {
+                    holder.permits.delete(key);
+                }
+            }
+        }
+    };
+
+    // R59: a place that stands for many values cannot hold two write references where one was reached through the other.
+    // The checker sees one holder, so it could not tell an access through the first from an access through the second.
+    const checkSummaryStore = (key: string, added: Holder): void => {
+        for (const other of [key, ...listArenaSources(key)]) {
+            const existing = state.holders.get(other);
+            if (!isChecking || !existing || !added.parents.has(other)) {
+                continue;
+            }
+            const addsWriter = added.loans.some((loan) => loan.kind === "unique" && isAnyOverlapping([loan.cell], listAccessibleCells(existing), overlaps));
+            const hasWriter = existing.loans.some((loan) => loan.kind === "unique" && isAnyOverlapping([loan.cell], listAccessibleCells(added), overlaps));
+            if (addsWriter || hasWriter) {
+                reject("R9", `the new reference in '${key}' was reached through a write reference in '${other}', and the checker cannot tell the two apart`);
+            }
+        }
+    };
+
+    // Adds the references of a value to places that keep their old references too.
+    const addToHolders = (stored: Value): void => {
+        for (const [key, holder] of stored) {
+            const existing = state.holders.get(key);
+            const added = cloneHolder(holder);
+            added.permits.delete(key);
+            state.holders.set(key, existing ? mergeInState(existing, added) : added);
+        }
+    };
+
     const mergeIntoValue = (value: Value, path: string, holder: Holder): void => {
         const existing = value.get(path);
-        value.set(path, existing ? mergeHolders(existing, holder) : cloneHolder(holder));
+        value.set(path, existing ? mergeInState(existing, holder) : cloneHolder(holder));
     };
 
     const readValue = (cells: Set<string>): Value => {
@@ -904,7 +976,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             const targets = collectArenaTargets(cell, arena);
             for (const relative of listReferencePaths(type, structures)) {
                 const kind = getAccessAt(type, relative);
-                mergeIntoValue(value, relative, { targets: new Set(targets), loans: [...targets].map((target) => ({ kind, cell: target })), parents: new Set() });
+                mergeIntoValue(value, relative, { targets: new Set(targets), loans: [...targets].map((target) => ({ kind, cell: target })), parents: new Set(), permits: new Set() });
             }
         }
 
@@ -919,20 +991,34 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const isSummary = (cell: string): boolean =>
             cell.split(".").some((segment) => segment === "_" || isSummarySegment(segment)) || findEnclosingArena(cell) !== null || (getPathType(cell).kind === "arena" && storedType !== undefined && storedType.kind !== "arena");
         const isStrong = cells.size === 1 && ![...cells].some(isSummary);
-        for (const cell of cells) {
-            if (isStrong) {
-                for (const key of listHoldersWithin(cell)) {
-                    state.holders.delete(key);
-                }
-            }
+        const storedByCell = [...cells].map((cell) => {
             // Several paths of the value can end in the same summary. Their references merge there.
             const stored: Value = new Map();
             for (const [relative, holder] of value) {
                 mergeIntoValue(stored, normalizePath(relative === "" ? cell : `${cell}.${relative}`), holder);
             }
+
+            return { cell, stored };
+        });
+        for (const { cell, stored } of storedByCell) {
             for (const [key, holder] of stored) {
-                const existing = state.holders.get(key);
-                state.holders.set(key, isStrong || !existing ? cloneHolder(holder) : mergeHolders(existing, holder));
+                if (isSummary(cell) || isSummary(key)) {
+                    checkSummaryStore(key, holder);
+                }
+            }
+            endPermits(stored);
+        }
+        for (const { cell, stored } of storedByCell) {
+            if (!isStrong) {
+                addToHolders(stored);
+                continue;
+            }
+            const replaced = new Set([...listHoldersWithin(cell), ...stored.keys()]);
+            replaced.forEach((key) => state.holders.delete(key));
+            for (const [key, holder] of stored) {
+                const added = cloneHolder(holder);
+                replaced.forEach((name) => added.permits.delete(name));
+                state.holders.set(key, added);
             }
         }
     };
@@ -998,7 +1084,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 const kind: LoanKind = accessMode === "write" ? "unique" : "shared";
                 const loans: Loan[] = [...[...resolved.cells].map((cell) => ({ kind, cell })), ...resolved.holders.map((cell) => ({ kind: "keep" as const, cell }))];
 
-                return new Map([["", { targets: new Set(resolved.cells), loans, parents: new Set(resolved.holders) }]]);
+                return new Map([["", { targets: new Set(resolved.cells), loans, parents: collectParents(resolved.holders), permits: collectExempt(resolved.via) }]]);
             }
             case "call":
                 return evaluateCall(expression);
@@ -1078,7 +1164,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 const kind: LoanKind = accessMode === "write" ? "unique" : "shared";
                 const loans: Loan[] = [...[...elements].map((cell) => ({ kind, cell })), ...resolved.holders.map((cell) => ({ kind: "keep" as const, cell }))];
 
-                return new Map([["", { targets: elements, loans, parents: new Set(resolved.holders) }]]);
+                return new Map([["", { targets: elements, loans, parents: collectParents(resolved.holders), permits: collectExempt(resolved.via) }]]);
             }
         }
     };
@@ -1131,7 +1217,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         // The path to the arena is only read, so the result keeps the references on it in use without writing them.
         const loans: Loan[] = [...[...places].map((cell) => ({ kind, cell })), ...resolved.holders.map((cell) => ({ kind: "shared" as const, cell }))];
 
-        return new Map([["", { targets: places, loans, parents: new Set(resolved.holders) }]]);
+        return new Map([["", { targets: places, loans, parents: collectParents(resolved.holders), permits: collectExempt(resolved.via) }]]);
     };
 
     const getPathType = (path: string): Type => {
@@ -1325,7 +1411,35 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
     const listPathKeeps = (value: Value): Loan[] =>
         [...value.values()].flatMap((holder) => holder.loans.filter((loan) => !holder.targets.has(loan.cell)).map((loan) => ({ kind: "keep" as const, cell: loan.cell })));
 
-    const listParents = (value: Value): string[] => [...value.values()].flatMap((holder) => [...holder.parents]);
+    // The holders inside the given places and everything they reach.
+    const listReachableHolders = (cells: Iterable<string>): Set<string> => {
+        const found = new Set<string>();
+        const visited = new Set<string>();
+        const pending = [...cells];
+        while (pending.length > 0) {
+            const cell = pending.pop() as string;
+            if (visited.has(cell)) {
+                continue;
+            }
+            visited.add(cell);
+            for (const key of [...listHoldersWithin(cell), ...listArenaSources(cell)]) {
+                const holder = state.holders.get(key);
+                if (holder) {
+                    found.add(key);
+                    pending.push(...holder.targets);
+                }
+            }
+        }
+
+        return found;
+    };
+
+    // The callee can follow any reference that an argument reaches, and its signature does not say which one it followed.
+    const listParents = (value: Value): string[] => {
+        const reachable = listReachableHolders([...value.values()].flatMap((holder) => [...holder.targets]));
+
+        return [...value.values()].flatMap((holder) => [...holder.parents]).concat([...reachable]);
+    };
 
     const getAccessAt = (type: Type, relative: string): LoanKind => {
         let current = type;
@@ -1394,7 +1508,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const result: Value = new Map();
         for (const relative of listReferencePaths(closureType.result, structures)) {
             const kind = getAccessAt(closureType.result, relative);
-            result.set(relative, { targets: new Set(targets), loans: [...targets].map((cell) => ({ kind, cell })), parents: new Set(resolved.holders) });
+            result.set(relative, { targets: new Set(targets), loans: [...targets].map((cell) => ({ kind, cell })), parents: new Set([...collectParents(resolved.holders), ...listReachableHolders(resolved.cells)]), permits: collectExempt(resolved.via) });
         }
 
         return result;
@@ -1427,7 +1541,7 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             checkLeavingLoans(resolved.cells, mode);
             const kind: LoanKind = mode === "write" ? "unique" : "shared";
             const loans: Loan[] = [...[...resolved.cells].map((cell) => ({ kind, cell })), ...resolved.holders.map((cell) => ({ kind: "keep" as const, cell }))];
-            const holder: Holder = { targets: new Set(resolved.cells), loans, parents: new Set(resolved.holders) };
+            const holder: Holder = { targets: new Set(resolved.cells), loans, parents: collectParents(resolved.holders), permits: collectExempt(resolved.via) };
             value.set(path.replaceAll(".", "/"), holder);
             holdTemporary(holder);
         }
@@ -1456,23 +1570,26 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             markReachableUses(value);
             argumentValues.set((callee.parameters[index] as FunctionDeclaration["parameters"][number]).name, value);
         }
-        const collectContributions = (paths: string[]): { cells: Set<string>; loans: Loan[]; parents: Set<string>; kinds: Map<string, LoanKind> } => {
+        const collectContributions = (paths: string[]): { cells: Set<string>; loans: Loan[]; parents: Set<string>; permits: Set<string>; kinds: Map<string, LoanKind> } => {
             const cells = new Set<string>();
             const loans: Loan[] = [];
             const parents = new Set<string>();
             const kinds = new Map<string, LoanKind>();
+            const alternatives: Alternative[] = [];
             for (const path of paths) {
-                for (const cell of resolveArrowInCaller(path, argumentValues, parameterTypes, declaredTypes, kinds)) {
-                    cells.add(cell);
-                }
+                const pathCells = resolveArrowInCaller(path, argumentValues, parameterTypes, declaredTypes, kinds);
+                pathCells.forEach((cell) => cells.add(cell));
                 const argumentValue = argumentValues.get(getRoot(path)) as Value;
                 loans.push(...listPathKeeps(argumentValue));
                 for (const parent of listParents(argumentValue)) {
                     parents.add(parent);
                 }
+                // R58: the reference may come from any reference inside the argument, and from any of the arrows.
+                const origins = [...argumentValue.values()].map((holder): Alternative => ({ cells: listAccessibleCells(holder), permits: holder.permits, holders: state.holders }));
+                alternatives.push({ cells: pathCells, permits: mergePermits(origins, overlaps), holders: state.holders });
             }
 
-            return { cells, loans, parents, kinds };
+            return { cells, loans, parents, permits: mergePermits(alternatives, overlaps), kinds };
         };
         // The loan on each target of a reference at `relative` inside a value of `type`. R56: a closure there holds the loans
         // of the captures it came from. A place that it reaches beyond them is read, or written if the closure type writes.
@@ -1510,12 +1627,10 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
                 }
                 // The stored references may be write references.
                 const targetLoans = targetType.kind === "arena" ? [...contribution.cells].map((cell) => ({ kind: "unique" as const, cell })) : listTargetLoans(targetType, relative, contribution.cells, contribution.kinds);
-                const added: Holder = { targets: contribution.cells, loans: [...targetLoans, ...contribution.loans], parents: contribution.parents };
-                for (const cell of behindCells) {
-                    const key = normalizePath(relative === "" ? cell : `${cell}.${relative}`);
-                    const existing = state.holders.get(key);
-                    state.holders.set(key, existing ? mergeHolders(existing, added) : added);
-                }
+                const added: Holder = { targets: contribution.cells, loans: [...targetLoans, ...contribution.loans], parents: contribution.parents, permits: contribution.permits };
+                const stored: Value = new Map([...behindCells].map((cell) => [normalizePath(relative === "" ? cell : `${cell}.${relative}`), added]));
+                endPermits(stored);
+                addToHolders(stored);
             }
         }
         // R21: every reference in the result points where the result's arrows say.
@@ -1524,13 +1639,15 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
             const arrows = callee.resultArrows.filter((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`));
             const contribution = collectContributions(arrows.filter((arrow) => !arrow.fresh).map((arrow) => arrow.path));
             // R44: a `new` arrow points at a new place in the arena, named after this call. It overlaps nothing else in the arena.
+            const permitSources: Alternative[] = [{ cells: contribution.cells, permits: contribution.permits, holders: state.holders }];
             for (const arrow of arrows.filter((candidate) => candidate.fresh)) {
                 const arenas = collectContributions([arrow.path]);
                 arenas.cells.forEach((cell) => contribution.cells.add(`${cell}.#c${expression.id}`));
                 contribution.loans.push(...arenas.loans);
                 arenas.parents.forEach((parent) => contribution.parents.add(parent));
+                permitSources.push({ cells: arenas.cells, permits: arenas.permits, holders: state.holders });
             }
-            result.set(relative, { targets: contribution.cells, loans: [...listTargetLoans(resultType, relative, contribution.cells, contribution.kinds), ...contribution.loans], parents: contribution.parents });
+            result.set(relative, { targets: contribution.cells, loans: [...listTargetLoans(resultType, relative, contribution.cells, contribution.kinds), ...contribution.loans], parents: contribution.parents, permits: mergePermits(permitSources, overlaps) });
         }
         temporaries.splice(temporariesBeforeArguments);
         if (isChecking) {
@@ -1701,11 +1818,13 @@ function executeNode(environment: Environment, node: Node, inState: State, mode:
         const resolved = resolvePlace(statement.list, "write");
         for (const cell of resolved.cells) {
             accessCell(cell, "write", resolved.via);
+            const stored: Value = new Map();
             for (const [relative, holder] of value) {
-                const key = normalizePath(relative === "" ? `${cell}._` : `${cell}._.${relative}`);
-                const existing = state.holders.get(key);
-                state.holders.set(key, existing ? mergeHolders(existing, holder) : cloneHolder(holder));
+                mergeIntoValue(stored, normalizePath(relative === "" ? `${cell}._` : `${cell}._.${relative}`), holder);
             }
+            stored.forEach((holder, key) => checkSummaryStore(key, holder));
+            endPermits(stored);
+            addToHolders(stored);
         }
 
         return state;
@@ -2038,14 +2157,14 @@ function createParameterState(environment: Environment, declaration: FunctionDec
         // A summary has the type of the place it repeats, so `inner` is the type of the normalized path too.
         const follow = (segment: string, inner: Type): void => expand(normalizePath(`${path}.${segment}`), inner);
         if (type.kind === "reference" || type.kind === "slice") {
-            holders.set(path, { targets: new Set([normalizePath(`${path}.*`)]), loans: [], parents: new Set() });
+            holders.set(path, { targets: new Set([normalizePath(`${path}.*`)]), loans: [], parents: new Set(), permits: new Set() });
             follow("*", type.kind === "reference" ? type.target : type.element);
         } else if (type.kind === "box") {
             follow("box", type.target);
         } else if (type.kind === "parameter" || type.kind === "function") {
             // A value of a type parameter may be a reference. Wherever it points is the unknown place `path.*`.
             // R56: wherever the captures of a closure point is the unknown place `path.*` too.
-            holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set() });
+            holders.set(path, { targets: new Set([`${path}.*`]), loans: [], parents: new Set(), permits: new Set() });
         } else if (type.kind === "list") {
             follow("_", type.element);
         } else if (type.kind === "structure") {
@@ -2135,6 +2254,7 @@ function createPathGuard(environment: Environment): (state: State) => void {
             holder.targets.forEach(requirePlace);
             holder.loans.forEach((loan) => requirePlace(loan.cell));
             holder.parents.forEach(requirePlace);
+            holder.permits.forEach(requirePlace);
         }
     };
 }
@@ -2145,6 +2265,7 @@ function checkUnit(environment: Environment, graph: { nodes: Node[]; entry: numb
     inStates[entry] = initialState;
     const worklist = [entry];
     const requireFinitePaths = createPathGuard(environment);
+    const { overlaps } = getPathTools(environment);
     // The analysis must terminate. A program that needs more steps than this shows a bug in the checker, not a slow program.
     let remainingSteps = 200_000;
     while (worklist.length > 0) {
@@ -2158,7 +2279,7 @@ function checkUnit(environment: Environment, graph: { nodes: Node[]; entry: numb
         requireFinitePaths(outState);
         for (const successor of node.successors) {
             const previous = inStates[successor];
-            const merged = previous ? mergeStates(previous, outState) : cloneState(outState);
+            const merged = previous ? mergeStates(previous, outState, overlaps) : cloneState(outState);
             if (!previous || describeState(previous) !== describeState(merged)) {
                 inStates[successor] = merged;
                 worklist.push(successor);

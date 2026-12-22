@@ -2855,6 +2855,46 @@ function buildStatements(
             binding.hidden = true;
         }
     };
+    // R58, R59: write references that are reached through each other, in both directions.
+    // Mostly two branches with different directions, such as `v5 = &v4.*;` in one and `v4 = &v5.*;` in the other, then a
+    // write through two of the references. Sometimes two elements of a list, such as `v4[1] = &v4[0].*;`.
+    const applyCrossedBorrowOperation = (operation: Operation): void => {
+        const roots = [0, 1, 2].map((offset) => declare(true, literalOf(operation.first + offset), intType));
+        const writerType: Type = { kind: "reference", access: "write", target: intType };
+        const borrowPlace = (place: Place): Expression => ({ kind: "borrow", access: "write", place });
+        const locals: Binding[] = [];
+        const slots: Place[] = [];
+        if (roll(25)) {
+            const list = declare(true, { kind: "list", elements: [borrowPlace(nameOf((roots[0] as Binding).name)), borrowPlace(nameOf((roots[1] as Binding).name))] }, { kind: "list", element: writerType });
+            const view = declare(false, { kind: "items", access: "write", place: nameOf(list.name) }, sliceOf("write", writerType));
+            locals.push(list, view);
+            slots.push(...[0, 1].map((value): Place => ({ kind: "index", of: nameOf(view.name), index: { kind: "literal", value } })));
+        } else {
+            for (const root of roots) {
+                const holder = declare(true, borrowPlace(nameOf(root.name)), writerType);
+                locals.push(holder);
+                slots.push(nameOf(holder.name));
+            }
+        }
+        const pickSlot = (): Place => slots[roll(50) ? 0 : roll(50) ? 1 : slots.length - 1] as Place;
+        const buildStores = (count: number): Statement[] =>
+            Array.from({ length: count }, (): Statement => {
+                const source = roll(30) ? nameOf((roots[roll(50) ? 0 : 2] as Binding).name) : derefOf(pickSlot());
+
+                return { kind: "assign", target: pickSlot(), value: borrowPlace(source), line: 0 };
+            });
+        if (roll(80)) {
+            pushStatement({ kind: "if", then: buildStores(1 + (operation.second % 3)), otherwise: buildStores(1 + (operation.third % 3)), line: 0, thenEndLine: 0, otherwiseEndLine: 0 });
+        } else {
+            buildStores(1 + (operation.second % 3)).forEach(pushStatement);
+        }
+        for (const offset of [0, 1]) {
+            pushStatement({ kind: "assign", target: derefOf(pickSlot()), value: literalOf(operation.extra + offset), line: 0 });
+        }
+        for (const binding of locals) {
+            binding.hidden = true;
+        }
+    };
     // Picks one of the slice 18 patterns. The `match` pattern needs the unions of slice 12.
     const applyBorrowThroughHolderOperation = (operation: Operation): void => {
         if (features.unions && roll(60)) {
@@ -2921,6 +2961,10 @@ function buildStatements(
                 // Most of these operations do nothing, because many of the patterns end in a rejection on purpose.
                 // Slice 18 borrows through a holder take a part of the operations that did nothing, so the others keep their share.
                 if (closureDepth > 0) {
+                    break;
+                }
+                if (roll(12)) {
+                    applyCrossedBorrowOperation(operation);
                     break;
                 }
                 if (roll(25)) {

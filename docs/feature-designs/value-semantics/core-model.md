@@ -324,6 +324,7 @@ The last column describes the relationship to the revised model. “Mapped” id
 | LK2 | R9 | I1 | mapped |
 | LK3 | R9 | §2.3 definite authority. Arena membership alone grants no permission. | difference |
 | LK4 | R57, R52, R53, R50, R29 | B records keep dependencies on values. `Exercise` checks escaping permissions. Authority follows the actual granting loan. | difference |
+| LK5 | R59 | §2.3 forgets authority between ambiguous summary slots. The prototype rejects the store that would create the ambiguity. | difference |
 | SC1 | R1, R10 | `E`, I3 | mapped |
 | SC2 | R17 | `E` at the end of each iteration | mapped |
 | FN1 | R21 to R24, R51 | §3.3 checks a body against its contract and requires a bound on intermediate effects. | contract |
@@ -400,14 +401,14 @@ These observations describe `experiments/reference-checker/src/checker.ts` at `f
 | D12 | `accessCell()` | The prototype gives temporaries no parent exemptions. The model tracks them as ordinary holders. | possible extra rejection |
 | D13 | `markReachableUses()` (line 1340) and `checkLeavingLoans()` (line 620) | U3 and `Exercise` walk the same reach with two separate walks. | neutral, risk |
 | D14 | return check (line 1620) | Closure results use prefix containment against captures. Check the full implicit contract, including frame escape and capability. | risk |
-| D15 | `collectExempt()` | Possible parent paths plus descendant removal do not by themselves establish §2.3 after a join or rebinding. | risk (I8) |
+| D15 | `collectExempt()` | Fixed after this snapshot. Possible parent paths plus descendant removal did not establish §2.3 after a join or rebinding. This was a hole. R58 now tracks definite permits, and R59 covers related elements of a summary. | was a hole (I8) |
 | D16 | `requireNotConsumed()` and `isWritablePlace()` | The availability and writability checks for projected stores agree with the corrected §3.1. | regression cases in §9 |
 
 ### 8.1 Probes
 
 The probes are in `experiments/reference-checker/examples/core-model/`. These observations refer to the prototype. Run `node scripts/check.ts examples/core-model/p05.mt` from `experiments/reference-checker` to inspect one.
 
-1. **No hole found.** No probe was accepted while the interpreter reported an error. The fuzzer did not run.
+1. **No hole found by these probes.** No probe was accepted while the interpreter reported an error. A later search found two holes behind D15. Both are fixed (R58, R59). See "Two holes in the exemption of R9" in `experiments/reference-checker/FINDINGS.md`.
 2. Four new strict cases, each from a departure:
 
 | Probe | Departure | Checker | Interpreter |

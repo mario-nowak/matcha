@@ -224,6 +224,20 @@ describe("generator", () => {
         }
     });
 
+    it("uses write references that are reached through each other when sampling random programs", () => {
+        const sources = fc.sample(createProgramArbitrary({ arenas: true, slices: 16 }), { numRuns: 1000, seed: 1 }).map(({ source }) => source);
+        const patterns = [
+            // One direction in each branch.
+            /\n\s*(v\d+) = &(v\d+)\.\*;\n(?:[^\n}]*\n)*\s*\} else \{\n(?:[^\n}]*\n)*\s*\2 = &\1\.\*;/,
+            // One list element from another one.
+            /(v\d+)\[(\d)\] = &\1\[(?!\2)\d\]\.\*;/,
+        ];
+
+        for (const pattern of patterns) {
+            expect(sources.some((source) => pattern.test(source))).toBe(true);
+        }
+    });
+
     it("uses no match through a holder when sampling random programs and slices is 11", () => {
         fc.assert(
             fc.property(createProgramArbitrary({ arenas: true, slices: 11 }), ({ source }) => {

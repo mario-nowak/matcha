@@ -12,7 +12,7 @@ This document states Matcha's reference rules as they apply now. It has two audi
 The document relates to the other sources like this:
 
 1. **This document** describes only the current version of each rule. It does not tell how a rule came about.
-2. **`experiments/reference-checker/RULES.md`** stays as the history. It lists the rules R1 to R57 slice by slice, with every replaced version. Each rule here gives the old R numbers it comes from, in brackets.
+2. **`experiments/reference-checker/RULES.md`** stays as the history. It lists the rules R1 to R59 slice by slice, with every replaced version. Each rule here gives the old R numbers it comes from, in brackets.
 3. **`experiments/reference-checker/FINDINGS.md`** tells why rules changed.
 4. **The prototype checker** (`experiments/reference-checker/src/checker.ts`, `src/types.ts` and `src/captures.ts`) is the implementation that runs. The code can be wrong too. Where this document and the code disagree, one of them has a bug. Until the bug is found, the code decides what "applies now" means.
 5. **The fuzzer** is evidence, not proof. Each slice ended with 1,000,000 generated programs without a hole. Each program was checked by the checker and run by an independent interpreter. Still, a review on 2026-12-21 found three holes after all slices were done. The fuzzer had missed all three. They are fixed now, and FINDINGS.md describes them. Slice 18 found four more holes by hand, in call results that keep their path (FN7). The fuzzer had missed those too.
@@ -131,7 +131,11 @@ A loan only counts while its holder is in use.
 
 ### Reached through
 
-A reference is reached through a holder if the code follows that holder to get it. `val inner = &outer.*;` reaches `inner` through `outer`. The checker calls `outer` a parent of `inner`.
+A reference is reached through a holder if the code follows that holder to get it. `val inner = &outer.*;` reaches `inner` through `outer`. The checker calls `outer` a parent of `inner`. This is a possible fact: it counts if it holds on some path.
+
+### Permit
+
+A reference permits a holder if an access through the reference never breaks the loans of that holder. This is a guarantee: it counts only if it holds on every path (LK3).
 
 ### In use
 
@@ -670,10 +674,12 @@ writer.* = 2;
 #### LK3. An access through a holder is exempt from its loans [R9, checker `accessCell`]
 
 1. An access through a holder does not conflict with the loans of that holder.
-2. It also does not conflict with the loans of every holder that holder was reached through, and so on.
+2. It also does not conflict with the loans of the holders that it permits. A new reference permits the holder it was reached through, and every holder that this one permits.
 3. So `writer.* = 2` writes `x` through `writer`, although `writer` has a unique loan on `x`.
 4. A reborrow `&writer.*` is a new holder, reached through `writer`. While it is in use, an access through `writer` to the same place is rejected (LK4).
 5. An access through a reference stored in an arena cell is also exempt from the references that callees stored into that arena (AR3). If the checker cannot tell which cell it is, the access is also exempt from every reference inside the arena.
+6. Where paths meet, a reference keeps a permit only if it is right on every path. A path counts if the reference has the permit there, or if the reference and the holder share no place there [R58].
+7. A new value for a holder ends the permits for that holder. A permit stays only if the new value shares no place with the reference that has it [R58].
 
 ```matcha
 // Accepted.
@@ -695,6 +701,47 @@ again.* = 2;
 
 The accepted example of AR3 shows point 5. Its last line reads `a` through the arena, while the arena holds a unique loan on `a`.
 
+```matcha
+// Rejected on line 15: LK3 (checker R9).
+var x = 1;
+var z = 3;
+var r = &x;
+var w = &z;
+var m = &z;
+if ? {
+    m = &r.*;
+    w = &m.*;
+    m = &z;
+} else {
+    w = &x;
+    r = &w.*;
+}
+r.* = 2;
+w.* = 3;
+```
+
+In the first branch, `w` was reached through `r`. In the second branch it is the other way round. So neither one permits the other after the branches.
+
+```matcha
+// Accepted.
+var x = 1;
+var y = 2;
+var z = 3;
+var r = &x;
+var w = &y;
+var m = &z;
+if ? {
+    m = &r.*;
+} else {
+    m = &w.*;
+}
+m.* = 1;
+r.* = 2;
+w.* = 3;
+```
+
+`m` permits `r` and `w`. In each branch, `m` was reached through one of them and shares no place with the other one.
+
 #### LK4. A borrow keeps the holders on its way in use, but does not lock them [R57, R52, R53, R50, R29]
 
 1. A borrow written in the code, such as `&keeper.*.count`, takes a loan of its own kind on its target: unique for `&`, shared for `*`.
@@ -703,7 +750,7 @@ The accepted example of AR3 shows point 5. Its last line reads `a` through the a
 4. So an access through `keeper` to another place is allowed while the borrow is in use. An access to the borrowed place, or to a place that contains it, is rejected (LK1, LK2). It goes through `keeper`, but not through the borrow.
 5. While the borrow is in use, a holder on its way can get a new value or end with its block. The borrow points past the holder, so nothing breaks.
 6. While the borrow is in use, the value of such a holder cannot leave as a whole if its loans conflict with the borrow. So the holder cannot be moved, copied, borrowed itself, captured, or taken out with `replace`. The new owner, such as a callee, could reach the borrowed place without a path through the holder. The checker tests each loan that leaves like an access. A borrow with `*` tests them as reads.
-7. An access through the borrow is exempt from the loans of the holders on its way (LK3). It is not exempt from a holder that may have got its value from the borrow on some path, as in `keeper = &held.*` after `held = &keeper.*`.
+7. An access through the borrow is exempt from the loans of the holders on its way (LK3). It is not exempt from a holder that got a new value from the borrow, as in `keeper = &held.*` after `held = &keeper.*`.
 8. A `create` still takes shared loans on the holders on its way to the arena.
 
 ```matcha
@@ -776,6 +823,36 @@ keeper.* = 2;
 ```
 
 `keeper` gets its new value from `held`, so the write through `held` is not exempt from `keeper`.
+
+#### LK5. Two elements of a list cannot hold related write references [R59]
+
+1. The checker treats all elements of a list as one holder (HP2). So it cannot tell an access through one element from an access through another one.
+2. A store into an element is rejected if the new reference may have been reached through an element of the same list, and one of the two is a write reference to a shared place.
+3. The same holds for every place that stands for many values: a recursive summary (RC1) and a place in an arena (AR1).
+4. The rule is stricter than needed for `slice[0] = &slice[0].*;`, where the new reference replaces its own source (K16).
+
+```matcha
+// Rejected on line 6: LK5 (checker R9).
+var x = 1;
+var y = 2;
+var values = List(&x, &y);
+val slice = mutableItems(values);
+slice[1] = &slice[0].*;
+slice[0].* = 2;
+slice[1].* = 3;
+```
+
+```matcha
+// Accepted.
+var x = 1;
+var y = 2;
+var z = 3;
+var values = List(&x, &y);
+val slice = mutableItems(values);
+slice[1] = &z;
+slice[0].* = 2;
+slice[1].* = 3;
+```
 
 ### 3.6 Scopes and frees
 
@@ -2622,17 +2699,17 @@ Two paths overlap if one starts with the other. A path also overlaps every path 
 
 1. A function body starts with `createParameterState()`. Each reference that a parameter's value reaches gets a holder whose target is an unknown place, such as `point.*`. Owned parameters start as owners. A closure body starts the same way. Its captured names count as parameters.
 2. The state before each node has three parts:
-   - `holders`: for each holder path, its targets, its loans and its parents.
+   - `holders`: for each holder path, its targets, its loans, its parents and its permits.
    - `consumed`: the names that may be moved on some path (MV2).
    - `owners`: the names that may still own a value that must be consumed (OW1).
 3. `parameterCheck` walks every holder whose path leaves a parameter through `*` or `**`. Each must point within its old target `holder.*`. A holder whose only such step is the first one, such as `selection.*.target`, may also point where an arrow of that parameter allows. A holder below an arena may also point into that arena (FN5, AR3).
 
 ### 5.4 The passes
 
-1. **Fixpoint.** A worklist runs each node in mode `propagate` and computes the state after it. Where paths meet, the states merge: targets, loans, parents, consumed names and owners are each the union. The pass repeats until no state changes.
+1. **Fixpoint.** A worklist runs each node in mode `propagate` and computes the state after it. Where paths meet, the states merge: targets, loans, parents, consumed names and owners are each the union. Permits are guarantees, so only those that hold on both sides stay (`mergePermits()`, LK3). The pass repeats until no state changes.
 2. **Record.** Each node runs again in mode `record`. It lists every holder and place it reads, in evaluation order. That includes reads through references (US1) and everything a call reaches (FN6).
 3. **Liveness.** A backward pass computes, for each node, which holders some later path reads (US1). A node that replaces a path for sure ends the liveness of that path. Only a binding, an assignment to a path without `.*`, and the binding of a `drain` iteration do that (`getDefinedPath()`).
-4. **Check.** Each node runs a third time in mode `check`, in line order. The holders in use are those live after the node and those read later in the same node. The temporaries of values under construction are in use too (US3). The checker closes this set under US2. Each access then tests the loans of every holder in use (`accessCell()`). It skips the holders it goes through, their parents, and the arena holders of LK3. It does not skip a parent that may have been reached through the accessing holder (LK4). A value that leaves its place as a whole tests the loans of every holder inside it again, along each chain of references (`checkLeavingLoans()`, LK4). A `free` node tests SC1 and OW1.
+4. **Check.** Each node runs a third time in mode `check`, in line order. The holders in use are those live after the node and those read later in the same node. The temporaries of values under construction are in use too (US3). The checker closes this set under US2. Each access then tests the loans of every holder in use (`accessCell()`). It skips the holders it goes through, the holders that these permit, and the arena holders of LK3 (`collectExempt()`). A store into a place that stands for many values tests LK5 (`checkSummaryStore()`). A value that leaves its place as a whole tests the loans of every holder inside it again, along each chain of references (`checkLeavingLoans()`, LK4). A `free` node tests SC1 and OW1.
 5. **Result.** The first error ends the check. The prototype reports one rule, one line and one message.
 
 ### 5.5 What a MIR must give the checker
@@ -2884,6 +2961,19 @@ item work(keeper: &Stock): unit = {
 };
 ```
 
+#### K16. An element cannot get a reborrow of itself [LK5]
+
+The checker sees one holder for all elements, so it cannot see that the new reference replaces its own source.
+
+```matcha
+// Rejected on line 5: LK5 (checker R9).
+var x = 1;
+var values = List(&x);
+val slice = mutableItems(values);
+slice[0] = &slice[0].*;
+slice[0].* = 2;
+```
+
 #### Other known strictness
 
 1. A moved write reference that is used again (MV2) is safe at run time, because both names hold the same pointer. This is discipline, by design.
@@ -2904,7 +2994,7 @@ This table maps each rule group to the stage of `compiler-plan.md` where it arri
 | References and write capability | RF1, RF2 | 1, 2, 3 | 3 |
 | Copies and moves | MV1 to MV3 | 1, 3 | 3 |
 | In use, and evaluation order | US1 to US3 | 1, 2, 3 | 3 |
-| Read and write locks | LK1 to LK4 | 1, 3, 18 | 3 |
+| Read and write locks | LK1 to LK5 | 1, 3, 18 | 3 |
 | Scopes and frees | SC1, SC2 | 1, 2 | 3 |
 | Statements | ST1, ST2 | 1, 4, 9 | 3 |
 | Functions, arrows and calls | FN1 to FN7, MV4 | 4, 14 | 4. Functions with arrows |
@@ -2984,3 +3074,5 @@ This table maps each rule of RULES.md to the rules here that state its current v
 | R55 | FN4, RC2, GN2 |
 | R56 | CL6, FN2 |
 | R57 | LK4, HP4, UN2, FN7 |
+| R58 | LK3, LK4 |
+| R59 | LK5 |

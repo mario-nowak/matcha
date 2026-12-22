@@ -476,7 +476,7 @@ The checker rejected `keeper.*.total = 5;`, because the borrow took a unique loa
   - On each holder on the path, they take only a `keep` loan (R52 decision 1). So the holder stays in use, and its own loans stay in use (R7). But the borrow does not lock the holder.
   - The same applies to `items` and `mutableItems`, to `match` bindings (R50) and to `for` bindings (R29). Closures already work this way (R53).
   - A value that leaves its place as a whole takes the loans of the holders inside it to a new owner. That is a copy, a move, a borrow of the place itself, a captured place, or the old value of `replace`. Each of those loans is checked again, like an access with the loan's kind (R8, R9). A borrow with `*` checks them as reads. The check follows chains of references: `&keeper` also gives access to everything behind `keeper`. Read access to a whole arena reaches only its allocation state `#alloc` (R43).
-  - An access through a holder is exempt from the loans of the holders it was reached through (R9). It is not exempt from a holder that may have been reached through the accessing holder, on any path. Example: after `held = &keeper.*` and `keeper = &held.*`, a write through `held` conflicts with `keeper`.
+  - (Replaced by R58.) An access through a holder is exempt from the loans of the holders it was reached through (R9). It is not exempt from a holder that may have been reached through the accessing holder, on any path. Example: after `held = &keeper.*` and `keeper = &held.*`, a write through `held` conflicts with `keeper`.
   - Example. In the program above, `keeper.*.total = 5;` is allowed. `keeper.*.count = 5;` is rejected while `held` is in use (R9). So is `depot.total = 5;`, because `held` keeps `keeper` in use. `poke(keeper);` is rejected too: the call could write `depot.count` without a path through `keeper`.
 
 ### Decisions
@@ -495,10 +495,42 @@ The argument of R52 carries over. The new part is the holders on the path: befor
 3. A new value for the holder, or the end of its block, ends only the holder. The borrow points at `depot.count`, not at `keeper`, so nothing breaks. Freeing the target itself conflicts with the borrow's own loan (R10).
 4. The holder's whole capability can leave in one way only: its value leaves as a whole. That is a move or a copy, a borrow of the holder itself (`&keeper`), a capture of it, or the old value of `replace`. The new owner can be a callee, whose body the caller does not see. So the checker checks each loan that leaves again, as an access. The borrow is not a parent of the holder, so it is not exempt, and a conflicting loan rejects the program. Before this slice, the lock on the holder rejected these programs. With R52 alone, four of them were holes (see `FINDINGS.md`).
 5. A borrow of a part of the holder's target, such as `&keeper.*`, accesses that part (R13), so it conflicts with the loans of `held` where they overlap. The same holds for `items`, `match` and closures over places behind `keeper`.
-6. The exemption of R9 is right only if the accessing holder was really reached through the exempt holder, on every path. A holder can get a new value while a borrow reached through it is in use. If that new value comes from the borrow, as in `keeper = &held.*`, the parent link of `held` points at a holder that is now derived from `held`. A merge of paths can create the same link. In both cases `keeper` may be reached through `held`, so a write through `held` is not exempt from `keeper`. Any other new value for `keeper` that overlaps the target of `held` needs an access that conflicts with `held`, because `held` is not exempt there.
+6. (This argument was wrong. See R58.) The exemption of R9 is right only if the accessing holder was really reached through the exempt holder, on every path. A holder can get a new value while a borrow reached through it is in use. If that new value comes from the borrow, as in `keeper = &held.*`, the parent link of `held` points at a holder that is now derived from `held`. A merge of paths can create the same link. In both cases `keeper` may be reached through `held`, so a write through `held` is not exempt from `keeper`. Any other new value for `keeper` that overlaps the target of `held` needs an access that conflicts with `held`, because `held` is not exempt there.
 7. A write slice and a `for` binding work the same way. The binding of each iteration has a unique loan on the elements. A binding kept after the loop holds that loan, so the next iteration, an `append` or a free of the list conflicts with it.
 
 ### Left out
 
 - `create` still locks the holders on its way to the arena with shared loans.
 - A function body still treats a write through a parameter as a write to every place behind it (decision 4). A fix would make `keeper` and `keeper.*` disjoint places, and would then need the check of leaving values for parameters too.
+
+## After slice 18: permissions that hold on every path (2026-12-22)
+
+A review of `core-model.md` named the exemption of R57 as a risk: it used parent links that hold on some path only. The risk was real (see `FINDINGS.md`).
+
+### Rules
+
+- **R58. An exemption needs a guarantee on every path.**
+  - A reference has a set of permits: the holders whose loans an access through it never breaks.
+  - A new reference through `via` permits `via` and every holder that `via` permits. If the checker does not know which of several holders the code follows, the rule for a merge applies.
+  - At a merge, a permit for `h` stays only if both sides allow it. A side allows it if the reference permits `h` there, or if the reference and `h` share no place there.
+  - A new value for `h` ends the permits for `h`, unless the new value shares no place with the reference that has the permit.
+  - An access through `via` is exempt from `via` and from what `via` permits. The exemption no longer follows parent links.
+- **R59. A place that stands for many values cannot hold two related write references.**
+  - The parents of a reference are now all holders it may have been reached through, directly or not, on some path. For a call result, they include every holder that the arguments reach.
+  - A store into an element of a list, a recursive summary or a place in an arena is rejected with R9 if the holder there is a parent of the new reference, both share a place, and one of them has a unique loan on it.
+
+### Decisions
+
+1. Targets, loans and parents are possible facts, so a merge unites them. Permits are guarantees, so a merge keeps what holds on both sides.
+2. "Shares no place" is part of the merge rule. Without it, `if ? { m = &r.*; } else { m = &w.*; }` would lose both permits, and later uses of `r` and `w` would reject safe programs.
+3. R59 rejects the store, not the later access. After the store, one holder stands for both references, and no later check can tell them apart.
+
+### Why R58 and R59 are sound
+
+This is an argument, not a proof.
+
+1. When a reference is made through `via`, the checker tests that access against every holder in use (R8, R9). So each holder in use is permitted by `via`, or shares no place with the target. The new reference has the same target, so it inherits exactly this result.
+2. The result stays true while neither the reference nor the holder gets a new value. A new value for the reference brings its own permits. A new value for the holder ends the permit if they share a place.
+3. At a merge, the run took one of the two sides. The permit is right on both, so it is right for the run.
+4. For a holder that stands for many values, points 1 to 3 need one more fact: an access through one value does not break the loans of another value in the same holder. Two values can only share a place with a write reference if one was reached through the other. R59 rejects that store. A move of the older one into the same holder is an access through it, so it conflicts with the newer one (R57).
+5. The analysis still terminates. The loans of a holder only grow at a merge, so a pair of references can lose "shares no place" once. After that, a lost permit cannot come back.

@@ -547,3 +547,49 @@ for v5 in v3 {
 2. `normalizeSegments` throws an `internal:` error for a path with more than 64 segments. So a path behind a closure or an arena is finite too, and so is every search over paths that relies on R54: `listReferencePaths`, `narrowToType`, `listReentries` and the arrows in a callee.
 
 Every other walk over holders, parents, targets or nodes already had a visited set, or is a fixpoint that only adds to finite sets: `computeNamesInUse`, `collectAncestors`, `checkLeavingLoans`, `collectReachable`, `markReachableUses`, the targets of a closure call, the liveness of names, and `findNextUseLine`. Before the path guard was added, 200,000 generated programs ran with it as a test, and no path broke it.
+
+## Two holes in the exemption of R9 (2026-12-22)
+
+Codex reviewed `core-model.md` and named the exemption of R57 as a risk: possible parent links do not prove a permission after a merge. A search over small programs then found two real holes. One million fuzz programs had not found them.
+
+**Hole 1: a merge of two directions.** In one branch, `w` was reached through `r`, by way of `m`. In the other one, `r` was reached through `w`. The checker accepted `r.* = 2` while `w` was in use.
+
+```
+var x = 1;
+var z = 3;
+var r = &x;
+var w = &z;
+var m = &z;
+if ? {
+    m = &r.*;
+    w = &m.*;
+    m = &z;
+} else {
+    w = &x;
+    r = &w.*;
+}
+r.* = 2;
+w.* = 3;
+```
+
+1. Parent links were names. `w` had the parent `m`, and `m` had the parent `r`. The new value of `m` broke this chain.
+2. So the merge knew "r was reached through w" and no longer knew the other direction. The test for the other direction in `collectExempt` found nothing.
+3. A version with a tree in a `Box` was a use after free: the write through `r` freed the memory that `w` pointed into.
+
+**Hole 2: two elements of one list.** No branch is needed. All elements are one holder `values._` (R28), and an access through a holder is exempt from itself.
+
+```
+var x = 1;
+var y = 2;
+var values = List(&x, &y);
+val slice = mutableItems(values);
+slice[1] = &slice[0].*;
+slice[0].* = 2;
+slice[1].* = 3;
+```
+
+**The fix.** R58 replaces the parent links in the exemption with permits, which must hold on every path. R59 rejects a store that puts two related write references into one summary.
+
+**What it costs.** The enumeration of 887,835 small branch programs has no hole left. It had 212 before. The checker accepts 173,352 of these programs, and it accepted 169,831 before. In a random search with lists, loops and calls, the checker now rejects about 6 percent of the programs that it accepted before. That search stores into list elements much more often than real code. Almost all of these programs break R59, mostly with `slice[0] = &slice[0].*;` (K16 in `reference-rules.md`).
+
+**Why the fuzzer missed them.** It never built a chain of three write references in two branches, and it never stored a reborrow of one element into another one. `applyCrossedBorrowOperation` in `src/generator.ts` now does both.
