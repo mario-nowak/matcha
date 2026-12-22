@@ -25,6 +25,19 @@ const bugs = [
     ["a fold counts as one place", "paths", ' || step === "[_]" || isFold(step))', ' || step === "[_]")'],
     ["an element counts as one place", "paths", 'step === "_" || step === "[_]" || isFold(step)', "isFold(step)"],
     ["references behind a used one are not in use", "checker", "                pending.push(...reference.targets);\n                addAll(active", "                addAll(active"],
+    ["closure: a result does not point into the closure", "operations", 'sources: [reached, ...(closureType.owns ? [[closure, "*", "own"]] : [])],', "sources: [reached],"],
+    ["closure: an arrow does not cover owned values", "paths", '            ...listInnerPlaces(type, (inner) => inner.kind === "function" && inner.owns).map(({ path }) => [...path, "own"]),\n', ""],
+    ["closure: a call is only a read", "operations", 'const access: Access = closureType.writes || (nameType.kind === "reference" && nameType.access === "write") ? "write" : "read";', 'const access: Access = "read";'],
+    ["closure: a copy gets weaker locks", "checker", 'if (rest.length === 0 && path.at(-1) === "?") {', "if (rest.length < 0) {"],
+    ["closure: a result can come from anywhere", "checker", "fromCaptures.has(holder) && capturedPlaces.some((place) => isInside(target, place))", "fromCaptures.has(holder)"],
+    ["closure: a call does not mix folded places", "checker", "...mixed, ...mixedByClosures]", "...mixed]"],
+    ["closure: moved references are forgotten", "checker", "const held = operation.parts.flatMap(", 'const held = operation.parts.filter((part) => paths.getPathType([part]).kind === "reference").slice(0, 1).flatMap('],
+    ["closure: names behind a closure are lost", "checker", ".filter((held) => paths.hasPath(paths.getPathType(held.place), rest))", '.filter((held) => rest[0] !== "~*int" && paths.hasPath(paths.getPathType(held.place), rest))'],
+    ["generic: a value that is handed on loses its references", "operations", "copied: handedOn.map(({ path }) => toArgument([...path.slice(0, -1), ...inner.path])),", "copied: [],"],
+    ["generic: only the first arrow hands on a value", "operations", "copied: handedOn.map(", "copied: handedOn.slice(0, 1).map("],
+    ["generic: every reference comes from the first position", "operations", "toArgument([...path.slice(0, -1), ...inner.path])),", "toArgument([...path.slice(0, -1), ...(paths.listInnerReferences(getActualType(declaredType))[0]?.path ?? [])])),"],
+    ["generic: `T` holds nothing in the body", "paths", 'export const isOpaque = (type: Type): boolean => type.kind === "function" || type.kind === "parameter";', 'export const isOpaque = (type: Type): boolean => type.kind === "function";'],
+    ["generic: only the first reference of a value is stored", "operations", "return paths.listInnerReferences(getActualType(declaredType)).map((inner) => {", "return paths.listInnerReferences(getActualType(declaredType)).slice(0, 1).map((inner) => {"],
 ].filter(([name]) => name.includes(namePart));
 
 const folder = mkdtempSync(join(tmpdir(), "planted-"));
@@ -41,15 +54,19 @@ const run = async ([name, file, text, replacement], index) => {
     const { checkProgram } = await import(`${sources}/model/checker.ts`);
     const wrong = examples.filter((example) => {
         const source = readFileSync(join(project, "examples/model", example), "utf8");
-
-        return source.startsWith("// Rejected") && checkProgram(parseProgram(source)).accepted;
+        try {
+            return source.startsWith("// Rejected") && checkProgram(parseProgram(source)).accepted;
+        } catch {
+            // A crash shows the bug too.
+            return true;
+        }
     });
     const output = await new Promise((resolve) => {
         const child = spawn(process.execPath, [join(project, "scripts/model/hunt.mjs"), "7", seconds, sources]);
         let collected = "";
         child.stdout.on("data", (data) => (collected += data));
         child.stderr.on("data", (data) => (collected += data));
-        child.on("close", () => resolve(collected.split("\n")[0]));
+        child.on("close", () => resolve(collected.split("\n").find((line) => /hole|Error/.test(line)) ?? "no output"));
     });
 
     return `${name}\n    attack: ${output}\n    examples: ${wrong.join(", ") || "-"}`;

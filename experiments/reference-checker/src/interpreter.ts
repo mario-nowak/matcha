@@ -1,5 +1,5 @@
 import type { Access, Expression, FunctionDeclaration, Place, Program, Statement } from "./ast.ts";
-import { findCapturedPlaces, formatCapturedPath } from "./captures.ts";
+import { findCapturedPlaces, formatCapturedPath, writesCaptures } from "./captures.ts";
 import type { CaptureMode } from "./types.ts";
 
 // `leak`: memory or an open file loses its last owner without being freed or closed.
@@ -657,7 +657,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             }
         }
 
-        return { kind: "closure", code, captures, writes: [...modesByPath.values()].includes("write") };
+        return { kind: "closure", code, captures, writes: writesCaptures(code, (name) => bindingsByName.has(name), holdsWritingClosure) };
     };
 
     // Reaches the closure like `name.*` or `name` in the mode of its calls: `write` if it writes a capture.

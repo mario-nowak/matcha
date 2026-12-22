@@ -1,11 +1,11 @@
-import type { Access, FunctionDeclaration, Program, Type } from "../ast.ts";
+import type { Access, FunctionDeclaration, Program, Statement, Type } from "../ast.ts";
 import { checkTypes, type NameInfo } from "../types.ts";
-import { buildOperations, type CallReference, type Graph, type Operation, type Step } from "./operations.ts";
-import { callerRoot, formatPath, getFollowingStep, getPointedType, isBehind, isFollowing, isSinglePlace, leavesValue, mayTouch, parsePath, UnsupportedError, type Path, type PathTools, type PointerType } from "./paths.ts";
+import { buildOperations, type CallReference, type ClosureBody, type Graph, type Operation, type Step } from "./operations.ts";
+import { callerRoot, formatPath, getAccess, getFollowingStep, getPointedType, isBehind, isFollowing, isOpaque, isUnknown, isSinglePlace, leavesValue, mayTouch, parsePath, UnsupportedError, type Path, type PathTools, type PointerType } from "./paths.ts";
 
 // The checker for the model in docs/feature-designs/value-semantics/path-model.md.
-// It covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions and recursive
-// types. Other programs throw an `UnsupportedError`.
+// It covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions, recursive
+// types, closures and generic functions. Other programs throw an `UnsupportedError`.
 
 // The general rule that a program breaks.
 export type Law = "types" | "L1 exclusive writer" | "L2 stable reader" | "L3 no dangling" | "L4 write permission" | "L5 one owner" | "L6 honest signature";
@@ -19,7 +19,7 @@ type Lock = { access: Access; place: Path; step: number };
 type Reference = { targets: Set<string>; locks: Set<Lock> };
 // Every part of a state is a possible fact: it holds on some path to this point. So a merge is always a union.
 type State = {
-    // The references in memory, by the place that holds them. A key such as `pair.first` follows no reference. The key
+    // The references in memory, by the place that holds them. A closure is one entry, with all references it captured. A key such as `pair.first` follows no reference. The key
     // `values._` stands for the references in all elements of a list.
     references: Map<string, Reference>;
     // The locks whose path still names the place that was locked. A new value for `w` retires the lock on `w.*`.
@@ -80,12 +80,15 @@ function mergeInto(target: State, source: State): boolean {
     return changes.includes(true);
 }
 
+// The place that holds the references of `cell`. The values that were moved into a closure belong to its one entry.
+const toHolder = (cell: string): string => cell.replace(/\.own$/, "");
+
 // The references inside the places, by their path inside the place. All places hold a value of the type.
 function readReferences(state: State, cells: Iterable<string>, type: Type, paths: PathTools): Map<string, Reference> {
     const value = new Map<string, Reference>();
     for (const cell of cells) {
         for (const inner of paths.listInnerReferences(type)) {
-            const reference = state.references.get(paths.toCell([...parsePath(cell), ...inner.path]));
+            const reference = state.references.get(toHolder(paths.toCell([...parsePath(cell), ...inner.path])));
             if (reference) {
                 addReference(value, formatPath(inner.path), reference);
             }
@@ -116,7 +119,7 @@ function writeReferences(state: State, cells: Set<string>, value: Map<string, Re
         for (const [relative, { targets, locks }] of value) {
             const holders = [parsePath(cell), ...names].map((name) => [...name, ...parsePath(relative)]).filter(isSinglePlace);
             const kept = [...locks].filter((lock) => !holders.some((holder) => isBehind(holder, lock.place)));
-            addReference(state.references, paths.toCell([...parsePath(cell), ...parsePath(relative)]), { targets, locks: new Set(kept) });
+            addReference(state.references, toHolder(paths.toCell([...parsePath(cell), ...parsePath(relative)])), { targets, locks: new Set(kept) });
         }
     }
 }
@@ -126,7 +129,7 @@ type Route = { reference: Reference; rest: Path };
 
 // The places in memory that a path may name, and every reference that the path may follow on the way.
 function resolvePath(state: State, path: Path, paths: PathTools): { cells: Set<string>; routes: Route[] } {
-    let cells = new Set([path[0] as string]);
+    let cells = new Set([paths.toCell(path.slice(0, 1))]);
     const routes: Route[] = [];
     for (const [index, step] of path.entries()) {
         const rest = path.slice(index + 1);
@@ -138,7 +141,7 @@ function resolvePath(state: State, path: Path, paths: PathTools): { cells: Set<s
         } else if (step.startsWith("~*")) {
             cells = followFold(state, cells, step, rest, routes, paths);
         } else {
-            const references = [...cells].flatMap((cell) => state.references.get(cell) ?? []);
+            const references = [...cells].flatMap((cell) => state.references.get(toHolder(cell)) ?? []);
             routes.push(...references.map((reference) => ({ reference, rest })));
             cells = new Set(references.flatMap((reference) => [...reference.targets]));
         }
@@ -167,7 +170,8 @@ function followFold(state: State, cells: Set<string>, step: string, rest: Path, 
                 }
                 pending.push(target);
                 routes.push({ reference, rest: [step, ...rest] });
-                for (const inner of paths.listInnerPlacesOfType(type, wanted)) {
+                // An unknown place may be of any type.
+                for (const inner of isUnknown(type) ? [[]] : paths.listInnerPlacesOfType(type, wanted)) {
                     found.add(paths.toCell([...parsePath(target), ...inner]));
                     routes.push({ reference, rest: [...inner, ...rest] });
                 }
@@ -198,7 +202,13 @@ function createReference(state: State, access: Access, path: Path, step: number,
     const locks = new Set([ownLock]);
     state.current.add(ownLock);
     for (const { reference, rest } of routes) {
-        for (const parentLock of reference.locks) {
+        // A path to everything behind a closure makes a copy of the closure. The copy keeps the locks as they are: a closure
+        // that owns a writer still needs its place for itself, also if the closure only reads.
+        if (rest.length === 0 && path.at(-1) === "?") {
+            addAll(locks, reference.locks);
+        }
+        // A closure holds references to places of different types. Not every one of them has the rest of the path.
+        for (const parentLock of [...reference.locks].filter((held) => paths.hasPath(paths.getPathType(held.place), rest))) {
             const lock = getLock(table, step, access, rest.length === 0 ? parentLock.place : paths.foldName([...parentLock.place, ...rest]));
             locks.add(lock);
             // A name that starts with an old name is an old name too.
@@ -215,9 +225,71 @@ function mergeReferences(references: Reference[]): Reference {
     return { targets: new Set(references.flatMap((reference) => [...reference.targets])), locks: new Set(references.flatMap((reference) => [...reference.locks])) };
 }
 
-// The reference that a call makes: a borrow of one of the sources.
-const createCallReference = (state: State, { access, sources }: CallReference, step: number, table: LockTable, paths: PathTools): Reference =>
-    mergeReferences(sources.map((source) => createReference(state, access, source, step, table, paths)));
+// Every reference that is reached from the places, with the places that hold them.
+function listReached(state: State, cells: Iterable<string>, paths: PathTools): Map<string, Reference> {
+    const found = new Map<string, Reference>();
+    const visited = new Set<string>();
+    const pending = [...cells];
+    while (pending.length > 0) {
+        const cell = pending.pop() as string;
+        if (visited.has(cell)) {
+            continue;
+        }
+        visited.add(cell);
+        const type = paths.getPathType(parsePath(cell));
+        const holders = isUnknown(type) ? [cell] : paths.listInnerReferences(type).map((inner) => paths.toCell([...parsePath(cell), ...inner.path]));
+        for (const holder of holders.map(toHolder)) {
+            const reference = state.references.get(holder);
+            if (reference) {
+                found.set(holder, reference);
+                pending.push(...reference.targets);
+            }
+        }
+    }
+
+    return found;
+}
+
+// The reference that a call makes: a borrow of one of the sources, or one of the references in `copied`.
+// `copied`: a generic function hands on a value of `T` as it is. So its references stay the same, with their locks.
+const createCallReference = (state: State, { access, sources, copied }: CallReference, step: number, table: LockTable, paths: PathTools): Reference =>
+    mergeReferences([
+        ...sources.map((source) => createReference(state, access, source, step, table, paths)),
+        ...copied.flatMap((holder) => [...resolvePath(state, holder, paths).cells].flatMap((cell) => state.references.get(toHolder(cell)) ?? [])),
+    ]);
+
+// A closure that writes may move references between places that its body sees as one fold. The type does not show which
+// places these are. So all places with the same position in the same recursive type count.
+function mixBehindClosures(state: State, cells: Iterable<string>, paths: PathTools): { cells: Set<string>; reference: Reference }[] {
+    const holdersByPosition = new Map<string, Set<string>>();
+    for (const [holder, reference] of listReached(state, cells, paths)) {
+        if (paths.getPathType(parsePath(holder)).kind !== "function" || ![...reference.locks].some((lock) => lock.access === "write")) {
+            continue;
+        }
+        const pending = [...reference.targets];
+        const visited = new Set<string>();
+        while (pending.length > 0) {
+            const place = pending.pop() as string;
+            if (visited.has(place)) {
+                continue;
+            }
+            visited.add(place);
+            const type = paths.getPathType(parsePath(place));
+            for (const node of paths.listInnerNodes(type)) {
+                for (const inner of paths.listInnerReferences(node.type)) {
+                    const cell = toHolder(paths.toCell([...parsePath(place), ...node.path, ...inner.path]));
+                    const position = `${(node.type as { name: string }).name} ${formatPath(inner.path)}`;
+                    holdersByPosition.set(position, new Set([...(holdersByPosition.get(position) ?? []), cell]));
+                }
+            }
+            for (const inner of paths.listInnerReferences(type)) {
+                pending.push(...(state.references.get(toHolder(paths.toCell([...parsePath(place), ...inner.path])))?.targets ?? []));
+            }
+        }
+    }
+
+    return [...holdersByPosition.values()].map((holders) => ({ cells: holders, reference: mergeReferences([...holders].flatMap((holder) => state.references.get(holder) ?? [])) }));
+}
 
 // The step of the references that a function body starts with.
 const entryStep = -1;
@@ -235,13 +307,19 @@ function createEntryState(declaration: FunctionDeclaration | null, paths: PathTo
             const holderType = inner.type as PointerType;
             const holder = paths.toCell([...parsePath(cell), ...inner.path]);
             const target = paths.toCell([...(isInside(holder, callerRoot) ? [] : [callerRoot]), ...parsePath(holder), getFollowingStep(holderType)]);
-            const lock: Lock = { access: holderType.access, place: parsePath(target), step: entryStep };
+            const lock: Lock = { access: getAccess(holderType), place: parsePath(target), step: entryStep };
             state.references.set(holder, { targets: new Set([target]), locks: new Set([lock]) });
             state.current.add(lock);
-            visit(target, getPointedType(holderType));
+            if (isOpaque(holderType)) {
+                // Whatever the captures lead to is the same unknown place.
+                state.references.set(target, { targets: new Set([target]), locks: new Set([lock]) });
+            } else {
+                visit(target, getPointedType(holderType));
+            }
         }
     };
     declaration?.parameters.forEach((parameter) => visit(parameter.name, parameter.type));
+    paths.captured.forEach((name) => visit(paths.toCell([name]), paths.getPathType([name])));
 
     return state;
 }
@@ -266,6 +344,12 @@ function applyOperation(before: State, operation: Operation, step: number, table
         case "borrow": {
             const reference = createReference(state, operation.access, operation.place, step, table, paths);
             writeReferences(state, new Set([paths.toCell(operation.into)]), new Map([["", reference]]), paths);
+            break;
+        }
+        case "bundle": {
+            const held = operation.parts.flatMap((part) => [...readReferences(state, [part], paths.getPathType([part]), paths).values()]);
+            operation.parts.forEach((part) => removeReferences(state, part));
+            writeReferences(state, new Set([paths.toCell(operation.into)]), new Map([["", mergeReferences(held)]]), paths);
             break;
         }
         case "copy":
@@ -293,9 +377,10 @@ function applyOperation(before: State, operation: Operation, step: number, table
 
                 return { cells, names: [], reference: mergeReferences([...cells].flatMap((cell) => state.references.get(cell) ?? [])) };
             });
+            const mixedByClosures = mixBehindClosures(state, operation.arguments, paths).map((item) => ({ ...item, names: [] }));
             operation.arguments.forEach((argument) => removeReferences(state, argument));
             removeReferences(state, paths.toCell(operation.into));
-            for (const { cells, names, reference } of [...results, ...stores, ...mixed]) {
+            for (const { cells, names, reference } of [...results, ...stores, ...mixed, ...mixedByClosures]) {
                 writeReferences(state, cells, new Map([["", reference]]), paths, names, false);
             }
             break;
@@ -368,6 +453,9 @@ function listUses(operation: Operation, paths: PathTools): string[] {
     if (operation.kind === "call") {
         return operation.arguments;
     }
+    if (operation.kind === "bundle") {
+        return operation.parts;
+    }
     if (operation.kind === "leave") {
         // The caller may read everything behind the parameters later.
         return [operation.result, callerRoot];
@@ -422,7 +510,9 @@ function listActiveLocks(state: State, used: Set<string>, paths: PathTools): Loc
     const listInside = (place: string): string[] =>
         place === callerRoot
             ? [...state.references.keys()].filter((cell) => isInside(cell, callerRoot))
-            : paths.listInnerReferences(paths.getPathType(parsePath(place))).map((inner) => paths.toCell([...parsePath(place), ...inner.path]));
+            : isUnknown(paths.getPathType(parsePath(place)))
+              ? [toHolder(place)]
+              : paths.listInnerReferences(paths.getPathType(parsePath(place))).map((inner) => toHolder(paths.toCell([...parsePath(place), ...inner.path])));
     const reached = new Set<string>();
     const pending = [...used];
     const active = new Set<Lock>();
@@ -446,7 +536,7 @@ function listActiveLocks(state: State, used: Set<string>, paths: PathTools): Loc
 
 // Whether every reference on the way can write.
 const canWriteThrough = (place: Path, paths: PathTools): boolean =>
-    place.every((step, position) => !isFollowing(step) || step.startsWith("~*") || (paths.getPathType(place.slice(0, position)) as PointerType).access === "write");
+    place.every((step, position) => !isFollowing(step) || step.startsWith("~*") || getAccess(paths.getPathType(place.slice(0, position)) as PointerType) === "write");
 
 // L4: every reference on the way must be a write reference. Without one, the name itself must be a `var`.
 function isWritable(place: Path, { names, paths }: Graph): boolean {
@@ -455,7 +545,7 @@ function isWritable(place: Path, { names, paths }: Graph): boolean {
         return (names.get(place[0] as string) as NameInfo).mutable;
     }
 
-    return holders.every((holder) => holder.access === "write");
+    return holders.every((holder) => getAccess(holder) === "write");
 }
 
 // L6: when a function returns, each reference that the caller can see points where the signature allows it.
@@ -470,7 +560,12 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
             promisedByHolder.set(holder, new Set());
         }
     }
-    for (const { holder, allowed, isNew } of operation.promises) {
+    const capturedPlaces = [...paths.captured].map((name) => paths.toCell([name]));
+    const fromCaptures = new Set<string>();
+    for (const { holder, allowed, isNew, isFromCaptures } of operation.promises) {
+        if (isFromCaptures) {
+            fromCaptures.add(paths.toCell(holder));
+        }
         const places = allowed.flatMap((path) => [...resolvePath(entryState, path, paths).cells]);
         for (const cell of isNew ? [paths.toCell(holder)] : resolvePath(entryState, holder, paths).cells) {
             promisedByHolder.set(cell, new Set([...(promisedByHolder.get(cell) ?? []), ...places]));
@@ -483,7 +578,17 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
         const reference = state.references.get(holder);
         const original = entryState.references.get(holder);
         const known = original?.targets ?? new Set<string>();
-        const isIn = (target: string, places: Set<string>): boolean => [...places].some((place) => isInside(target, place) && !leavesValue(parsePath(target.slice(place.length + 1))));
+        const isInPlace = (target: string, place: string): boolean => {
+            // `action.?` stands for everything behind the closure, so also for `action.~*int`.
+            const behind = place.endsWith(".?") ? place.slice(0, -2) : null;
+            if (behind !== null && isInside(target, behind)) {
+                return target !== behind && isFollowing(parsePath(target.slice(behind.length + 1))[0] as string);
+            }
+
+            return isInside(target, place) && !leavesValue(parsePath(target.slice(place.length + 1)));
+        };
+        const isIn = (target: string, places: Set<string>): boolean =>
+            (places === promised && fromCaptures.has(holder) && capturedPlaces.some((place) => isInside(target, place))) || [...places].some((place) => isInPlace(target, place));
         const target = [...(reference?.targets ?? [])].find((candidate) => !isIn(candidate, promised) && !isIn(candidate, known));
         if (target !== undefined) {
             reject(target, "a reference may point into");
@@ -523,7 +628,7 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
         }
     };
     // A call needs no check of its own: making the arguments was checked, and they stay locked until the call.
-    if (operation.kind === "junction" || operation.kind === "call") {
+    if (operation.kind === "junction" || operation.kind === "call" || operation.kind === "bundle") {
         return;
     }
     if (operation.kind === "leave") {
@@ -549,6 +654,9 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
     const isHidden = (place[0] as string).startsWith("__for");
     if (isWrite && !isHidden && !isWritable(place, graph)) {
         throw new Rejection("L4 write permission", line, `'${formatPath(place)}' cannot be written`);
+    }
+    if (operation.kind === "move" && graph.paths.captured.has(place[0] as string)) {
+        throw new Rejection("L5 one owner", line, `'${place[0]}' belongs outside the closure, so the closure cannot move it out`);
     }
     if (operation.kind === "move" && place.length > 1) {
         throw new Rejection("L5 one owner", line, `'${formatPath(place)}' is a part of another value, so it cannot be moved out`);
@@ -578,6 +686,23 @@ function checkBody(graph: Graph, entryState: State): Verdict {
     return { accepted: true };
 }
 
+// A closure body is checked like a function body without arrows.
+function declareClosure({ expression, resultType }: ClosureBody): FunctionDeclaration {
+    return {
+        name: `the closure on line ${expression.line}`,
+        typeParameters: [],
+        parameters: expression.parameters.map((parameter) => ({ ...parameter, owned: true, arrows: [] })),
+        resultType,
+        resultArrows: [],
+        body: expression.body,
+        result: expression.result,
+        fallible: false,
+        line: expression.line,
+        resultLine: expression.endLine,
+        endLine: expression.endLine,
+    };
+}
+
 // Checks each function body once, against its signature. A call uses only the signature.
 export function checkProgram(program: Program): Verdict {
     const types = checkTypes(program);
@@ -587,9 +712,23 @@ export function checkProgram(program: Program): Verdict {
     if (program.explicitFrees) {
         throw new UnsupportedError("explicit frees");
     }
-    for (const declaration of [...program.functions, null]) {
-        const graph = buildOperations(declaration?.body ?? program.body, declaration, types);
+    const checkWithClosures = (body: Statement[], declaration: FunctionDeclaration | null, captured?: Set<string>): Verdict => {
+        const graph = buildOperations(body, declaration, types, captured);
         const verdict = checkBody(graph, createEntryState(declaration, graph.paths));
+        if (!verdict.accepted) {
+            return verdict;
+        }
+        for (const closure of graph.closures) {
+            const inner = checkWithClosures(closure.expression.body, declareClosure(closure), closure.captured);
+            if (!inner.accepted) {
+                return inner;
+            }
+        }
+
+        return verdict;
+    };
+    for (const declaration of [...program.functions, null]) {
+        const verdict = checkWithClosures(declaration?.body ?? program.body, declaration);
         if (!verdict.accepted) {
             return verdict;
         }

@@ -172,6 +172,7 @@ function createSource(numbers: number[], isKept: StatementFilter): string {
     let position = 0;
     let nameCount = 0;
     let valueDepth = 0;
+    let callDepth = 0;
     let names: Name[] = [];
     let functions: GeneratedFunction[] = [];
     // The result type of the function whose body is under construction.
@@ -216,7 +217,8 @@ function createSource(numbers: number[], isKept: StatementFilter): string {
         const places = listPlaces();
         const isMoving = movingTypes.includes(type);
         const sameType = places.filter((place) => place.type === type && !(isMoving && /[.[]/.test(place.text)));
-        const callees = functions.filter((candidate) => candidate.result === type);
+        // Calls inside the arguments of calls stop at the third level.
+        const callees = callDepth < 3 ? functions.filter((candidate) => candidate.result === type) : [];
         if (callees.length > 0 && roll(3) === 1) {
             const call = createCall(pick(callees));
             if (call !== null) {
@@ -288,6 +290,7 @@ function createSource(numbers: number[], isKept: StatementFilter): string {
     };
 
     const createCall = ({ name, parameters }: GeneratedFunction): string | null => {
+        callDepth += 1;
         const callArguments = parameters.map((parameter) => {
             if (!parameter.isOwned) {
                 return createValue(parameter.type);
@@ -296,6 +299,8 @@ function createSource(numbers: number[], isKept: StatementFilter): string {
 
             return owners.length > 0 ? `^${pick(owners).name}` : null;
         });
+
+        callDepth -= 1;
 
         return callArguments.includes(null) ? null : `${name}(${callArguments.join(", ")})`;
     };
@@ -762,9 +767,334 @@ function createChainSource(numbers: number[], isKept: StatementFilter): string {
     return lines.join("\n");
 }
 
+type ClosureName = { name: string; result: string; takesNumber: boolean };
+
+// Closures over a few names: their results, their calls in functions, closures that make closures, and writes around them.
+function createClosureSource(numbers: number[], isKept: StatementFilter): string {
+    let position = 0;
+    let nameCount = 0;
+    const roll = (count: number): number => (numbers[position++] ?? 0) % count;
+    const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
+    const createName = (): string => `n${(nameCount += 1)}`;
+    const functions = [
+        "item askReader(ask1: &() => *int): *int -> ask1.*, ask1.*.* = { return ask1(); };",
+        "item askWriter(ask2: &() => &int): &int -> ask2.*, ask2.*.* = { return ask2(); };",
+        "item askNumber(ask3: &() => int, ask4: *int): int = { val ask5 = ask3(); return ask4.* + ask5; };",
+        "item askTwice(ask6: &() => *int): int = { val ask7 = ask6(); val ask8 = ask7.*; val ask9 = ask6(); return ask9.*; };",
+        "item keepReader(keep1: &List<() => *int> -> keep2.*, ^keep2: () => *int): unit = { append(keep1.*, keep2); };",
+        "item passReader(^pass1: () => *int): () => *int -> pass1.* = { return pass1; };",
+        "item makeReader(make1: *int): () => *int -> make1.* = { return () => { return *make1.*; }; };",
+    ];
+    let lines = [...functions, "var x = 1;", "var y = 2;", "var z = 3;"];
+    const add = (...added: string[]): boolean => {
+        const extended = [...lines, ...added];
+        const isAccepted = isKept(extended.join("\n"));
+        lines = isAccepted ? extended : lines;
+
+        return isAccepted;
+    };
+    const readers: string[] = ["r"];
+    const writers: string[] = ["w"];
+    const boxes: string[] = ["b", "c"];
+    const closures: ClosureName[] = [];
+    const lists: string[] = [];
+    add(`var w = &${pick(["x", "y"])};`, "var r = *z;", "var b = Box(4);", "var c = Box(5);");
+    const number = (): string => pick(["x", "y", "z"]);
+
+    const createResult = (depth: number): { result: string; value: string } => {
+        const inner = closures.length > 0 ? pick(closures) : null;
+        const call = inner ? [{ result: inner.result, value: `${inner.name}(${inner.takesNumber ? "1" : ""})` }] : [];
+        const nested = depth > 0 ? [createClosure(depth - 1)].map(({ text, result }) => ({ result: `() => ${result}`, value: text })) : [];
+
+        return pick([
+            { result: "int", value: `${number()} + 1` },
+            { result: "*int", value: `*${number()}` },
+            { result: "*int", value: `*${number()}` },
+            { result: "&int", value: `&${number()}` },
+            { result: "*int", value: `*${pick(writers)}.*` },
+            { result: "&int", value: `&${pick(writers)}.*` },
+            { result: "*int", value: pick(readers) },
+            { result: "*int", value: `*${pick(boxes)}.*` },
+            ...call,
+            ...nested,
+        ]);
+    };
+    const createClosure = (depth: number): { text: string; result: string; takesNumber: boolean } => {
+        const takesNumber = roll(5) === 0 && depth > 0;
+        const parameter = createName();
+        const body = Array.from({ length: roll(3) }, () => {
+            const inner = closures.length > 0 ? pick(closures) : null;
+
+            return pick([
+                `${number()} = ${takesNumber ? parameter : "7"};`,
+                `${pick(writers)}.* = 8;`,
+                `val ${createName()} = ${pick(readers)}.*;`,
+                `${pick(boxes)}.* = 9;`,
+                ...(inner ? [`val ${createName()} = ${inner.name}(${inner.takesNumber ? "1" : ""});`] : []),
+            ]);
+        });
+        const { result, value } = createResult(depth);
+        const used = [...new Set([...`${body.join(" ")} ${value}`.matchAll(/\b\w+\b/g)].map((match) => match[0]))];
+        const moved = used.filter((name) => [...readers, ...writers, ...boxes].includes(name) && roll(3) === 0);
+
+        return { text: `${moved.length > 0 ? `[${moved.map((name) => `^${name}`).join(", ")}] ` : ""}(${takesNumber ? `${parameter}: int` : ""}) => { ${body.join(" ")} return ${value}; }`, result, takesNumber };
+    };
+    const noteResult = (name: string, result: string): void => {
+        if (result === "*int") {
+            readers.push(name);
+        } else if (result === "&int") {
+            writers.push(name);
+        } else if (result.startsWith("() => ")) {
+            closures.push({ name, result: result.slice(6), takesNumber: false });
+        }
+    };
+
+    for (let count = 6 + roll(14); count > 0; count -= 1) {
+        const name = createName();
+        const closure = closures.length > 0 ? pick(closures) : null;
+        const call = closure ? `${closure.name}(${closure.takesNumber ? number() : ""})` : "";
+        switch (roll(closure ? 12 : 2)) {
+            case 0:
+            case 1: {
+                const { text, result, takesNumber } = createClosure(1);
+                if (add(`var ${name} = ${text};`)) {
+                    closures.push({ name, result, takesNumber });
+                }
+                break;
+            }
+            case 2:
+            case 3:
+            case 4:
+                if (closure && add(`var ${name} = ${call};`)) {
+                    noteResult(name, closure.result);
+                }
+                break;
+            case 5:
+                if (closure && !closure.takesNumber) {
+                    const argument = `&${closure.name}`;
+                    const asked = closure.result === "*int" ? pick([`askReader(${argument})`, `askTwice(${argument})`]) : closure.result === "&int" ? `askWriter(${argument})` : closure.result === "int" ? `askNumber(${argument}, *${number()})` : "0";
+                    if (add(`var ${name} = ${asked};`)) {
+                        noteResult(name, asked.startsWith("askReader") ? "*int" : asked.startsWith("askWriter") ? "&int" : "int");
+                    }
+                }
+                break;
+            case 6:
+                if (closure && closure.result === "*int" && !closure.takesNumber) {
+                    const list = lists.length > 0 && roll(2) === 0 ? pick(lists) : null;
+                    if (list) {
+                        add(`keepReader(&${list}, ^${closure.name});`);
+                    } else if (roll(2) === 0 ? add(`var ${name} = List(${closure.name});`) : false) {
+                        lists.push(name);
+                    } else if (add(`var ${name} = passReader(^${closure.name});`)) {
+                        closures.push({ ...closure, name });
+                    }
+                }
+                break;
+            case 7:
+                if (add(`var ${name} = makeReader(${pick(readers)});`)) {
+                    closures.push({ name, result: "*int", takesNumber: false });
+                }
+                break;
+            case 8:
+                add(pick([`${pick(writers)} = &${number()};`, `${pick(readers)} = *${number()};`, `${pick(boxes)} = Box(6);`, ...(closure ? [`${closure.name} = ${createClosure(0).text};`] : [])]));
+                break;
+            case 9:
+                if (lists.length > 0) {
+                    add(`for ${name} in items(${pick(lists)}) {`, `    ${pick(readers)} = ${name}();`, "}");
+                }
+                break;
+            default:
+                add(pick([`${number()} = 3;`, `${pick(writers)}.* = 4;`, `z = ${pick(readers)}.*;`, `{ val ${name} = ${number()}; ${pick(readers)} = *${name}; }`, `{ val ${name} = Box(7); val ${createName()} = [^${name}] () => { return *${name}.*; }; ${pick(readers)} = n${nameCount}(); }`]));
+        }
+        // A write to a number, and then a read through an earlier result.
+        if (roll(3) === 0) {
+            add(`${number()} = 1;`, roll(2) === 0 ? `z = ${pick(readers)}.*;` : `${pick(writers)}.* = 2;`);
+        }
+    }
+
+    return lines.join("\n");
+}
+
+// Generic functions that get values of many types: references, structures, boxes, lists and closures.
+function createGenericSource(numbers: number[], isKept: StatementFilter): string {
+    let position = 0;
+    let nameCount = 0;
+    const roll = (count: number): number => (numbers[position++] ?? 0) % count;
+    const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
+    const createName = (): string => `n${(nameCount += 1)}`;
+    const functions = [
+        "item Pair = structure { f: *int; g: *int; };",
+        "item Two = moving structure { f: &int; g: &int; };",
+        "item pass<T>(^pass1: T): T -> pass1.* = { return pass1; };",
+        "item copy<T: Copyable>(copy1: *T): T -> copy1.*.* = { return copy1.*; };",
+        "item take<T>(take1: &T -> take2.*, ^take2: T): T -> take1.*.* = { return replace(&take1.*, take2); };",
+        "item swap<T>(swap1: &T -> swap2.*.*, swap3.*, swap2: &T -> swap1.*.*, ^swap3: T): T -> swap1.*.*, swap2.*.*, swap3.* = { val swap4 = replace(&swap1.*, swap3); val swap5 = replace(&swap2.*, swap4); return replace(&swap1.*, swap5); };",
+        "item put<T>(put1: &List<T> -> put2.*, ^put2: T): unit = { append(put1.*, put2); };",
+        "item first<T: Copyable>(first1: []T): T -> first1[_].* = { return first1[0]; };",
+        "item choose<T>(choose1: *T, choose2: *T): *T -> choose1.*, choose2.* = { if ? { return choose2; } return choose1; };",
+        "item edit<T>(edit1: &T): &T -> edit1.* = { return &edit1.*; };",
+        "item wrap<T>(^wrap1: T): Box<T> -> wrap1.* = { return Box(wrap1); };",
+        "item other<T, U>(^other1: T, ^other2: U): U -> other2.* = { return other2; };",
+        "item twice<T>(^twice1: T): T -> twice1.* = { return pass(^twice1); };",
+        "item set<T: Copyable>(set1: &T -> set2.*.*, set2: *T): unit = { if ? { set1.* = set2.*; } };",
+    ];
+    let lines = [...functions, "var x = 1;", "var y = 2;", "var z = 3;"];
+    const add = (...added: string[]): boolean => {
+        const extended = [...lines, ...added];
+        const isAccepted = isKept(extended.join("\n"));
+        lines = isAccepted ? extended : lines;
+
+        return isAccepted;
+    };
+    const names: { name: string; type: string }[] = [];
+    const number = (): string => pick(["x", "y", "z"]);
+    const copyable = ["*int", "Pair"];
+    const create = (type: string): string => {
+        const same = names.filter((known) => known.type === type && copyable.includes(type));
+        if (same.length > 0 && roll(3) === 0) {
+            return pick(same).name;
+        }
+        switch (type) {
+            case "*int":
+                return `*${number()}`;
+            case "&int":
+                return `&${number()}`;
+            case "Pair":
+                return `Pair { f = *${number()}, g = *${number()} }`;
+            case "Two":
+                return `Two { f = &${number()}, g = &${number()} }`;
+            case "() => *int":
+                return `() => { return *${number()}; }`;
+            default:
+                return type.startsWith("Box<") ? `Box(${create(type.slice(4, -1))})` : type.startsWith("List<") ? `List(${create(type.slice(5, -1))})` : "1";
+        }
+    };
+    // A path from a value of the type to a number.
+    const reachNumber = (name: string, type: string): string | null => {
+        switch (type) {
+            case "*int":
+            case "&int":
+                return `${name}.*`;
+            case "Pair":
+            case "Two":
+                return `${name}.${pick(["f", "g"])}.*`;
+            default:
+                return type.startsWith("Box<") || type.startsWith("*") || type.startsWith("&") ? reachNumber(`${name}.*`, type.startsWith("Box<") ? type.slice(4, -1) : type.slice(1)) : null;
+        }
+    };
+    const types = ["*int", "&int", "&int", "Pair", "Two", "Box<&int>", "Box<*int>", "List<&int>", "() => *int"];
+    const declare = (type: string, value: string): void => {
+        const name = createName();
+        if (add(`var ${name} = ${value};`)) {
+            names.push({ name, type });
+        }
+    };
+    for (let count = 8 + roll(16); count > 0; count -= 1) {
+        const known = names.length > 0 ? pick(names) : null;
+        const choice = roll(known ? 14 : 1);
+        if (!known || choice === 0) {
+            const type = pick(types);
+            declare(type, create(type));
+            continue;
+        }
+        const { name, type } = known;
+        const partners = names.filter((candidate) => candidate.type === type && candidate.name !== name);
+        const partner = partners.length > 0 ? pick(partners) : null;
+        const fresh = createName();
+        const isOwned = !type.startsWith("*") || type === "*int";
+        switch (choice) {
+            case 1:
+                declare(type, `${pick(["pass", "twice"])}(^${name})`);
+                break;
+            case 2:
+                if (copyable.includes(type)) {
+                    declare(type, `copy(*${name})`);
+                }
+                break;
+            case 3:
+            case 4:
+                if (isOwned && add(`var ${fresh} = ${create(type)};`)) {
+                    names.push({ name: fresh, type });
+                    if (partner && roll(2) === 0) {
+                        declare(type, `swap(&${name}, &${partner.name}, ^${fresh})`);
+                    } else {
+                        declare(type, `take(&${name}, ^${fresh})`);
+                    }
+                }
+                break;
+            case 5:
+                if (type.startsWith("List<")) {
+                    const element = type.slice(5, -1);
+                    if (add(`var ${fresh} = ${create(element)};`)) {
+                        names.push({ name: fresh, type: element });
+                        add(`put(&${name}, ^${fresh});`);
+                    }
+                }
+                break;
+            case 6:
+                if (partner) {
+                    declare(`*${type}`, `choose(*${name}, *${partner.name})`);
+                }
+                break;
+            case 7:
+                declare(`&${type}`, `edit(&${name})`);
+                break;
+            case 8:
+                if (!type.startsWith("Box<Box<")) {
+                    declare(`Box<${type}>`, `wrap(^${name})`);
+                }
+                break;
+            case 9: {
+                const second = pick(names);
+                if (second.name !== name) {
+                    declare(second.type, `other(^${name}, ^${second.name})`);
+                }
+                break;
+            }
+            case 10:
+                if (partner && copyable.includes(type)) {
+                    add(`set(&${name}, *${partner.name});`);
+                }
+                break;
+            case 11:
+                if (type === "() => *int") {
+                    declare("*int", `${name}()`);
+                } else if (type === "List<&int>") {
+                    add(`for ${fresh} in mutableItems(${name}) {`, `    ${fresh}.*.* = 5;`, "}");
+                }
+                break;
+            default: {
+                const reached = reachNumber(name, type);
+                add(`${number()} = 1;`, ...(reached ? [`${number()} = ${reached};`] : []));
+            }
+        }
+    }
+    for (const { name, type } of names) {
+        const reached = reachNumber(name, type);
+        if (reached && roll(2) === 0) {
+            add(`${number()} = 2;`, `${number()} = ${reached};`);
+        }
+    }
+
+    return lines.join("\n");
+}
+
+function createAnySource([kind = 0, ...numbers]: number[], isKept: StatementFilter): string {
+    switch (kind % 6) {
+        case 1:
+            return createChainSource(numbers, isKept);
+        case 2:
+            return createClosureSource(numbers, isKept);
+        case 3:
+            return createGenericSource(numbers, isKept);
+        default:
+            return createSource(numbers, isKept);
+    }
+}
+
 // `isKept` can grow a program along the border of what a checker accepts. Without it, most programs have a conflict early.
 export function createCoreProgramArbitrary(isKept: StatementFilter): fc.Arbitrary<CoreProgram> {
     return fc
         .record({ numbers: fc.array(fc.nat({ max: 5039 }), { minLength: 400, maxLength: 900, size: "max" }), choices: fc.array(fc.boolean(), { minLength: 10, maxLength: 10 }) })
-        .map(({ numbers, choices }) => ({ source: (numbers[0] ?? 0) % 4 === 1 ? createChainSource(numbers.slice(1), isKept) : createSource(numbers, isKept), choices }));
+        .map(({ numbers, choices }) => ({ source: createAnySource(numbers, isKept), choices }));
 }

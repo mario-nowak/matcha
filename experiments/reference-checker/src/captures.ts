@@ -146,6 +146,12 @@ export function findCapturedPlaces(closure: Extract<Expression, { kind: "closure
     return collapseNestedPlaces(found, strength);
 }
 
+// Whether a call of the closure writes something that the closure holds. A value that was moved in counts too: after
+// `[^w] () => { w.* = 1; }`, each call writes through `w`.
+export function writesCaptures(closure: Extract<Expression, { kind: "closure" }>, isOuter: (name: string) => boolean, writesWhenCalled: (name: string) => boolean): boolean {
+    return [...findCapturedPlaces({ ...closure, moves: [] }, isOuter, writesWhenCalled).values()].includes("write");
+}
+
 // A path such as `stats.hits` or `counter.*`. An index ends the path, because the checker cannot tell indexes apart.
 export function formatCapturedPath(place: Place): string {
     return buildCapturedPath(place).path;

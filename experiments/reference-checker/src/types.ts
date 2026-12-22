@@ -1,5 +1,5 @@
 import { formatType, intType, isSameType, substituteType, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
-import { findCapturedPlaces } from "./captures.ts";
+import { writesCaptures } from "./captures.ts";
 
 export type NameInfo = { type: Type; mutable: boolean; line: number };
 
@@ -652,12 +652,11 @@ export function checkTypes(program: Program): TypeResult {
                 bodies.pop();
                 scopes.pop();
                 // R53: the same captured places as the checker. A closure that writes only through `counter.*` still writes.
-                const captures = findCapturedPlaces(expression, (name) => outerNames.has(name), (name) => {
+                const writes = writesCaptures(expression, (name) => outerNames.has(name), (name) => {
                     const type = names.get(name)?.type;
 
                     return (type?.kind === "function" && type.writes) || (type?.kind === "reference" && type.access === "write" && type.target.kind === "function");
                 });
-                const writes = [...captures.values()].some((mode) => mode === "write");
 
                 return { kind: "function", parameters: expression.parameters.map((parameter) => parameter.type), result, writes, owns: expression.moves.length > 0 };
             }

@@ -5,6 +5,7 @@ import { checkProgram } from "../src/model/checker.ts";
 import { parseProgram } from "../src/parser.ts";
 
 // Hand-made programs in `examples/model`. The first line says what the model checker must answer, and why.
+// "Strict" marks a program that is safe, but that the checker rejects.
 const folder = new URL("../examples/model/", import.meta.url).pathname;
 
 // Runs the program with every combination of the first choices.
@@ -22,6 +23,6 @@ describe("model examples", () => {
         const verdict = checkProgram(parseProgram(source));
 
         expect(verdict.accepted, JSON.stringify(verdict)).toBe(isExpected);
-        expect(breaksInSomeRun(source)).toBe(!isExpected);
+        expect(breaksInSomeRun(source)).toBe(source.startsWith("// Rejected"));
     });
 });

@@ -1,6 +1,6 @@
 # The path model
 
-Status: draft of 2026-12-22. It covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions and recursive types. The new checker in `experiments/reference-checker/src/model/` implements it.
+Status: draft of 2026-12-22. It covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions, recursive types, closures and generic functions. The new checker in `experiments/reference-checker/src/model/` implements it.
 
 This is the short model. It replaces the exemptions of `core-model.md` (section 2.3 there) with a simpler idea: **a reference locks its target under every name that reaches the target.**
 
@@ -38,6 +38,7 @@ The checker translates each statement into these operations:
 | `store` | puts a value into a place |
 | `take` | takes a value out of a place that gets a new one (`replace`), or out of a list that a loop empties (`drain`) |
 | `end` | ends the names of a block |
+| `bundle` | puts several references into one closure |
 | `call` | gives new references to a result, and to places behind the arguments |
 | `leave` | returns from a function body |
 
@@ -134,14 +135,52 @@ A call needs care, because a function sees less than its caller. The caller may 
 1. An arrow counts in its folded form, for the function and for the caller. So `-> first.*.next.More.*` means any node after the first one.
 2. If a function may write to folded places, the caller counts their references as mixed. The function may have copied a reference from `three` to `two`, and it cannot tell them apart.
 
-## 9. Known strictness
+## 9. Closures
+
+**A closure is a bundle of references, one for each place that it captures.** `[^name]` moves a value in instead, with the references in it.
+
+1. Making a closure borrows each captured place, as `&place` or `*place`. So the closure locks these places while it is in use.
+2. A call of a closure is a call with the closure as a hidden argument: `&action` if it writes, and `*action` otherwise.
+3. A closure writes if its body writes a captured place or a value that was moved in. After `[^w] () => { w.* = 1; }`, each call is a write.
+4. The body is checked like a function body. The captured names stand for places of the caller. The type of a closure has no arrows, so the body cannot change where a captured reference points.
+
+The type `() => *int` does not show what the closure holds. So the checker needs two more steps for paths:
+
+| Step | Meaning |
+|---|---|
+| `action.?` | any place that the closure captured |
+| `action.own` | the values that were moved into the closure |
+
+1. The result of a call may point at every place of its type that the closure reaches, and into `action.own`. So `action` stays locked while the result is in use.
+2. An arrow `-> action.*.*` means everything behind the closure. An arrow `-> action.*` also covers the values that it owns.
+3. A function that returns a closure hands out everything that the closure holds.
+
+## 10. Generic functions
+
+**In the body, a value of `T` is like a closure: it may hold references that nobody can see.** So `given.?` stands for any place that a value `given: T` points at.
+
+**At the call, a value of `T` is handed on as it is.** The body cannot look into a `T`. It can only move or copy the whole value. So each reference in the result was at the same position in the argument, and it keeps its locks.
+
+```matcha
+item copy<T: Copyable>(given: *T): T -> given.*.* = { return given.*; };
+val other = copy(*pair);     // `other.f` is `pair.f`, and `other.g` is `pair.g`
+```
+
+1. The body is checked once, with `T` unknown.
+2. `.*` at the end of an arrow, on a value of `T`, means the references in that value.
+3. A call uses the type that it gives `T`. If `T` is a structure with two references, each of them keeps its own locks.
+4. A result of a type that is not `T`, such as `*T`, follows the normal rule for arrows.
+
+## 11. Known strictness
 
 1. A reference that is copied, moved or borrowed counts as read, also if nothing follows it later.
 2. After `pair.g = &pair.f.*;`, the whole `pair` cannot be moved while `g` is in use. The lock is on `pair.f.*`, and a move would change that path.
 3. After `slice[0] = &slice[0].*;`, the list counts as linked, although the new reference replaces its own source.
 4. A store through a reference, such as `slot.* = other;`, does not end the use of the old value. So the old value still counts as in use before the store.
+5. A result of a closure that owns values counts as pointing into the closure, also if it is a copy of a reference that was moved in.
 
-## 10. Open
+## 12. Open
 
-1. Closures, type parameters, failing functions, explicit frees and arenas are missing.
+1. Failing functions, explicit frees and arenas are missing.
 2. The soundness is argued and tested, not proven.
+3. The checker is not built for speed. One expression with dozens of nested calls took 21 seconds, because the number of names grows with each level.
