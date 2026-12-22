@@ -109,9 +109,10 @@ val held = countOf(&depot);      // like `val held = &depot.count;`
 A function body is checked once:
 
 1. At the start, each reference that a parameter reaches points at its own unknown place in the caller.
-2. At each return, L6 compares the references with the signature.
-3. The arrows must name every way to the target that can write. After `slot.* = b;`, the result `*slot.*.*` needs the arrows `-> b.*, slot.*.*`. With `-> b.*` alone, the caller would not know that it can write the place through `slot`.
-4. A body cannot hand out a writer and another reference to the same place. L1 and L2 reject it by rule 4 of section 4. A call relies on that.
+2. These places belong to the caller. So they stay when the function overwrites, moves or ends the reference that led to them. After `a.*.near.*.data = b; a.*.near = c;`, the caller must still hear about `b`.
+3. At each return, L6 compares the references with the signature.
+4. The arrows must name every way to the target that can write. After `slot.* = b;`, the result `*slot.*.*` needs the arrows `-> b.*, slot.*.*`. With `-> b.*` alone, the caller would not know that it can write the place through `slot`.
+5. A body cannot hand out a writer and another reference to the same place. L1 and L2 reject it by rule 4 of section 4. A call relies on that.
 
 ## 7. Boxes and lists
 
@@ -135,17 +136,26 @@ The third point is why L6 speaks about references that the caller **already had*
 
 A union needs no rule of its own. Each case is an inner part of the union, like a field. `match` borrows the part of each case, and every arm counts as possible.
 
-A recursive type is harder, because its paths never end: `tree.left.left.left`. So the checker folds a path that enters the same type again:
+A recursive type is harder, because its paths never end: `tree.left.left.left`. So the checker keeps the first step into the type, and folds everything behind it:
 
 | Fold | Meaning |
 |---|---|
-| `tree.~Tree` | some `Tree` deeper inside `tree`, through one step or many |
-| `node.~*Node` | some `Node` further on, behind at least one reference |
+| `pair.right.~Tree` | some `Tree` deeper inside `pair.right`, through one step or many |
+| `node.next.~*Node` | some `Node` further on, behind at least one reference |
+
+So the two sides of a fork stay apart, also after a call:
+
+```matcha
+val right = rightOf(*pair);     // `-> fork.*.right`
+pair.left = Tree.Leaf(0);       // allowed: `right` is `pair.right`
+val seen = right;
+```
 
 1. A fold does not name one place for sure. So the three points about elements in section 7 hold for folds too.
 2. A lock with a fold touches every place that the fold may stand for.
-3. `node.~*Node` counts as behind a read reference only if every reference that `node` can lead to is a read reference.
-4. The path that the code writes is never folded. So `left` and `right` of one fork can be borrowed at the same time.
+3. `node.next.~*Node` counts as behind a read reference only if every reference that `node` can lead to is a read reference.
+4. An arrow such as `-> fork.*.right` covers the place itself and everything folded inside it.
+5. The path that the code writes is never folded. So `left` and `right` of one fork can be borrowed at the same time.
 
 A call needs care, because a function sees less than its caller. The caller may know three nodes as `one`, `two` and `three`. In the function, all nodes after the first one are the same fold.
 
@@ -166,9 +176,9 @@ The type `() => *int` does not show what the closure holds. So the checker needs
 | Step | Meaning |
 |---|---|
 | `action.?` | any place that the closure captured |
-| `action.own` | the values that were moved into the closure |
+| `action.^own` | the values that were moved into the closure |
 
-1. The result of a call may point at every place of its type that the closure reaches, and into `action.own`. So `action` stays locked while the result is in use.
+1. The result of a call may point at every place of its type that the closure reaches, and into `action.^own`. So `action` stays locked while the result is in use.
 2. An arrow `-> action.*.*` means everything behind the closure. An arrow `-> action.*` also covers the values that it owns.
 3. A function that returns a closure hands out everything that the closure holds.
 
@@ -233,7 +243,7 @@ The caller does not see what a function stored in its new cells:
 6. Two results of a closure that creates cells count as the same cell.
 7. A result of a closure that owns values counts as pointing into the closure, also if it is a copy of a reference that was moved in.
 8. `replace(&r, *r.*)` is rejected, because the old value of `r` leaves while the new one was reached through it.
-9. A function folds the paths of a recursive type. So after `val right = rightOf(*pair);`, with the arrow `-> fork.*.right`, the caller cannot write `pair.left` while `right` is in use. A direct `*pair.right` has no such limit.
+9. A fold does not tell the sides of deeper forks apart. So a function that gets the whole `tree` and returns the right side of its first fork gives back "some subtree" of that fork.
 
 ## 14. Open
 

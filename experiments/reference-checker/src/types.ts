@@ -1129,7 +1129,7 @@ export function checkTypes(program: Program): TypeResult {
                         if (iterableType.kind !== "list") {
                             throw new TypeError(statement.line, `R41: drain() needs a list, found ${formatType(iterableType)}`);
                         }
-                        declareName(`__for${statement.id}`, { type: iterableType, mutable: false, line: statement.line });
+                        declareName(`@for${statement.id}`, { type: iterableType, mutable: false, line: statement.line });
                         scopes.push(new Set());
                         declareName(statement.binding, { type: iterableType.element, mutable: false, line: statement.line });
                         visit(statement.body);
@@ -1140,7 +1140,7 @@ export function checkTypes(program: Program): TypeResult {
                         throw new TypeError(statement.line, `for needs a slice, found ${formatType(iterableType)}`);
                     }
                     // The checker keeps the slice in a hidden name for the whole loop.
-                    declareName(`__for${statement.id}`, { type: iterableType, mutable: false, line: statement.line });
+                    declareName(`@for${statement.id}`, { type: iterableType, mutable: false, line: statement.line });
                     scopes.push(new Set());
                     declareName(statement.binding, { type: { kind: "reference", access: iterableType.access, target: iterableType.element }, mutable: false, line: statement.line });
                     visit(statement.body);

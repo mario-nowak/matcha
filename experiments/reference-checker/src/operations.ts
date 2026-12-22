@@ -70,7 +70,7 @@ type ArrowTarget = TypedPath & { holder: Type };
 function expandArrow(arrow: Arrow, declaration: FunctionDeclaration, paths: PathTools): ArrowTarget[] {
     const [root, ...steps] = parsePath(arrow.path) as [string, ...string[]];
     const parameter = declaration.parameters.find(({ name }) => name === root) as FunctionDeclaration["parameters"][number];
-    const fold = (path: Path): Path => paths.foldSteps(parameter.type, path, "place");
+    const fold = (path: Path): Path => paths.foldSteps(parameter.type, path);
     const reached = new Map<string, ArrowTarget>();
     const visitReached = ({ path, type }: TypedPath): void => {
         for (const inner of paths.listInnerReferences(type)) {
@@ -124,11 +124,11 @@ function listMixedPlaces(parameter: { type: Type }, paths: PathTools): Path[] {
         visited.add(`${canWrite} ${formatPath(path)}`);
         for (const inner of paths.listInnerReferences(type)) {
             const holder = inner.type as PointerType;
-            const holderPath = paths.foldSteps(parameter.type, [...path, ...inner.path], "place");
+            const holderPath = paths.foldSteps(parameter.type, [...path, ...inner.path]);
             if (canWrite && leavesValue(holderPath) && holderPath.some((step) => step.startsWith("~*"))) {
                 mixed.set(formatPath(holderPath), holderPath);
             }
-            const target = paths.foldSteps(parameter.type, [...holderPath, getFollowingStep(holder)], "place");
+            const target = paths.foldSteps(parameter.type, [...holderPath, getFollowingStep(holder)]);
             visit(target, getPointedType(holder), getAccess(holder) === "write" && (canWrite || path.length === 0));
         }
     };
@@ -172,7 +172,7 @@ function listDeclaredNames(statements: Statement[]): string[] {
             case "declare":
                 return [statement.name];
             case "for":
-                return [statement.binding, `__for${statement.id}`, ...listDeclaredNames(statement.body)];
+                return [statement.binding, `@for${statement.id}`, ...listDeclaredNames(statement.body)];
             case "block":
             case "while":
                 return listDeclaredNames(statement.body);
@@ -322,7 +322,7 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                         names: [],
                         access: type.kind === "function" && !type.writes ? "read" : getAccess(type),
                         copied: [],
-                        sources: [reached, ...(closureType.owns ? [[closure, "*", "own"]] : [])],
+                        sources: [reached, ...(closureType.owns ? [[closure, "*", "^own"]] : [])],
                     };
                 }),
                 stores: [],
@@ -545,7 +545,7 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             }
             // The loop keeps the slice or the list in a hidden name. Each iteration borrows an element, or takes one out.
             case "for": {
-                const hidden = `__for${statement.id}`;
+                const hidden = `@for${statement.id}`;
                 const iterableType = paths.getPathType([hidden]);
                 const from = [createTemporary(iterableType)];
                 const element = [createTemporary(paths.getPathType([statement.binding]))];

@@ -609,5 +609,24 @@ The checker for `path-model.md` replaced the old one, which followed the rules i
 
 1. **The old tests ran through both checkers.** They hold 384 programs. 377 of them got the same verdict.
 2. **Six safe programs are accepted now.** Three of them write to another field, or use a holder, while a borrow through that holder is in use. The other three use cells of an arena.
-3. **One safe program is rejected now.** A function returns the right subtree of a fork, and the caller writes the left one. See point 9 of "Known strictness" in `path-model.md`.
+3. **One safe program is rejected now.** A function returns the right subtree of a fork, and the caller writes the left one. This is fixed since then, see "A more precise fold".
 4. **The examples of `reference-rules.md`** have 178 verdicts. Seven rejections became acceptances, and nothing else changed except some line numbers.
+
+## Two holes in the new checker (2026-12-22)
+
+Both were in the checker that replaced the old one. The old checker rejected the first kind.
+
+1. **An overwritten reference took the places behind it along.** `walk` stores `c` behind `a.*.near` and then gives `a.*.near` a new target. The checker forgot the store, so the signature did not have to mention it. The place behind the old reference belongs to the caller and still exists. The fix is in `removeReferences()`. See `examples/verdicts/call-write-then-retarget.mt`.
+2. **A field called `own` was no reference.** `own` was also the internal step for values in a closure. A reference in such a field disappeared from the state. Internal steps now have names that no program can write, such as `^own`. See `examples/verdicts/call-field-named-own.mt`.
+
+**Why the attacks missed them.** No generator let a function store something behind a reference and then overwrite that reference. And no generated field was called `own`. `createSignatureSource` in `src/growing-generator.ts` now builds random bodies with random arrows, and the caller looks at everything that the function could change. It finds each hole within a few hundred programs.
+
+**How they were found.** By trying a more precise fold for recursive types. That version broke at once, and the smallest program that broke it also broke the committed checker.
+
+## A more precise fold (2026-12-22)
+
+After `val right = rightOf(*pair);`, the caller could not write `pair.left`. A fold replaced the path from the first step into a recursive type, so `pair.right` and `pair.left` were both "some subtree".
+
+**The change.** The first step stays exact, and everything behind it is one fold: `pair.right`, and `pair.right.~Tree` for a deeper part. Names and places now use the same fold. Before, there were two kinds.
+
+**A wrong version on the way.** The fold must give the same path if a path is folded in parts, because a function folds its part and the caller folds the rest. The first version did not, for a type with one cycle through a reference and another one inside the value. Its paths could also grow without end. The random programs did not show it. `tests/paths.test.ts` now tests this property with random types.

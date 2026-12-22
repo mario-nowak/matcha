@@ -8,7 +8,7 @@ import { getFieldType, type NameInfo, type Structures } from "./types.ts";
 // - `~Tree` stands for any `Tree` deeper inside the value, through one step or many.
 // - `~*Node` stands for any `Node` further on, where at least one step on the way leaves the value.
 // The last two are folds. They keep the paths into a recursive type finite.
-// - `?` stands for any place that a closure captured, and `own` for the values that were moved into it. In a generic
+// - `?` stands for any place that a closure captured, and `^own` for the values that were moved into it. In a generic
 //   function, `?` also stands for any place that a value of `T` points at. The type does not say what is there, so a path
 //   has no further steps behind them.
 // - `#3:Point` stands for the cells that one `create` made in an arena, and `#any:Point` for the cells that functions made.
@@ -36,7 +36,7 @@ export const isFollowing = (step: string): boolean => step === "*" || step === "
 export const leavesValue = (path: Path): boolean => path.some(isFollowing);
 
 // Whether the path names one place. An element step or a fold may name another place each time.
-export const isSinglePlace = (path: Path): boolean => !path.some((step) => step === "_" || step === "[_]" || step === "?" || step === "own" || isCellStep(step) || isFold(step));
+export const isSinglePlace = (path: Path): boolean => !path.some((step) => step === "_" || step === "[_]" || step === "?" || step === "^own" || isCellStep(step) || isFold(step));
 
 export const formatPath = (path: Path): string => path.join(".");
 
@@ -120,7 +120,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         if (isFold(step)) {
             return typeByFold.get(step) ?? { kind: "structure", name: step.replace(/^~\*?/, "") };
         }
-        if (type.kind === "function" && step === "own") {
+        if (type.kind === "function" && step === "^own") {
             return unknownType;
         }
         if (type.kind === "arena" && isCellStep(step)) {
@@ -201,32 +201,25 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
     const isSameCycle = (left: Type, right: Type, scope: "inner" | "all"): boolean =>
         left.kind === "structure" && right.kind === "structure" && listReachedNames(left.name, scope).has(right.name) && listReachedNames(right.name, scope).has(left.name);
 
-    // Folds a path that enters a recursive type again.
-    // "place": each place in memory gets exactly one folded path, so that the state finds its references. For that, all types
-    // of one cycle count as the same type.
-    // "name": a name only has to stay finite. So it keeps more steps, such as `left` and `right`.
-    const foldSteps = (root: Type, steps: Path, mode: "place" | "name"): Path => {
+    // Keeps a path into a recursive type finite. The first step into the cycle stays exact, such as `left` and `right`.
+    // Everything behind it is one fold, and all types of the cycle count as the same type. So each place in memory gets
+    // exactly one folded path, also if a path is folded in parts, as in a call.
+    const foldSteps = (root: Type, steps: Path): Path => {
         let output: Path = [];
         let types: Type[] = [root];
-        const foldAt = (index: number, step: string, type: Type): void => {
-            output = [...output.slice(0, index), step];
-            types = [...types.slice(0, index + 1), type];
-        };
         for (const step of steps) {
             const previous = types.at(-1) as Type;
             if (isUnknown(previous) && !isFold(step)) {
                 continue;
             }
             const type = stepInto(previous, step);
-            const findEntry = (scope: "inner" | "all"): number => types.findIndex((earlier) => (mode === "name" ? isSameType(earlier, type) && isSameCycle(earlier, type, scope) : isSameCycle(earlier, type, scope)));
-            const entry = findEntry("all");
-            if (entry >= 0 && leavesValue([...output.slice(entry), step])) {
-                foldAt(entry, `~*${(type as { name: string }).name}`, type);
-                continue;
-            }
-            const innerEntry = findEntry("inner");
-            if (innerEntry >= 0) {
-                foldAt(innerEntry, `~${(type as { name: string }).name}`, type);
+            const findSecond = (scope: "inner" | "all"): number | undefined => types.flatMap((earlier, index) => (isSameCycle(earlier, type, scope) ? [index] : []))[1];
+            const leaving = findSecond("all");
+            const isLeaving = leaving !== undefined && leavesValue([...output.slice(leaving), step]);
+            const second = isLeaving ? leaving : findSecond("inner");
+            if (second !== undefined) {
+                output = [...output.slice(0, second), `${isLeaving ? "~*" : "~"}${(type as { name: string }).name}`];
+                types = [...types.slice(0, second + 1), type];
                 continue;
             }
             output.push(step);
@@ -246,14 +239,14 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         return { root: path.slice(0, rootLength), type: info.type, steps: path.slice(rootLength) };
     };
     const foldCache = new Map<string, Path>();
-    const fold = (path: Path, mode: "place" | "name"): Path => {
-        const key = `${mode} ${formatPath(path)}`;
+    const fold = (path: Path): Path => {
+        const key = formatPath(path);
         const known = foldCache.get(key);
         if (known) {
             return known;
         }
         const { root, type, steps } = splitRoot(path);
-        const folded = [...root, ...foldSteps(type, steps, mode)];
+        const folded = [...root, ...foldSteps(type, steps)];
         foldCache.set(key, folded);
 
         return folded;
@@ -268,7 +261,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         }
         const isPossible = step.startsWith("~*")
             ? listInnerPlaces(type, isPointer).some((inner) => leadsTo(getPointedType(inner.type as PointerType), stepInto(type, step)))
-            : isFold(step) || (isPointer(type) && step === getFollowingStep(type)) || (type.kind === "function" && step === "own") || (type.kind === "arena" && isCellStep(step)) || listInnerSteps(type).includes(step);
+            : isFold(step) || (isPointer(type) && step === getFollowingStep(type)) || (type.kind === "function" && step === "^own") || (type.kind === "arena" && isCellStep(step)) || listInnerSteps(type).includes(step);
 
         return isPossible && hasPath(stepInto(type, step), rest);
     };
@@ -286,7 +279,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
             if (isWanted(current)) {
                 found.set(key, { path, type: current });
             }
-            listInnerSteps(current).forEach((step) => visit(foldSteps(type, [...path, step], "place"), stepInto(current, step)));
+            listInnerSteps(current).forEach((step) => visit(foldSteps(type, [...path, step]), stepInto(current, step)));
         };
         visit([], type);
 
@@ -326,8 +319,8 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
             return [...found.values()];
         },
         // The key of a place in the state.
-        toCell: (path: Path): string => formatPath(fold(captured.has(path[0] as string) ? [callerRoot, ...path] : path, "place")),
-        foldName: (path: Path): Path => fold(path, "name"),
+        toCell: (path: Path): string => formatPath(fold(captured.has(path[0] as string) ? [callerRoot, ...path] : path)),
+        fold,
         foldSteps,
         // The references inside a value of the type.
         listInnerReferences: (type: Type): TypedPath[] => {
@@ -342,7 +335,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         // that its type does not show. For an arena, it is a cell that a function made.
         listInnerPlacesOfType: (type: Type, wanted: Type): Path[] => [
             ...listInnerPlaces(type, (inner) => isSameType(inner, wanted)).map(({ path }) => path),
-            ...listInnerPlaces(type, (inner) => inner.kind === "function" && inner.owns).map(({ path }) => [...path, "own"]),
+            ...listInnerPlaces(type, (inner) => inner.kind === "function" && inner.owns).map(({ path }) => [...path, "^own"]),
             ...listInnerPlaces(type, (inner) => inner.kind === "arena").map(({ path }) => [...path, getCellStep("any", wanted)]),
         ],
     };

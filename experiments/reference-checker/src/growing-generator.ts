@@ -1418,8 +1418,170 @@ function createViewSource(numbers: number[], isKept: StatementFilter): string {
     return lines.join("\n");
 }
 
+// One function with a random body and random arrows. The caller then looks at everything that the function could reach.
+// An arrow that the body needs and the checker does not ask for shows up as a read of a changed number.
+function createSignatureSource(numbers: number[], isKept: StatementFilter): string {
+    let position = 0;
+    let nameCount = 0;
+    const roll = (count: number): number => (numbers[position++] ?? 0) % count;
+    const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
+    const createName = (): string => `n${(nameCount += 1)}`;
+    // `own`, `box` and `_` are also names of steps in the checker.
+    const field = pick(["mine", "own", "box", "_"]);
+    const isOwned = roll(4) === 0;
+    const house = isOwned ? "a" : "a.*";
+    const listArrows = (places: string[], targets: string[]): string => {
+        const arrows = places.flatMap((place) => targets.filter(() => roll(2) === 0).map((target) => `${place} -> ${target}`));
+
+        return arrows.length > 0 ? ` { ${arrows.join(", ")} }` : "";
+    };
+    const houseArrows = isOwned ? "" : listArrows(["near", field], ["b.*", "c.*"]);
+    const roomArrows = listArrows(["data"], ["c.*"]);
+    const types = [
+        "item Room = moving structure { data: *int; };",
+        `item House = moving structure { near: &Room; ${field}: *int; };`,
+        `item walk(${isOwned ? "^a: House" : `a: &House${houseArrows}`}, b: &Room${roomArrows}, c: *int): unit = {`,
+    ];
+    const call = isOwned ? "walk(^home, &other, *z);" : "walk(&home, &other, *z);";
+    const main = ["};", "var x = 1;", "var y = 2;", "var z = 3;", "var room = Room { data = *y };", "var other = Room { data = *y };", `var home = House { near = &room, ${field} = *x };`, call];
+    let body: string[] = [];
+    let after: string[] = [];
+    const change = (nextBody: string[], nextAfter: string[]): void => {
+        if (isKept([...types, ...nextBody, ...main, ...nextAfter].join("\n"))) {
+            body = nextBody;
+            after = nextAfter;
+        }
+    };
+    for (let count = 2 + roll(6); count > 0; count -= 1) {
+        const name = createName();
+        const reader = (): string => pick([`${house}.${field}`, `${house}.near.*.data`, "b.*.data", "c"]);
+        const statement = pick([
+            `${house}.near.*.data = ${reader()};`,
+            `${house}.near.*.data = ${reader()};`,
+            `${house}.near = &b.*;`,
+            `${house}.${field} = ${reader()};`,
+            `b.*.data = ${reader()};`,
+            `val ${name} = replace(&${house}.near, &b.*);`,
+            isOwned ? `val ${name} = a;` : `a.* = House { near = &b.*, ${field} = ${reader()} };`,
+            `val ${name} = &${house}.near.*; ${name}.*.data = ${reader()};`,
+        ]);
+        const line = roll(4) === 0 ? `if ? { ${statement} }` : statement;
+        const at = roll(3) === 0 ? roll(body.length + 1) : body.length;
+        change([...body.slice(0, at), line, ...body.slice(at)], after);
+    }
+    for (let count = 3 + roll(4); count > 0; count -= 1) {
+        const name = createName();
+        const place = pick(["room.data", "room.data", "other.data", ...(isOwned ? [] : ["home.near.*.data", `home.${field}`])]);
+        change(body, [...after, `val ${name} = ${place};`, `${pick(["x", "y", "z"])} = 4;`, `val ${name}v = ${name}.*;`]);
+    }
+
+    return [...types, ...body, ...main, ...after].join("\n");
+}
+
+// Trees whose leaves hold references. Functions get a fork or a tree, change it, and return a part of it. The caller uses the
+// other side in between.
+function createTreeSource(numbers: number[], isKept: StatementFilter): string {
+    let position = 0;
+    let nameCount = 0;
+    const roll = (count: number): number => (numbers[position++] ?? 0) % count;
+    const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
+    const createName = (): string => `n${(nameCount += 1)}`;
+    const side = (): string => pick(["left", "right"]);
+    const types = ["item Tree = moving union { Leaf: *int, Branch: Box<Fork> };", "item Fork = moving structure { left: Tree; right: Tree; };"];
+    const createFunction = (name: string): { header: string; end: string; isWriter: boolean } => {
+        const isWriter = roll(2) === 0;
+        const [access, borrow] = isWriter ? ["&", "&"] : ["*", "*"];
+        const arrows = pick([["a.*.left"], ["a.*.right"], ["a.*.left", "a.*.right"], ["a.*"]]).map((arrow) => arrow.replace("a", `${name}a`));
+        const stores = isWriter ? pick(["", ` { left -> ${name}c.* }`, ` { left -> ${name}c.*, right -> ${name}c.* }`, ` { left -> ${name}a.*.right.* }`]) : "";
+
+        return { header: `item ${name}(${name}a: ${access}Fork${stores}, ${name}c: *int): ${access}Tree -> ${arrows.join(", ")} = {`, end: `return ${borrow}${name}a.*.${side()}; };`, isWriter };
+    };
+    // A function that breaks its own signature would make every program wrong.
+    const functions = ["f", "g"].map((name) => ({ name, body: [] as string[], ...createFunction(name) })).filter(({ header, end }) => isKept([...types, header, end].join("\n")));
+    const main = [
+        "var x = 1;", "var y = 2;", "var z = 3;",
+        "var pair = Fork { left = Tree.Branch(Box(Fork { left = Tree.Leaf(*x), right = Tree.Leaf(*y) })), right = Tree.Branch(Box(Fork { left = Tree.Leaf(*y), right = Tree.Leaf(*x) })) };",
+        "var tree = Tree.Branch(Box(Fork { left = Tree.Leaf(*x), right = Tree.Branch(Box(Fork { left = Tree.Leaf(*y), right = Tree.Leaf(*y) })) }));",
+        "var seen = *z;",
+    ];
+    let after: string[] = [];
+    const format = (): string => [...types, ...functions.flatMap(({ header, body, end }) => [header, ...body, end]), ...main, ...after].join("\n");
+    const keepIfAccepted = (change: () => () => void): void => {
+        const undo = change();
+        if (!isKept(format())) {
+            undo();
+        }
+    };
+    for (const declared of functions) {
+        const { name, isWriter } = declared;
+        for (let count = 1 + roll(4); count > 0; count -= 1) {
+            const n = createName();
+            const inner = pick([`return ${isWriter ? "&" : "*"}${n}.*.*.${side()};`, ...(isWriter ? [`${n}.*.*.${side()} = Tree.Leaf(${name}c);`, `${name}a.*.${side()} = Tree.Leaf(${name}c);`] : [])]);
+            const borrow = isWriter ? "&" : "";
+            const statement = pick([
+                `match ${borrow}${name}a.*.${side()} { Leaf(${n}l) => { } Branch(${n}) => { ${inner} } }`,
+                `match ${borrow}${name}a.*.${side()} { Leaf(${n}l) => { } Branch(${n}) => { ${inner} } }`,
+                ...(isWriter
+                    ? [`${name}a.*.${side()} = Tree.Leaf(${name}c);`, `match ${name}a.*.${side()} { Leaf(${n}l) => { val ${n}v = ${n}l.*; ${name}a.*.${side()} = Tree.Leaf(${n}v); } Branch(${n}) => { } }`, `val ${n} = replace(&${name}a.*.${side()}, Tree.Leaf(${name}c)); ${name}a.*.${side()} = ${n};`]
+                    : []),
+            ]);
+            keepIfAccepted(() => {
+                declared.body.push(pick([statement, `if ? { ${statement} }`]));
+
+                return () => declared.body.pop();
+            });
+        }
+    }
+    const references: string[] = [];
+    for (let count = 5 + roll(9); count > 0; count -= 1) {
+        const n = createName();
+        const declared = functions.length > 0 ? pick(functions) : null;
+        const reference = references.length > 0 ? pick(references) : "none";
+        const call = declared ? `${declared.name}(${declared.isWriter ? "&" : "*"}PLACE, *${pick(["x", "y", "z"])})` : "none";
+        const isCall = roll(3) === 0;
+        const lines = isCall
+            ? [pick([`val ${n} = ${call.replace("PLACE", "pair")};`, `val ${n} = ${pick(["*", "&"])}pair.${side()};`])]
+            : pick([
+                  [`pair.${side()} = Tree.Leaf(*${pick(["x", "y", "z"])});`],
+                  [`match &pair.${side()} { Leaf(${n}l) => { } Branch(${n}) => { ${n}.*.*.${side()} = Tree.Leaf(*z); } }`],
+                  [`match &tree { Leaf(${n}l) => { } Branch(${n}) => { val ${n}r = ${call.replace("PLACE", `${n}.*.*`)}; ${n}.*.*.${side()} = Tree.Leaf(*z); match ${n}r.* { Leaf(${n}s) => { seen = ${n}s.*; } Branch(${n}t) => { } } } }`],
+                  [`match ${reference}.* { Leaf(${n}l) => { seen = ${n}l.*; } Branch(${n}) => { match ${n}.*.*.${side()} { Leaf(${n}m) => { seen = ${n}m.*; } Branch(${n}b) => { } } } }`],
+                  [`match pair.${side()} { Leaf(${n}l) => { seen = ${n}l.*; } Branch(${n}) => { match ${n}.*.*.${side()} { Leaf(${n}m) => { seen = ${n}m.*; } Branch(${n}b) => { } } } }`],
+                  [`${pick(["x", "y", "z"])} = 5;`, `val ${n} = seen.*;`],
+                  [`${reference}.* = Tree.Leaf(*${pick(["x", "y", "z"])});`],
+              ]);
+        keepIfAccepted(() => {
+            const previous = after;
+            after = [...after, ...lines];
+            if (isCall) {
+                references.push(n);
+            }
+
+            return () => {
+                after = previous;
+                if (isCall) {
+                    references.pop();
+                }
+            };
+        });
+    }
+    for (const reference of references) {
+        const n = createName();
+        keepIfAccepted(() => {
+            const previous = after;
+            after = [...after, pick([`pair.${side()} = Tree.Leaf(*z);`, "x = 6;"]), `match ${reference}.* { Leaf(${n}l) => { val ${n}v = ${n}l.*.*; } Branch(${n}) => { } }`];
+
+            return () => {
+                after = previous;
+            };
+        });
+    }
+
+    return format();
+}
+
 function createAnySource([kind = 0, ...numbers]: number[], isKept: StatementFilter): string {
-    switch (kind % 9) {
+    switch (kind % 11) {
         case 1:
             return createChainSource(numbers, isKept);
         case 2:
@@ -1432,6 +1594,10 @@ function createAnySource([kind = 0, ...numbers]: number[], isKept: StatementFilt
             return createArenaSource(numbers, isKept);
         case 6:
             return createViewSource(numbers, isKept);
+        case 7:
+            return createSignatureSource(numbers, isKept);
+        case 8:
+            return createTreeSource(numbers, isKept);
         default:
             return createSource(numbers, isKept);
     }

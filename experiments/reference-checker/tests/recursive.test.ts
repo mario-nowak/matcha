@@ -241,10 +241,7 @@ describe("recursive structures", () => {
         expectRejection(result, "L2 stable reader", 7);
     });
 
-    it("rejects with L2 when checking a write into the left subtree of a fork in a summary while a reference into its right subtree is used", () => {
-        // Every fork in a box of a tree is the summary `root.*.Branch.box**`, so `left` and `right` of the first fork and
-        // of every deeper fork are the same two places. The write goes through the box, so it is a write to the box that
-        // holds the whole summary (R25, R13). The call keeps only a `keep` loan on `branch` (R52).
+    it("accepts the write when checking a write into the left subtree of a fork in a box while a reference into its right subtree is used", () => {
         const result = checkAutomatic([
             "item rightOf(fork: *Fork): *Tree -> fork.*.right = {",
             "    return *fork.*.right;",
@@ -262,11 +259,10 @@ describe("recursive structures", () => {
             "};",
         ]);
 
-        expectRejection(result, "L2 stable reader", 10);
+        expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with L2 when checking a write into the left subtree of a local fork while a reference that a function made to its right subtree is used", () => {
-        // Too strict: the arrow `fork.*.right` counts as "some subtree", because a function folds the paths of a recursive type.
+    it("accepts the write when checking a write into the left subtree of a local fork while a reference that a function made to its right subtree is used", () => {
         const result = checkAutomatic([
             "item rightOf(fork: *Fork): *Tree -> fork.*.right = {",
             "    return *fork.*.right;",
@@ -277,7 +273,7 @@ describe("recursive structures", () => {
             "val seen = right;",
         ]);
 
-        expectRejection(result, "L2 stable reader", 6);
+        expect(result).toEqual({ accepted: true });
     });
 
     it("rejects with L2 when checking a write to a target of a deeper leaf after replace took the subtree out of a summary", () => {

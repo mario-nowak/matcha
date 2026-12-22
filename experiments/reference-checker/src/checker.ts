@@ -82,7 +82,7 @@ function mergeInto(target: State, source: State): boolean {
 }
 
 // The place that holds the references of `cell`. The values that were moved into a closure belong to its one entry.
-const toHolder = (cell: string): string => cell.replace(/\.own$/, "");
+const toHolder = (cell: string): string => cell.replace(/\.\^own$/, "");
 
 const isTemporary = ([root]: Path): boolean => (root as string).startsWith("%");
 
@@ -123,9 +123,10 @@ function readReferences(state: State, cells: Iterable<string>, type: Type, paths
     return value;
 }
 
+// Forgets the references inside a place. A place of the caller behind one of them, such as `@caller.a.*.near.*`, still exists.
 function removeReferences(state: State, cell: string): void {
     for (const key of [...state.references.keys()]) {
-        if (isInside(key, cell)) {
+        if (isInside(key, cell) && !leavesValue(parsePath(key.slice(cell.length + 1)))) {
             state.references.delete(key);
         }
     }
@@ -234,7 +235,7 @@ function createReference(state: State, access: Access, path: Path, step: number,
         }
         // A closure holds references to places of different types. Not every one of them has the rest of the path.
         for (const parentLock of [...reference.locks].filter((held) => paths.hasPath(paths.getPathType(held.place), rest))) {
-            const lock = getLock(table, step, access, rest.length === 0 ? parentLock.place : paths.foldName([...parentLock.place, ...rest]));
+            const lock = getLock(table, step, access, rest.length === 0 ? parentLock.place : paths.fold([...parentLock.place, ...rest]));
             locks.add(lock);
             // A name that starts with an old name is an old name too.
             if (isCurrent(state, parentLock)) {
@@ -370,7 +371,7 @@ function applyOperation(before: State, operation: Operation, step: number, table
     const noteOwner = (into: Path): void => {
         const type = paths.getPathType(into);
         // A `drain` loop frees its hidden list itself. Only the elements can be forgotten.
-        const isDrained = (into[0] as string).startsWith("__for") && type.kind === "list";
+        const isDrained = (into[0] as string).startsWith("@for") && type.kind === "list";
         if (mustRelease(isDrained ? type.element : type)) {
             state.owing.add(into[0] as string);
         }
@@ -748,7 +749,7 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
         }
     };
     const forget = (name: string, type: Type, how: string): never => {
-        const what = name.startsWith("%") ? `a ${formatType(type)}` : name.startsWith("__for") ? "the elements that the loop did not reach" : `the ${formatType(type)} in '${name}'`;
+        const what = name.startsWith("%") ? `a ${formatType(type)}` : name.startsWith("@for") ? "the elements that the loop did not reach" : `the ${formatType(type)} in '${name}'`;
         throw new Rejection("L7 nothing forgotten", line, `${what} may still have to be freed or closed, but ${how}`);
     };
     if (operation.kind === "leave") {
@@ -787,7 +788,7 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
     }
     const isWrite = operation.kind === "store" ? operation.mode !== "fill" : operation.kind === "take" || (operation.kind === "borrow" && operation.access === "write");
     // A loop empties its own hidden list, which is no `var`.
-    const isHidden = (place[0] as string).startsWith("__for");
+    const isHidden = (place[0] as string).startsWith("@for");
     if (isWrite && !isHidden && !isWritable(place, graph)) {
         throw new Rejection("L4 write permission", line, `'${formatPath(place)}' cannot be written`);
     }
