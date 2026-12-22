@@ -1,5 +1,7 @@
 # Core model of the reference checker
 
+A shorter model with a simpler idea for locks is in [path-model.md](path-model.md). The new checker follows that one.
+
 Status — revised draft for review. The safety argument in §5 is conditional. The TypeScript checker has separate obligations (§8).
 
 ## 0. Purpose
