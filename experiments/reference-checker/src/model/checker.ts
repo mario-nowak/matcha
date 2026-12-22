@@ -1,14 +1,14 @@
-import type { Access, FunctionDeclaration, Program, Statement, Type } from "../ast.ts";
-import { checkTypes, type NameInfo } from "../types.ts";
+import { formatType, type Access, type FunctionDeclaration, type Program, type Statement, type Type } from "../ast.ts";
+import { checkTypes, mustConsume, type NameInfo } from "../types.ts";
 import { buildOperations, type CallReference, type ClosureBody, type Graph, type Operation, type Step } from "./operations.ts";
-import { callerRoot, formatPath, getAccess, getFollowingStep, getPointedType, isBehind, isFollowing, isOpaque, isUnknown, isSinglePlace, leavesValue, mayTouch, parsePath, UnsupportedError, type Path, type PathTools, type PointerType } from "./paths.ts";
+import { callerRoot, formatPath, getAccess, getFollowingStep, getPointedType, isBehind, isFollowing, isOpaque, isUnknown, isSinglePlace, leavesValue, mayTouch, parsePath, type Path, type PathTools, type PointerType } from "./paths.ts";
 
 // The checker for the model in docs/feature-designs/value-semantics/path-model.md.
 // It covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions, recursive
-// types, closures and generic functions. Other programs throw an `UnsupportedError`.
+// types, closures, generic functions, explicit frees and errors. Other programs throw an `UnsupportedError`.
 
 // The general rule that a program breaks.
-export type Law = "types" | "L1 exclusive writer" | "L2 stable reader" | "L3 no dangling" | "L4 write permission" | "L5 one owner" | "L6 honest signature";
+export type Law = "types" | "L1 exclusive writer" | "L2 stable reader" | "L3 no dangling" | "L4 write permission" | "L5 one owner" | "L6 honest signature" | "L7 nothing forgotten";
 export type Verdict = { accepted: true } | { accepted: false; law: Law; line: number; message: string };
 
 // A lock on a place under one of its names, for as long as a reference that carries it is in use.
@@ -26,6 +26,8 @@ type State = {
     current: Set<Lock>;
     // The names whose value was moved away.
     moved: Set<string>;
+    // The names and temporaries that may hold a value which must still be released: an open file, or memory in explicit mode.
+    owing: Set<string>;
 };
 
 class Rejection extends Error {
@@ -55,7 +57,7 @@ function cloneReference({ targets, locks }: Reference): Reference {
 }
 
 function cloneState(state: State): State {
-    return { references: new Map([...state.references].map(([cell, reference]) => [cell, cloneReference(reference)])), current: new Set(state.current), moved: new Set(state.moved) };
+    return { references: new Map([...state.references].map(([cell, reference]) => [cell, cloneReference(reference)])), current: new Set(state.current), moved: new Set(state.moved), owing: new Set(state.owing) };
 }
 
 function addReference(references: Map<string, Reference>, cell: string, added: Reference): boolean {
@@ -72,7 +74,7 @@ function addReference(references: Map<string, Reference>, cell: string, added: R
 
 // Adds the facts of `source` to `target`. Returns whether `target` changed.
 function mergeInto(target: State, source: State): boolean {
-    const changes = [addAll(target.current, source.current), addAll(target.moved, source.moved)];
+    const changes = [addAll(target.current, source.current), addAll(target.moved, source.moved), addAll(target.owing, source.owing)];
     for (const [cell, reference] of source.references) {
         changes.push(addReference(target.references, cell, reference));
     }
@@ -82,6 +84,8 @@ function mergeInto(target: State, source: State): boolean {
 
 // The place that holds the references of `cell`. The values that were moved into a closure belong to its one entry.
 const toHolder = (cell: string): string => cell.replace(/\.own$/, "");
+
+const isTemporary = ([root]: Path): boolean => (root as string).startsWith("%");
 
 // The references inside the places, by their path inside the place. All places hold a value of the type.
 function readReferences(state: State, cells: Iterable<string>, type: Type, paths: PathTools): Map<string, Reference> {
@@ -294,9 +298,13 @@ function mixBehindClosures(state: State, cells: Iterable<string>, paths: PathToo
 // The step of the references that a function body starts with.
 const entryStep = -1;
 
+// Whether a value of the type must be released before it ends.
+type MustRelease = (type: Type) => boolean;
+
 // The state at the start of a function body: every reference in a parameter points at its own unknown place, and locks it.
-function createEntryState(declaration: FunctionDeclaration | null, paths: PathTools): State {
-    const state: State = { references: new Map(), current: new Set(), moved: new Set() };
+function createEntryState(declaration: FunctionDeclaration | null, paths: PathTools, mustRelease: MustRelease): State {
+    const owned = declaration?.parameters.filter((parameter) => parameter.owned && mustRelease(parameter.type)) ?? [];
+    const state: State = { references: new Map(), current: new Set(), moved: new Set(), owing: new Set(owned.map((parameter) => parameter.name)) };
     const visited = new Set<string>();
     const visit = (cell: string, type: Type): void => {
         if (visited.has(cell)) {
@@ -325,7 +333,7 @@ function createEntryState(declaration: FunctionDeclaration | null, paths: PathTo
 }
 
 // Computes the state after an operation.
-function applyOperation(before: State, operation: Operation, step: number, table: LockTable, paths: PathTools): State {
+function applyOperation(before: State, operation: Operation, step: number, table: LockTable, paths: PathTools, mustRelease: MustRelease): State {
     const state = cloneState(before);
     const retireLocks = (isRetired: (locked: Path) => boolean): void => {
         for (const lock of [...state.current]) {
@@ -337,9 +345,26 @@ function applyOperation(before: State, operation: Operation, step: number, table
     // After a new value for `w`, the path `w.*` names another place, so the locks on it end. A reference that carries such
     // a lock still locks the old place under its other names. The path `w` itself still names the same place.
     const retireBehind = (place: Path): void => retireLocks((locked) => isBehind(place, locked));
+    // L7: a new value in `into` makes the name or temporary owe a release.
+    const noteOwner = (into: Path): void => {
+        const type = paths.getPathType(into);
+        // A `drain` loop frees its hidden list itself. Only the elements can be forgotten.
+        const isDrained = (into[0] as string).startsWith("__for") && type.kind === "list";
+        if (mustRelease(isDrained ? type.element : type)) {
+            state.owing.add(into[0] as string);
+        }
+    };
     switch (operation.kind) {
         case "junction":
+        case "attempt":
         case "leave":
+            break;
+        case "make":
+            noteOwner(operation.into);
+            break;
+        case "release":
+            removeReferences(state, formatPath(operation.from));
+            state.owing.delete(operation.from[0] as string);
             break;
         case "borrow": {
             const reference = createReference(state, operation.access, operation.place, step, table, paths);
@@ -348,7 +373,11 @@ function applyOperation(before: State, operation: Operation, step: number, table
         }
         case "bundle": {
             const held = operation.parts.flatMap((part) => [...readReferences(state, [part], paths.getPathType([part]), paths).values()]);
-            operation.parts.forEach((part) => removeReferences(state, part));
+            operation.parts.forEach((part) => {
+                removeReferences(state, part);
+                state.owing.delete(part);
+            });
+            noteOwner(operation.into);
             writeReferences(state, new Set([paths.toCell(operation.into)]), new Map([["", mergeReferences(held)]]), paths);
             break;
         }
@@ -357,7 +386,9 @@ function applyOperation(before: State, operation: Operation, step: number, table
         case "move": {
             const value = readReferences(state, resolvePath(state, operation.place, paths).cells, paths.getPathType(operation.place), paths);
             writeReferences(state, new Set([paths.toCell(operation.into)]), value, paths);
+            noteOwner(operation.into);
             if (operation.kind === "move") {
+                state.owing.delete(operation.place[0] as string);
                 removeReferences(state, formatPath(operation.place));
                 state.moved.add(operation.place[0] as string);
             }
@@ -378,7 +409,13 @@ function applyOperation(before: State, operation: Operation, step: number, table
                 return { cells, names: [], reference: mergeReferences([...cells].flatMap((cell) => state.references.get(cell) ?? [])) };
             });
             const mixedByClosures = mixBehindClosures(state, operation.arguments, paths).map((item) => ({ ...item, names: [] }));
-            operation.arguments.forEach((argument) => removeReferences(state, argument));
+            operation.arguments.forEach((argument) => {
+                removeReferences(state, argument);
+                state.owing.delete(argument);
+            });
+            if (!operation.canFail) {
+                noteOwner(operation.into);
+            }
             removeReferences(state, paths.toCell(operation.into));
             for (const { cells, names, reference } of [...results, ...stores, ...mixed, ...mixedByClosures]) {
                 writeReferences(state, cells, new Map([["", reference]]), paths, names, false);
@@ -397,8 +434,12 @@ function applyOperation(before: State, operation: Operation, step: number, table
                 }
             }
             writeReferences(state, cells, value, paths, [operation.place]);
+            state.owing.delete(operation.from[0] as string);
             if (operation.place.length === 1) {
                 state.moved.delete(operation.place[0] as string);
+            }
+            if (operation.place.length === 1 || isTemporary(operation.place)) {
+                noteOwner(operation.place);
             }
             break;
         }
@@ -407,6 +448,7 @@ function applyOperation(before: State, operation: Operation, step: number, table
                 retireLocks((locked) => locked[0] === name);
                 removeReferences(state, name);
                 state.moved.delete(name);
+                state.owing.delete(name);
             }
             break;
     }
@@ -415,14 +457,14 @@ function applyOperation(before: State, operation: Operation, step: number, table
 }
 
 // Computes the state before every step, merged over all paths that reach it. The facts only grow, so this ends.
-function computeStates({ steps, entry, paths }: Graph, entryState: State): Map<number, State> {
+function computeStates({ steps, entry, paths }: Graph, entryState: State, mustRelease: MustRelease): Map<number, State> {
     const table: LockTable = new Map();
     const states = new Map<number, State>([[entry, entryState]]);
     const pending = [entry];
     while (pending.length > 0) {
         const index = pending.pop() as number;
         const step = steps[index] as Step;
-        const after = applyOperation(states.get(index) as State, step.operation, index, table, paths);
+        const after = applyOperation(states.get(index) as State, step.operation, index, table, paths, mustRelease);
         for (const successor of step.successors) {
             const existing = states.get(successor);
             if (!existing) {
@@ -447,8 +489,11 @@ function getHolder(path: Path, paths: PathTools): string | null {
 // The references that an operation reads, as places. A temporary stands for every reference in it. Everything behind them follows from the state.
 // A borrow hands out the references inside its place: `*w` lets the new reference follow `w`. So it counts as a read of `w`.
 function listUses(operation: Operation, paths: PathTools): string[] {
-    if (operation.kind === "junction" || operation.kind === "end") {
+    if (operation.kind === "junction" || operation.kind === "attempt" || operation.kind === "make" || operation.kind === "end") {
         return [];
+    }
+    if (operation.kind === "release") {
+        return [formatPath(operation.from)];
     }
     if (operation.kind === "call") {
         return operation.arguments;
@@ -458,7 +503,7 @@ function listUses(operation: Operation, paths: PathTools): string[] {
     }
     if (operation.kind === "leave") {
         // The caller may read everything behind the parameters later.
-        return [operation.result, callerRoot];
+        return [...(operation.result === null ? [] : [operation.result]), callerRoot];
     }
     const holder = getHolder(operation.place, paths);
     const uses = holder === null ? [] : [holder];
@@ -476,6 +521,9 @@ function listReplaced(operation: Operation, paths: PathTools): string[] {
     const listCertain = (place: Path): string[] => (!leavesValue(place) && isSinglePlace(parsePath(paths.toCell(place))) ? [paths.toCell(place)] : []);
     switch (operation.kind) {
         case "junction":
+        case "attempt":
+        case "make":
+        case "release":
         case "leave":
             return [];
         case "end":
@@ -615,7 +663,7 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
 }
 
 // Checks one operation against the general rules.
-function checkOperation({ operation, line }: Step, state: State, entryState: State, used: Set<string>, graph: Graph): void {
+function checkOperation({ operation, line }: Step, state: State, entryState: State, used: Set<string>, graph: Graph, mustRelease: MustRelease): void {
     const active = listActiveLocks(state, used, graph.paths);
     // L1 and L2. `reach`: "place" covers only the memory of the place. "behind" also covers everything behind its references.
     const checkAccess = (place: Path, access: Access, reach: "place" | "behind"): void => {
@@ -627,10 +675,10 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
             throw new Rejection(law, line, `'${formatPath(place)}' is ${access === "read" ? "read" : "written"}, but a ${lock.access} reference to '${formatPath(lock.place)}' is still in use`);
         }
     };
-    // A call needs no check of its own: making the arguments was checked, and they stay locked until the call.
-    if (operation.kind === "junction" || operation.kind === "call" || operation.kind === "bundle") {
-        return;
-    }
+    const forget = (name: string, type: Type, how: string): never => {
+        const what = name.startsWith("%") ? `a ${formatType(type)}` : name.startsWith("__for") ? "the elements that the loop did not reach" : `the ${formatType(type)} in '${name}'`;
+        throw new Rejection("L7 nothing forgotten", line, `${what} may still have to be freed or closed, but ${how}`);
+    };
     if (operation.kind === "leave") {
         checkPromises(operation, line, state, entryState, graph.paths);
 
@@ -641,7 +689,15 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
         if (dangling) {
             throw new Rejection("L3 no dangling", line, `'${formatPath(dangling.place)}' ends here, but a reference to it is still in use`);
         }
+        const forgotten = operation.names.find((name) => state.owing.has(name) && name !== operation.emptied);
+        if (forgotten !== undefined) {
+            forget(forgotten, graph.paths.getPathType([forgotten]), "it ends here");
+        }
 
+        return;
+    }
+    // A call needs no check of its own: making the arguments was checked, and they stay locked until the call.
+    if (!("place" in operation)) {
         return;
     }
     const { place } = operation;
@@ -649,7 +705,7 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
     if (state.moved.has(place[0] as string) && !isWholeStore) {
         throw new Rejection("L5 one owner", line, `'${place[0]}' may have been moved and is used again`);
     }
-    const isWrite = operation.kind === "store" ? !operation.isNew : operation.kind === "take" || (operation.kind === "borrow" && operation.access === "write");
+    const isWrite = operation.kind === "store" ? operation.mode !== "fill" : operation.kind === "take" || (operation.kind === "borrow" && operation.access === "write");
     // A loop empties its own hidden list, which is no `var`.
     const isHidden = (place[0] as string).startsWith("__for");
     if (isWrite && !isHidden && !isWritable(place, graph)) {
@@ -661,6 +717,14 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
     if (operation.kind === "move" && place.length > 1) {
         throw new Rejection("L5 one owner", line, `'${formatPath(place)}' is a part of another value, so it cannot be moved out`);
     }
+    if (operation.kind === "store" && operation.mode === "assign") {
+        // A name of this body may be empty. For any other place, only the type tells whether it holds an owner.
+        const type = graph.paths.getPathType(place);
+        const isOwnName = isWholeStore && !graph.paths.captured.has(place[0] as string);
+        if (isOwnName ? state.owing.has(place[0] as string) : mustRelease(type)) {
+            forget(formatPath(place), type, "the assignment drops it. `replace` gives it back instead");
+        }
+    }
     if (operation.kind === "store") {
         checkAccess(place, "write", "place");
     } else {
@@ -668,13 +732,13 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
     }
 }
 
-function checkBody(graph: Graph, entryState: State): Verdict {
-    const states = computeStates(graph, cloneState(entryState));
+function checkBody(graph: Graph, entryState: State, mustRelease: MustRelease): Verdict {
+    const states = computeStates(graph, cloneState(entryState), mustRelease);
     const used = computeUsed(graph);
     // The graph is built from the end to the start, so the last step comes first in the program.
     for (const index of [...states.keys()].sort((left, right) => right - left)) {
         try {
-            checkOperation(graph.steps[index] as Step, states.get(index) as State, entryState, used[index] as Set<string>, graph);
+            checkOperation(graph.steps[index] as Step, states.get(index) as State, entryState, used[index] as Set<string>, graph, mustRelease);
         } catch (error) {
             if (error instanceof Rejection) {
                 return { accepted: false, law: error.law, line: error.line, message: error.message };
@@ -709,12 +773,10 @@ export function checkProgram(program: Program): Verdict {
     if (!types.ok) {
         return { accepted: false, law: "types", line: types.line, message: types.message };
     }
-    if (program.explicitFrees) {
-        throw new UnsupportedError("explicit frees");
-    }
+    const mustRelease = (type: Type): boolean => mustConsume(type, types.structures, program.explicitFrees);
     const checkWithClosures = (body: Statement[], declaration: FunctionDeclaration | null, captured?: Set<string>): Verdict => {
         const graph = buildOperations(body, declaration, types, captured);
-        const verdict = checkBody(graph, createEntryState(declaration, graph.paths));
+        const verdict = checkBody(graph, createEntryState(declaration, graph.paths, mustRelease), mustRelease);
         if (!verdict.accepted) {
             return verdict;
         }

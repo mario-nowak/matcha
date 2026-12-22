@@ -13,19 +13,29 @@ export type Operation =
     | { kind: "move"; into: Path; place: Path }
     // `into` gets the value in `place`, which gets a new value next, or belongs to a list that a loop empties.
     | { kind: "take"; into: Path; place: Path }
-    // The value in the temporary `from` goes into `place`. `isNew`: the statement declares the name.
-    | { kind: "store"; place: Path; from: Path; isNew: boolean }
+    // The value in the temporary `from` goes into `place`.
+    // - "fill": the place has no value yet, or its value was taken out before.
+    // - "assign": the old value is dropped.
+    // - "add": the old values stay next to the new one, as in a list.
+    | { kind: "store"; place: Path; from: Path; mode: "fill" | "assign" | "add" }
+    // `into` now holds a complete new value that may own memory or a file.
+    | { kind: "make"; into: Path }
+    // The value in the temporary is freed or closed.
+    | { kind: "release"; from: Path }
+    // The call before may have failed. Then the statement ends here, and the function leaves through an error.
+    | { kind: "attempt" }
     // `into` gets a closure that holds every reference in the temporaries.
     | { kind: "bundle"; into: Path; parts: string[] }
     // A call gives new references to its result and to places behind its arguments. Each one is a borrow through an
     // argument: for `-> stock.*.count`, the result is a borrow of `%1.*.count`, where `%1` holds the argument.
     // `mixed`: folded places behind the arguments. The function sees each of them as one place, so it may move a reference
     // from one of the caller's places to another one.
-    | { kind: "call"; into: Path; arguments: string[]; results: CallReference[]; stores: CallReference[]; mixed: Path[] }
+    | { kind: "call"; into: Path; arguments: string[]; results: CallReference[]; stores: CallReference[]; mixed: Path[]; canFail: boolean }
     // The function returns to its caller. `result` holds the value, and `promises` say where its references may point.
-    | { kind: "leave"; result: string; promises: SignaturePromise[] }
-    // The names end with their block.
-    | { kind: "end"; names: string[] }
+    // Without a result, the function failed.
+    | { kind: "leave"; result: string | null; promises: SignaturePromise[] }
+    // The names end with their block. `emptied`: a loop has taken every element out of this list.
+    | { kind: "end"; names: string[]; emptied?: string }
     // A branch or a merge.
     | { kind: "junction" };
 
@@ -50,6 +60,7 @@ function requireSupportedType(type: Type, structures: Structures, visited = new 
     switch (type.kind) {
         case "int":
         case "unit":
+        case "file":
             return;
         case "reference":
         case "slice":
@@ -205,8 +216,8 @@ function listDeclaredNames(statements: Statement[]): string[] {
 }
 
 function requireSupportedFunction(declaration: FunctionDeclaration, structures: Structures): void {
-    if (declaration.fallible || declaration.resultArrows.some((arrow) => arrow.fresh)) {
-        throw new UnsupportedError(`the failing or arena function '${declaration.name}'`);
+    if (declaration.resultArrows.some((arrow) => arrow.fresh)) {
+        throw new UnsupportedError(`the arena function '${declaration.name}'`);
     }
     [...declaration.parameters.map((parameter) => parameter.type), declaration.resultType].forEach((type) => requireSupportedType(type, structures));
 }
@@ -307,6 +318,7 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                 results: references.filter(({ isResult }) => isResult),
                 stores: references.filter(({ isResult }) => !isResult),
                 mixed: callee.parameters.flatMap((parameter) => listMixedPlaces(parameter, paths).map((path) => [getTemporary(parameter.name), ...path])),
+                canFail: callee.fallible,
             },
         ];
     };
@@ -344,6 +356,7 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                 }),
                 stores: [],
                 mixed: passed.flatMap(({ type, temporary }) => listMixedPlaces({ type }, paths).map((path) => [temporary, ...path])),
+                canFail: false,
             },
         ];
     };
@@ -398,26 +411,39 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             case "items":
                 return [...listIndexOperations(expression.place), { kind: "borrow", into, access: expression.access, place: [...toPath(expression.place), "_"] }];
             case "box":
-                return listOperations(expression.value, [...into, "box"]);
+                return [...listOperations(expression.value, [...into, "box"]), { kind: "make", into }];
             // Each element goes into the same place `_`, next to the elements before it.
             case "list":
-                return expression.elements.flatMap((element) => {
-                    const from = [createTemporary(paths.getPathType([...into, "_"]))];
+                return [
+                    ...expression.elements.flatMap((element): Operation[] => {
+                        const from = [createTemporary(paths.getPathType([...into, "_"]))];
 
-                    return [...listOperations(element, from), { kind: "store", place: [...into, "_"], from, isNew: true }];
-                });
+                        return [...listOperations(element, from), { kind: "store", place: [...into, "_"], from, mode: "add" }];
+                    }),
+                    { kind: "make", into },
+                ];
             case "replace": {
                 const place = toPath(expression.place);
                 const from = [createTemporary(paths.getPathType(place))];
 
-                return [...listOperations(expression.value, from), ...listIndexOperations(expression.place), { kind: "take", into, place }, { kind: "store", place, from, isNew: false }];
+                return [...listOperations(expression.value, from), ...listIndexOperations(expression.place), { kind: "take", into, place }, { kind: "store", place, from, mode: "fill" }];
             }
             case "structure":
-                return expression.fields.flatMap((field) => listOperations(field.value, [...into, field.name]));
+                return [...expression.fields.flatMap((field) => listOperations(field.value, [...into, field.name])), { kind: "make", into }];
             case "variant":
-                return listOperations(expression.value, [...into, expression.caseName]);
+                return [...listOperations(expression.value, [...into, expression.caseName]), { kind: "make", into }];
             case "call":
                 return listCallOperations(expression, into);
+            // If the call fails, there is no result. So the result counts as made only after the attempt.
+            case "try":
+                return [...listCallOperations(expression.call, into), { kind: "attempt" }, { kind: "make", into }];
+            case "open":
+                return [{ kind: "make", into }];
+            case "size": {
+                const place = toPath(expression.place);
+
+                return [...listIndexOperations(expression.place), { kind: "borrow", into: [createTemporary({ kind: "reference", access: "read", target: paths.getPathType(place) })], access: "read", place }];
+            }
             case "closure":
                 return listClosureOperations(expression, into);
             default:
@@ -428,53 +454,110 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
     const getDroppedType = (statement: Extract<Statement, { kind: "expression" }>): Type =>
         statement.value.kind === "call" ? (types.functions.get(statement.value.callee)?.resultType ?? { kind: "unit" }) : (statement.valueType ?? { kind: "unit" });
 
-    const addOperations = (operations: Operation[], line: number, next: number): number => operations.reduceRight((successor, operation) => addStep(operation, line, [successor]), next);
+    // What an exit from a point inside a block ends there: the names of the block, and the statements deferred so far.
+    type Frame = { names: string[]; deferred: Extract<Statement, { kind: "defer" }>[] };
 
-    const listDeclared = (statements: Statement[]): string[] => statements.flatMap((statement) => (statement.kind === "declare" ? [statement.name] : []));
+    const listTemporaries = (operations: Operation[]): string[] => {
+        const roots = operations.flatMap((operation) => {
+            switch (operation.kind) {
+                case "store":
+                    return [operation.from[0], operation.place[0]];
+                case "release":
+                    return [operation.from[0]];
+                default:
+                    return "into" in operation ? [operation.into[0]] : [];
+            }
+        });
 
-    // `outer`: the names of the blocks around this one. An early `return` ends them too.
-    const buildBlock = (statements: Statement[], endLine: number, next: number, outer: string[]): number => {
-        const declared = listDeclared(statements);
-        const end = addStep({ kind: "end", names: declared }, endLine, [next]);
-
-        return statements.reduceRight((successor, statement) => buildStatement(statement, successor, [...outer, ...declared]), end);
+        return [...new Set(roots as string[])].filter((name) => name.startsWith("%"));
     };
 
-    // A `return` evaluates the value, ends every name, and gives the value to the caller.
-    const buildReturn = (value: Expression | null, line: number, scope: string[]): number => {
+    // `frames`: the blocks around the operations, from the outer one to the inner one. An error leaves all of them.
+    const addOperations = (operations: Operation[], line: number, next: number, frames: Frame[]): number =>
+        operations.reduceRight((successor, operation, index) => {
+            if (operation.kind !== "attempt") {
+                return addStep(operation, line, [successor]);
+            }
+            // The values that the statement has made so far are lost.
+            const lost = listTemporaries(operations.slice(0, index));
+            const failure = addStep({ kind: "end", names: lost }, line, [buildExit("error", frames, line, null)]);
+
+            return addStep(operation, line, [successor, failure]);
+        }, next);
+
+    // `free` and `close` take the whole value out of the name, like a move.
+    const buildRelease = (statement: Extract<Statement, { kind: "free" | "close" }>, next: number): number => {
+        const from = [createTemporary(paths.getPathType([statement.name]))];
+
+        return addOperations([{ kind: "move", into: from, place: [statement.name] }, { kind: "release", from }], statement.line, next, []);
+    };
+
+    // Deferred statements run in reverse order, before the names of the block end. `errdefer` runs only on an error.
+    const buildBlockEnd = (kind: "normal" | "error", { names: ended, deferred }: Frame, line: number, next: number): number =>
+        deferred.filter((statement) => kind === "error" || !statement.onError).reduce((successor, { statement }) => buildRelease(statement, successor), addStep({ kind: "end", names: ended }, line, [next]));
+
+    // Leaves every block, from the inner one to the outer one. `result`: the temporary with the value of a `return`.
+    const buildExit = (kind: "normal" | "error", frames: Frame[], line: number, result: string | null): number =>
+        frames.reduce((next, frame) => buildBlockEnd(kind, frame, line, next), declaration ? addStep({ kind: "leave", result, promises: listPromises(result) }, line, []) : addStep({ kind: "junction" }, line, []));
+
+    const listPromises = (result: string | null): SignaturePromise[] =>
+        listSignatureReferences(declaration as FunctionDeclaration, paths)
+            .filter(({ parameter }) => parameter !== null || result !== null)
+            .map(({ parameter, relative, arrows }) => ({
+                holder: parameter === null ? [result as string, ...relative] : [parameter, "*", ...relative],
+                allowed: arrows.flatMap((arrow) => expandArrow(arrow, declaration as FunctionDeclaration, paths)).map((place) => place.path),
+                isNew: parameter === null,
+                isFromCaptures: parameter === null && captured !== undefined,
+            }));
+
+    // `outer`: the blocks around this one. `first`: names that the block has before its first statement.
+    // `buildEnd` builds the normal end of the block.
+    const buildScope = (statements: Statement[], outer: Frame[], first: string[], buildEnd: (frame: Frame) => number): number => {
+        const frame: Frame = { names: [...first], deferred: [] };
+        const before = statements.map((statement) => {
+            const snapshot: Frame = { names: [...frame.names], deferred: [...frame.deferred] };
+            if (statement.kind === "declare") {
+                frame.names.push(statement.name);
+            } else if (statement.kind === "defer") {
+                frame.deferred.push(statement);
+            }
+
+            return snapshot;
+        });
+
+        return statements.reduceRight((next, statement, index) => (statement.kind === "defer" ? next : buildStatement(statement, next, [...outer, before[index] as Frame])), buildEnd(frame));
+    };
+    const buildBlock = (statements: Statement[], endLine: number, next: number, outer: Frame[], first: string[] = []): number =>
+        buildScope(statements, outer, first, (frame) => buildBlockEnd("normal", frame, endLine, next));
+
+    // A `return` evaluates the value, leaves every block, and gives the value to the caller.
+    const buildReturn = (value: Expression | null, line: number, frames: Frame[]): number => {
         const result = createTemporary((declaration as FunctionDeclaration).resultType);
-        const promises = listSignatureReferences(declaration as FunctionDeclaration, paths).map(({ parameter, relative, arrows }) => ({
-            holder: parameter === null ? [result, ...relative] : [parameter, "*", ...relative],
-            allowed: arrows.flatMap((arrow) => expandArrow(arrow, declaration as FunctionDeclaration, paths)).map((place) => place.path),
-            isNew: parameter === null,
-            isFromCaptures: parameter === null && captured !== undefined,
-        }));
-        const leave = addStep({ kind: "leave", result, promises }, line, []);
 
-        return addOperations([...(value ? listOperations(value, [result]) : []), { kind: "end", names: scope }], line, leave);
+        return addOperations(value ? listOperations(value, [result]) : [], line, buildExit("normal", frames, line, result), frames);
     };
 
-    const buildStatement = (statement: Statement, next: number, scope: string[]): number => {
+    const buildStatement = (statement: Statement, next: number, frames: Frame[]): number => {
         switch (statement.kind) {
             case "declare": {
                 const { type } = types.names.get(statement.name) as NameInfo;
                 requireSupportedType(type, types.structures);
                 const from = [createTemporary(type)];
 
-                return addOperations([...listOperations(statement.value, from), { kind: "store", place: [statement.name], from, isNew: true }], statement.line, next);
+                return addOperations([...listOperations(statement.value, from), { kind: "store", place: [statement.name], from, mode: "fill" }], statement.line, next, frames);
             }
             case "assign": {
                 const place = toPath(statement.target);
                 const from = [createTemporary(paths.getPathType(place))];
 
-                return addOperations([...listOperations(statement.value, from), ...listIndexOperations(statement.target), { kind: "store", place, from, isNew: false }], statement.line, next);
+                return addOperations([...listOperations(statement.value, from), ...listIndexOperations(statement.target), { kind: "store", place, from, mode: "assign" }], statement.line, next, frames);
             }
             // The list may move its elements to a larger buffer. So `append` is a store into the place of all elements.
             case "append": {
                 const place = [...toPath(statement.list), "_"];
                 const from = [createTemporary(paths.getPathType(place))];
 
-                return addOperations([...listOperations(statement.value, from), ...listIndexOperations(statement.list), { kind: "store", place, from, isNew: false }], statement.line, next);
+                return addOperations([...listOperations(statement.value, from), ...listIndexOperations(statement.list), { kind: "store", place, from, mode: "add" }], statement.line, next, frames);
             }
             // The loop keeps the slice or the list in a hidden name. Each iteration borrows an element, or takes one out.
             case "for": {
@@ -486,28 +569,29 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                 const bind: Operation = statement.drain
                     ? { kind: "take", into: element, place: [hidden, "_"] }
                     : { kind: "borrow", into: element, access: getAccess(iterableType as PointerType), place: [hidden, "[_]"] };
-                const end = addStep({ kind: "end", names: [hidden] }, statement.endLine, [next]);
+                const end = addStep({ kind: "end", names: [hidden], ...(statement.drain ? { emptied: hidden } : {}) }, statement.endLine, [next]);
                 const head = addStep({ kind: "junction" }, statement.line, []);
-                const inside = [...scope, hidden, statement.binding];
-                const bodyEnd = addStep({ kind: "end", names: [statement.binding] }, statement.endLine, [head]);
-                const body = buildBlock(statement.body, statement.endLine, bodyEnd, inside);
-                (steps[head] as Step).successors = [addOperations([bind, { kind: "store", place: [statement.binding], from: element, isNew: true }], statement.line, body), end];
+                const body = buildBlock(statement.body, statement.endLine, head, [...frames, { names: [hidden], deferred: [] }], [statement.binding]);
+                (steps[head] as Step).successors = [addOperations([bind, { kind: "store", place: [statement.binding], from: element, mode: "fill" }], statement.line, body, frames), end];
 
-                return addOperations([...listOperations(statement.iterable, from), { kind: "store", place: [hidden], from, isNew: true }], statement.line, head);
+                return addOperations([...listOperations(statement.iterable, from), { kind: "store", place: [hidden], from, mode: "fill" }], statement.line, head, frames);
             }
-            case "expression":
-                return addOperations(listOperations(statement.value, [createTemporary(getDroppedType(statement))]), statement.line, next);
+            case "expression": {
+                const dropped = createTemporary(getDroppedType(statement));
+
+                return addOperations([...listOperations(statement.value, [dropped]), { kind: "end", names: [dropped] }], statement.line, next, frames);
+            }
             case "block":
-                return buildBlock(statement.body, statement.endLine, next, scope);
+                return buildBlock(statement.body, statement.endLine, next, frames);
             case "if": {
-                const then = buildBlock(statement.then, statement.thenEndLine, next, scope);
-                const otherwise = statement.otherwise ? buildBlock(statement.otherwise, statement.otherwiseEndLine, next, scope) : next;
+                const then = buildBlock(statement.then, statement.thenEndLine, next, frames);
+                const otherwise = statement.otherwise ? buildBlock(statement.otherwise, statement.otherwiseEndLine, next, frames) : next;
 
                 return addStep({ kind: "junction" }, statement.line, [then, otherwise]);
             }
             case "while": {
                 const head = addStep({ kind: "junction" }, statement.line, []);
-                (steps[head] as Step).successors = [buildBlock(statement.body, statement.endLine, head, scope), next];
+                (steps[head] as Step).successors = [buildBlock(statement.body, statement.endLine, head, frames), next];
 
                 return head;
             }
@@ -518,30 +602,33 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                     const bindingType = paths.getPathType([arm.binding]);
                     requireSupportedType(bindingType, types.structures);
                     const from = [createTemporary(bindingType)];
-                    const end = addStep({ kind: "end", names: [arm.binding] }, arm.endLine, [next]);
-                    const body = buildBlock(arm.body, arm.endLine, end, [...scope, arm.binding]);
+                    const body = buildBlock(arm.body, arm.endLine, next, frames, [arm.binding]);
 
-                    return addOperations([{ kind: "borrow", into: from, access: statement.access, place: [...place, arm.caseName] }, { kind: "store", place: [arm.binding], from, isNew: true }], arm.line, body);
+                    return addOperations([{ kind: "borrow", into: from, access: statement.access, place: [...place, arm.caseName] }, { kind: "store", place: [arm.binding], from, mode: "fill" }], arm.line, body, frames);
                 });
 
-                return addOperations(listIndexOperations(statement.place), statement.line, addStep({ kind: "junction" }, statement.line, arms));
+                return addOperations(listIndexOperations(statement.place), statement.line, addStep({ kind: "junction" }, statement.line, arms), frames);
             }
             case "return":
-                return buildReturn(statement.value, statement.line, scope);
+                return buildReturn(statement.value, statement.line, frames);
+            case "fail":
+                return buildExit("error", frames, statement.line, null);
+            case "free":
+            case "close":
+                return buildRelease(statement, next);
             default:
                 throw new UnsupportedError(`statement '${statement.kind}'`);
         }
     };
 
-    if (declaration) {
-        requireSupportedFunction(declaration, types.structures);
-        const scope = [...declaration.parameters.map((parameter) => parameter.name), ...listDeclared(body)];
-        const exit = buildReturn(declaration.result, declaration.result ? declaration.resultLine : declaration.endLine, scope);
-
-        return { entry: body.reduceRight((successor, statement) => buildStatement(statement, successor, scope), exit), steps, names, paths, closures };
-    }
-    const exit = addStep({ kind: "junction" }, 0, []);
     const lastLine = body.reduce((line, statement) => Math.max(line, statement.line), 0);
+    if (!declaration) {
+        const entry = buildScope(body, [], [], (frame) => buildExit("normal", [frame], lastLine, null));
 
-    return { entry: buildBlock(body, lastLine, exit, []), steps, names, paths, closures };
+        return { entry, steps, names, paths, closures };
+    }
+    requireSupportedFunction(declaration, types.structures);
+    const entry = buildScope(body, [], declaration.parameters.map((parameter) => parameter.name), (frame) => buildReturn(declaration.result, declaration.result ? declaration.resultLine : declaration.endLine, [frame]));
+
+    return { entry, steps, names, paths, closures };
 }

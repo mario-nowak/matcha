@@ -1079,14 +1079,131 @@ function createGenericSource(numbers: number[], isKept: StatementFilter): string
     return lines.join("\n");
 }
 
+// Programs with `explicit frees;`. Every owner needs a release, so a program cannot grow line by line. Instead, each step
+// changes a valid function body somewhere: a new owner with its release, a new statement, or a block around some lines.
+function createFreeSource(numbers: number[], isKept: StatementFilter): string {
+    let position = 0;
+    let nameCount = 0;
+    const roll = (count: number): number => (numbers[position++] ?? 0) % count;
+    const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
+    const createName = (): string => `n${(nameCount += 1)}`;
+    const isExplicit = roll(5) > 0;
+    const before = [
+        ...(isExplicit ? ["explicit frees;"] : []),
+        "item Both = moving structure { left: Box<int>; right: Box<int>; };",
+        "item Slot = moving union { Count: int, Boxed: Box<int> };",
+        "item may(): int ! = { if ? { fail; } return 1; };",
+        "item mayBox(): Box<int> ! = { if ? { fail; } return Box(1); };",
+        "item drop(^drop1: Box<int>): unit = { free(drop1); };",
+        "item pass(^pass1: Box<int>): Box<int> = { return pass1; };",
+        "item mayPass(^mayPass1: Box<int>): Box<int> ! = { errdefer free(mayPass1); val mayPass2 = try may(); return mayPass1; };",
+        "item second(^second1: Box<int>, second2: int): Box<int> = { return second1; };",
+        "item join(^join1: Box<int>, ^join2: Box<int>): Both = { return Both { left = join1, right = join2 }; };",
+        "item look(look1: *Box<int>): *int -> look1.* = { return *look1.*.*; };",
+        "item hand<T>(^hand1: T): T -> hand1.* = { return hand1; };",
+        "item run(given: *int): unit ! = {",
+    ];
+    const after = ["};", "var x = 1;", "try run(*x);", "try run(*x);"];
+    let body: string[] = ["var seen = given;"];
+    const format = (lines: string[]): string => [...before, ...lines, ...after].join("\n");
+    const change = (lines: string[]): boolean => {
+        const isAccepted = isKept(format(lines));
+        body = isAccepted ? lines : body;
+
+        return isAccepted;
+    };
+    const insert = (lines: string[], at: number, ...added: string[]): string[] => [...lines.slice(0, at), ...added, ...lines.slice(at)];
+    const boxes: string[] = [];
+    const lists: string[] = [];
+    const others: string[] = [];
+    const owners = (): string[] => [...boxes, ...lists, ...others];
+
+    const addOwner = (): void => {
+        const name = createName();
+        const element = createName();
+        const box = (): string => pick(["Box(1)", "Box(2)", "try mayBox()", ...(boxes.length > 0 ? [`pass(^${pick(boxes)})`, `try mayPass(^${pick(boxes)})`, `second(^${pick(boxes)}, try may())`, `hand(^${pick(boxes)})`] : [])]);
+        const kind = roll(8);
+        const [value, group] =
+            kind < 4 ? [box(), boxes]
+            : kind === 4 ? [`List(${box()}, ${box()})`, lists]
+            : kind === 5 ? [pick([`Both { left = ${box()}, right = ${box()} }`, `Slot.Boxed(${box()})`, "Slot.Count(1)"]), others]
+            : kind === 6 ? ["List(open(), open())", lists]
+            : [boxes.length > 0 ? `[^${pick(boxes)}] () => { return 1; }` : "List(1, 2)", others];
+        const isFile = value.includes("open()");
+        const release = isFile ? `for ${element} in drain(${name}) { close(${element}); }` : group === lists ? `for ${element} in drain(${name}) { free(${element}); }` : pick([`free(${name});`, `free(${name});`, group === boxes ? `drop(^${name});` : `free(${name});`]);
+        const at = 1 + roll(body.length);
+        const later = at + 1 + roll(body.length - at + 1);
+        const declared = insert(body, at, `var ${name} = ${value};`);
+        const lines = roll(4) === 0 && group !== lists ? insert(declared, at + 1, `defer free(${name});`) : roll(5) === 0 && group === boxes ? insert(insert(declared, at + 1, `errdefer free(${name});`), later + 1, release) : insert(declared, later, release);
+        if (change(lines)) {
+            group.push(name);
+        }
+    };
+    const createStatement = (): string => {
+        const name = createName();
+        const box = boxes.length > 0 ? pick(boxes) : "none";
+        const other = boxes.length > 0 ? pick(boxes) : "none";
+        const owner = owners().length > 0 ? pick(owners()) : "none";
+
+        return pick([
+            "if ? { fail; }",
+            "if ? { return; }",
+            `val ${name} = try may();`,
+            `seen = *${box}.*;`,
+            `seen = look(*${box});`,
+            "seen = given;",
+            `val ${name} = seen.*;`,
+            `${box}.* = 5;`,
+            `${box} = pass(^${box});`,
+            `${box} = try mayPass(^${box});`,
+            `${box} = second(^${box}, try may());`,
+            `${box} = Box(3);`,
+            `free(${owner});`,
+            `val ${name} = replace(&${box}, Box(4)); free(${name});`,
+            `val ${name} = replace(&${box}, try mayBox()); free(${name});`,
+            `val ${name} = join(^${box}, ^${other}); free(${name});`,
+            `val ${name} = ${box}; free(${name});`,
+            `if ? { free(${box}); ${box} = Box(6); }`,
+            `if ? { free(${box}); return; }`,
+            `if ? { free(${box}); fail; }`,
+            ...(lists.length > 0 ? [`append(${pick(lists)}, ${pick(["Box(7)", "try mayBox()", `^${box}`.slice(1)])});`, `for ${name} in items(${pick(lists)}) { seen = *${name}.*.*; }`] : []),
+            `val ${name} = List(${box}, try mayBox()); for ${name}e in drain(${name}) { if ? { free(${name}e); } else { drop(^${name}e); } }`,
+            `for ${name} in drain(${lists.length > 0 ? pick(lists) : "none"}) { free(${name}); ${pick(["", "val " + name + "m = try may();", "if ? { fail; }"])} }`,
+        ]);
+    };
+    for (let count = 10 + roll(22); count > 0; count -= 1) {
+        const choice = roll(10);
+        if (choice < 4 || boxes.length === 0) {
+            addOwner();
+        } else if (choice < 7) {
+            change(insert(body, 1 + roll(body.length), createStatement()));
+        } else if (choice === 7) {
+            // Without this line, the program is mostly wrong. The checker must see that.
+            const complete = body.flatMap((line, index) => (index > 0 && line.split("{").length === line.split("}").length && line !== "} else {" ? [index] : []));
+            if (complete.length > 0) {
+                const removed = pick(complete);
+                change(body.filter((_, index) => index !== removed));
+            }
+        } else {
+            const start = 1 + roll(body.length);
+            const end = start + roll(body.length - start + 1);
+            change([...body.slice(0, start), pick(["if ? {", "while ? {", "{"]), ...body.slice(start, end), "}", ...body.slice(end)]);
+        }
+    }
+
+    return format(body);
+}
+
 function createAnySource([kind = 0, ...numbers]: number[], isKept: StatementFilter): string {
-    switch (kind % 6) {
+    switch (kind % 7) {
         case 1:
             return createChainSource(numbers, isKept);
         case 2:
             return createClosureSource(numbers, isKept);
         case 3:
             return createGenericSource(numbers, isKept);
+        case 4:
+            return createFreeSource(numbers, isKept);
         default:
             return createSource(numbers, isKept);
     }

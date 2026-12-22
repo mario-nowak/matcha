@@ -594,10 +594,11 @@ slice[1].* = 3;
 
 **Why the fuzzer missed them.** It never built a chain of three write references in two branches, and it never stored a reborrow of one element into another one. `applyCrossedBorrowOperation` in `src/generator.ts` now does both.
 
-## Three more holes in the old checker (2026-12-22)
+## Four more holes in the old checker (2026-12-22)
 
-The new checker in `src/model/` rejects these programs. The old checker in `src/checker.ts` accepted all three, and each one breaks at run time.
+The new checker in `src/model/` rejects these programs. The old checker in `src/checker.ts` accepted all four, and each one breaks at run time.
 
 1. **A function unhooks a node.** After `first.*.next = second.*.*.next;`, the first node points at the third one. The signature does not say so. Inside the function, all nodes after the first one are the same summary place, so the old rule "it points where it pointed before" holds. The old checker still accepts this. See `examples/model/chain-unhooks-a-node.mt`.
 2. **A function calls a closure twice.** `val a = action(); val b = action();` with `action: &() => *int`. The type of the parameter does not say that the closure writes, so the old checker counts the second call as a read. The old checker still accepts this. See `examples/model/closure-twice-in-function.mt`.
 3. **A closure writes through a reference that was moved in.** `[^w] () => { w.* = 8; }` did not count as a closure that writes. The error was in the type pass, which both checkers use. It is fixed there (`writesCaptures()` in `src/captures.ts`). See `examples/model/closure-moved-writer.mt`.
+4. **An error in the middle of a statement loses a value.** In `two(^b, try may())`, the box is already moved out of `b` when `may` fails. Nobody frees it. The old checker looks only at names when an error leaves a function, not at the values that the statement has made so far. It still accepts this. See `examples/model/free-lost-argument.mt`.

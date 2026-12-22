@@ -1,6 +1,6 @@
 # The path model
 
-Status: draft of 2026-12-22. It covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions, recursive types, closures and generic functions. The new checker in `experiments/reference-checker/src/model/` implements it.
+Status: draft of 2026-12-22. It covers numbers, structures, references, branches, loops, blocks, functions, boxes, lists, unions, recursive types, closures, generic functions, explicit frees and errors. The new checker in `experiments/reference-checker/src/model/` implements it.
 
 This is the short model. It replaces the exemptions of `core-model.md` (section 2.3 there) with a simpler idea: **a reference locks its target under every name that reaches the target.**
 
@@ -40,15 +40,19 @@ The checker translates each statement into these operations:
 | `end` | ends the names of a block |
 | `bundle` | puts several references into one closure |
 | `call` | gives new references to a result, and to places behind the arguments |
+| `make` | finishes a new value that may own memory or a file |
+| `release` | frees or closes a value |
+| `attempt` | the call before may have failed, and then the function leaves through an error |
 | `leave` | returns from a function body |
 
 ## 3. What the checker knows
 
-At each point the checker knows three things. Each one is a possible fact, so where paths meet, it takes the union. No fact is a guarantee, so a merge cannot get one wrong.
+At each point the checker knows four things. Each one is a possible fact, so where paths meet, it takes the union. No fact is a guarantee, so a merge cannot get one wrong.
 
 1. For each reference: where it may point, and which locks it has.
 2. Which locks are up to date. Two borrows of the same path are two locks, because only one of them may be outdated.
 3. Which names may have been moved.
+4. Which names and temporaries may hold a value that must still be released.
 
 ## 4. In use
 
@@ -69,6 +73,7 @@ A reference is in use if a later operation may read it before it gets a new valu
 | L4 write permission | A write needs a `var`, or write references only on its path. |
 | L5 one owner | A moved name cannot be used until it gets a new value. Only a whole name can be moved. |
 | L6 honest signature | When a function returns, every reference that the caller can see is one that the caller already had, or the arrows name every way to its target. |
+| L7 nothing forgotten | A value that must be released cannot end, and an assignment cannot drop it. |
 
 An operation touches a locked place in two cases:
 
@@ -171,16 +176,38 @@ val other = copy(*pair);     // `other.f` is `pair.f`, and `other.g` is `pair.g`
 3. A call uses the type that it gives `T`. If `T` is a structure with two references, each of them keeps its own locks.
 4. A result of a type that is not `T`, such as `*T`, follows the normal rule for arrows.
 
-## 11. Known strictness
+## 11. Frees, files and errors
+
+**A value that must be released is a debt of the name that holds it.** That is an open file, and with `explicit frees;` also a value that owns memory.
+
+1. A new value puts the debt on its temporary. A store, a move or a call hands the debt on with the value.
+2. `free`, `close` and a `^` argument pay it.
+3. At the end of a name, there must be no debt on any path (L7).
+4. An assignment cannot drop a value with a debt. `replace` gives the old value back instead.
+
+An exit is `return`, `fail`, or a `try` whose call fails. It leaves every block, from the inner one to the outer one. In each block, the deferred statements run first, in reverse order. Then the names end. So L3, L6 and L7 apply to every exit without a rule of their own.
+
+A failing `try` can stop a statement in the middle:
+
+```matcha
+val pair = join(Box(1), try mayBox());    // Rejected: who frees the first box?
+```
+
+The first box is only in a temporary. The error ends the temporary, so L7 rejects the program. The way out is a name with an `errdefer`.
+
+A `drain` loop frees the list itself. The elements that it did not reach are still a debt, so an exit out of the loop needs elements that own nothing.
+
+## 12. Known strictness
 
 1. A reference that is copied, moved or borrowed counts as read, also if nothing follows it later.
 2. After `pair.g = &pair.f.*;`, the whole `pair` cannot be moved while `g` is in use. The lock is on `pair.f.*`, and a move would change that path.
 3. After `slice[0] = &slice[0].*;`, the list counts as linked, although the new reference replaces its own source.
 4. A store through a reference, such as `slot.* = other;`, does not end the use of the old value. So the old value still counts as in use before the store.
-5. A result of a closure that owns values counts as pointing into the closure, also if it is a copy of a reference that was moved in.
+5. L7 looks at the type of a union, not at the active case.
+6. A result of a closure that owns values counts as pointing into the closure, also if it is a copy of a reference that was moved in.
 
-## 12. Open
+## 13. Open
 
-1. Failing functions, explicit frees and arenas are missing.
+1. Arenas are missing.
 2. The soundness is argued and tested, not proven.
 3. The checker is not built for speed. One expression with dozens of nested calls took 21 seconds, because the number of names grows with each level.
