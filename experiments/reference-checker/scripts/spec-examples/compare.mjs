@@ -11,8 +11,8 @@ for (const [index, entry] of manifest.entries()) {
     if (entry.expected.accepted) {
         ok = verdict === "checker: accepted";
     } else {
-        const m = verdict.match(/^checker: rejected by (\S+) at line (\d+): (.*)$/);
-        ok = m !== null && Number(m[2]) === entry.expected.line && (entry.expected.typeRule ? m[1] === "type" && (entry.expected.checker === "type" || m[3].startsWith(entry.expected.checker + ":")) : m[1] === entry.expected.checker);
+        const m = verdict.match(/^checker: rejected by (\S+)[a-z ]* at line (\d+): (.*)$/);
+        ok = m !== null && Number(m[2]) === entry.expected.line && (entry.expected.typeRule ? m[1] === "types" && (entry.expected.checker === "type" || m[3].startsWith(entry.expected.checker + ":")) : m[1] === entry.expected.checker);
     }
     if (!ok) failures += 1;
     console.log(`${ok ? "ok  " : "FAIL"} ${entry.name} ${entry.first}\n      ${verdict}${extra ? "\n      " + extra : ""}`);

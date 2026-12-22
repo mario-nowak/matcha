@@ -13,7 +13,7 @@ for (const block of blocks) {
     let m;
     if (/^\/\/ Accepted\./.test(first)) {
         expected = { accepted: true };
-    } else if ((m = first.match(/^\/\/ Rejected on line (\d+): (\S+) \(checker (type )?(R\d+|type)\)\./))) {
+    } else if ((m = first.match(/^\/\/ Rejected on line (\d+): (\S+) \(checker (type )?([RL]\d+|type)\)\./))) {
         expected = { accepted: false, line: Number(m[1]), rule: m[2], typeRule: Boolean(m[3]) || m[4] === "type", checker: m[4] };
     } else {
         continue;

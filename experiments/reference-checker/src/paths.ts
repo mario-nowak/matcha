@@ -1,5 +1,5 @@
-import { formatType, isSameType, type Access, type Type } from "../ast.ts";
-import { getFieldType, type NameInfo, type Structures } from "../types.ts";
+import { formatType, isSameType, type Access, type Type } from "./ast.ts";
+import { getFieldType, type NameInfo, type Structures } from "./types.ts";
 
 // A place as a name and the steps after it. `writer.*.count` is `writer`, `*`, `count`.
 // - A field, a union case, `box` (the value in a box) and `_` (the elements of a list) stay inside the value.

@@ -117,7 +117,7 @@ let runs = 0;
 function check(name, source, expected = "accepted", choices = [[]], errors) {
     const program = parseProgram(source);
     const verdict = checkProgram(program);
-    assert.equal(verdict.accepted ? "accepted" : verdict.rule, expected, name + " " + JSON.stringify(verdict));
+    assert.equal(verdict.accepted ? "accepted" : verdict.law.split(" ")[0], expected, name + " " + JSON.stringify(verdict));
     for (const [index, path] of choices.entries()) {
         const { violations } = interpret(program, path);
         if (verdict.accepted) assert.deepEqual(violations, [], name);
@@ -126,28 +126,28 @@ function check(name, source, expected = "accepted", choices = [[]], errors) {
     }
 }
 
-check("projected store after free", "explicit frees; var b = Box(1); free(b); b.* = 42;", "R4", [[]], [["use-after-move"]]);
+check("projected store after free", "explicit frees; var b = Box(1); free(b); b.* = 42;", "L5", [[]], [["use-after-move"]]);
 check("whole root revival", "explicit frees; var b = Box(1); free(b); b = Box(2); b.* = 3; free(b);");
 check("immutable binding of writer", "var x = 1; val w = &x; w.* = 2;");
-check("shared step cannot write", "var x = 1; val w = &x; val r = *w; r.*.* = 2;", "R2", [[]], [["shared-write"]]);
+check("shared step cannot write", "var x = 1; val w = &x; val r = *w; r.*.* = 2;", "L4", [[]], [["shared-write"]]);
 check("value changed in its old slot",
-    "var x = 1; var w = &x; val child = &w.*; w = &child.*; child.* = 2; w.* = 3;", "R9", [[]], [["unique-alias"]]);
+    "var x = 1; var w = &x; val child = &w.*; w = &child.*; child.* = 2; w.* = 3;", "L1", [[]], [["unique-alias"]]);
 const branch = "var x = 1; var y = 2; var w = &x; val child = &w.*; if ? { w = &child.*; } else { w = &y; } ";
-check("reversed ancestry on one edge", branch + "child.* = 2; w.* = 3;", "R9", [[true], [false]], [["unique-alias"], []]);
+check("reversed ancestry on one edge", branch + "child.* = 2; w.* = 3;", "L1", [[true], [false]], [["unique-alias"], []]);
 check("fresh unrelated value", "var x = 1; var y = 2; var w = &x; val child = &w.*; w = &y; w.* = 3; child.* = 4;");
 check("incoming parameter and surviving result",
     "item pass(p: &int): &int -> p.* = { return &p.*; }; var x = 1; val w = pass(&x); w.* = 3;");
 check("earlier argument kept until call",
-    "item pair(p: &int, q: *int): unit = { }; var x = 1; pair(&x, *x);", "R9");
+    "item pair(p: &int, q: *int): unit = { }; var x = 1; pair(&x, *x);", "L1");
 check("cleanup on both exits",
     "explicit frees; item finish(): int ! = { val b = Box(1); defer free(b); if ? { fail; } return b.*; }; val answer = try finish();",
     "accepted", [[true], [false]]);
 check("error cleanup after transfer",
     "explicit frees; item consume(^owned: Box<int>): int ! = { free(owned); if ? { fail; } return 1; }; " +
-    "item finish(^b: Box<int>): int ! = { errdefer free(b); return try consume(^b); }; val box = Box(1); val answer = try finish(^box);", "R4", [[true], [false]], [["use-after-move"], []]);
+    "item finish(^b: Box<int>): int ! = { errdefer free(b); return try consume(^b); }; val box = Box(1); val answer = try finish(^box);", "L5", [[true], [false]], [["use-after-move"], []]);
 
-const probes = ["R8", "R9", "R2", "R8", "R9", "accepted", "R9", "accepted", "R9", "R8",
-    "accepted", "type", "type", "R21", "R21", "R21", "R8"];
+const probes = ["L2", "L1", "L4", "L2", "accepted", "accepted", "accepted", "accepted", "accepted", "accepted",
+    "accepted", "types", "types", "L3", "L6", "L6", "L2"];
 for (const [index, expected] of probes.entries()) {
     const name = "p" + String(index + 1).padStart(2, "0");
     const file = new URL("../examples/core-model/" + name + ".mt", import.meta.url);

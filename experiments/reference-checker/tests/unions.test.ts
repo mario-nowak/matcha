@@ -1,28 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { checkProgram, type CheckResult } from "../src/checker.ts";
+import { checkProgram, type Law, type Verdict } from "../src/checker.ts";
 import { parseProgram } from "../src/parser.ts";
 
 const structures = ["item Point = structure { x: int; y: int; };", "item Shape = union { Circle: int, Spot: *Point };", "item Owned = moving union { Empty: int, Boxed: Box<int> };"];
 
 // Line numbers in the tests count from the first line after the structures, and after the mode line.
-function checkAutomatic(lines: string[]): CheckResult {
+function checkAutomatic(lines: string[]): Verdict {
     const result = checkProgram(parseProgram([...structures, ...lines].join("\n")));
 
     return result.accepted ? result : { ...result, line: result.line - structures.length };
 }
 
-function checkExplicit(lines: string[]): CheckResult {
+function checkExplicit(lines: string[]): Verdict {
     const result = checkProgram(parseProgram(["explicit frees;", ...structures, ...lines].join("\n")));
 
     return result.accepted ? result : { ...result, line: result.line - structures.length - 1 };
 }
 
-function expectRejection(result: CheckResult, rule: string, line: number): void {
-    expect(result).toMatchObject({ accepted: false, rule, line });
+function expectRejection(result: Verdict, law: Law, line: number): void {
+    expect(result).toMatchObject({ accepted: false, law, line });
 }
 
-function expectTypeRejection(result: CheckResult, rule: string): void {
-    expect(result).toMatchObject({ accepted: false, rule: "type", message: expect.stringContaining(`${rule}:`) });
+function expectTypeRejection(result: Verdict, rule: string): void {
+    expect(result).toMatchObject({ accepted: false, law: "types", message: expect.stringContaining(`${rule}:`) });
 }
 
 describe("unions", () => {
@@ -39,22 +39,22 @@ describe("unions", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R2 when checking a match with & on a val", () => {
+        it("rejects with L4 when checking a match with & on a val", () => {
             const result = checkAutomatic(["val shape = Shape.Circle(1);", "match &shape {", "    Circle(radius) => {", "        radius.* = 2;", "    }", "    Spot(spot) => {", "    }", "}"]);
 
-            expectRejection(result, "R2", 3);
+            expectRejection(result, "L4 write permission", 6);
         });
 
-        it("rejects with R8 when checking an assignment to the union while a binding is in use", () => {
+        it("rejects with L2 when checking an assignment to the union while a binding is in use", () => {
             const result = checkAutomatic(["var shape = Shape.Circle(1);", "match shape {", "    Circle(radius) => {", "        shape = Shape.Circle(2);", "        val r = radius.*;", "    }", "    Spot(spot) => {", "    }", "}"]);
 
-            expectRejection(result, "R8", 4);
+            expectRejection(result, "L2 stable reader", 4);
         });
 
-        it("rejects with R9 when checking an assignment to the union while a binding of a match with & is in use", () => {
+        it("rejects with L1 when checking an assignment to the union while a binding of a match with & is in use", () => {
             const result = checkAutomatic(["var shape = Shape.Circle(1);", "match &shape {", "    Circle(radius) => {", "        shape = Shape.Circle(2);", "        radius.* = 3;", "    }", "    Spot(spot) => {", "    }", "}"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
         it("accepts the assignment when checking an assignment to the union after the last use of the binding", () => {
@@ -63,7 +63,7 @@ describe("unions", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R9 when checking an assignment to the union while a reference that left the arm is in use", () => {
+        it("rejects with L1 when checking an assignment to the union while a reference that left the arm is in use", () => {
             const result = checkAutomatic([
                 "var shape = Shape.Circle(1);",
                 "var other = 0;",
@@ -79,16 +79,16 @@ describe("unions", () => {
                 "kept.* = 3;",
             ]);
 
-            expectRejection(result, "R9", 11);
+            expectRejection(result, "L1 exclusive writer", 11);
         });
 
-        it("rejects with R8 when checking a write to the point that a payload reference points at", () => {
+        it("rejects with L2 when checking a write to the point that a payload reference points at", () => {
             const result = checkAutomatic(["var point = Point { x = 1, y = 2 };", "val shape = Shape.Spot(*point);", "point.x = 3;", "match shape {", "    Circle(radius) => {", "    }", "    Spot(spot) => {", "        val x = spot.*.*.x;", "    }", "}"]);
 
-            expectRejection(result, "R8", 3);
+            expectRejection(result, "L2 stable reader", 3);
         });
 
-        it("rejects with R8 when checking a call result that points into the payload while the union is reassigned", () => {
+        it("rejects with L2 when checking a call result that points into the payload while the union is reassigned", () => {
             const result = checkAutomatic([
                 "item pick(shape: *Shape, fallback: *int): *int -> shape.*, fallback.* = {",
                 "    match shape.* {",
@@ -107,10 +107,10 @@ describe("unions", () => {
                 "val r = chosen.*;",
             ]);
 
-            expectRejection(result, "R8", 14);
+            expectRejection(result, "L2 stable reader", 14);
         });
 
-        it("rejects with R21 when checking a return of a binding from a union the arrows do not name", () => {
+        it("rejects with L6 when checking a return of a binding from a union the arrows do not name", () => {
             const result = checkAutomatic([
                 "item pick(shape: *Shape, fallback: *int): *int -> fallback.* = {",
                 "    match shape.* {",
@@ -124,15 +124,15 @@ describe("unions", () => {
                 "};",
             ]);
 
-            expectRejection(result, "R21", 4);
+            expectRejection(result, "L6 honest signature", 4);
         });
     });
 
     describe("owners", () => {
-        it("rejects with R37 when checking a union with a box payload that is never freed", () => {
+        it("rejects with L7 when checking a union with a box payload that is never freed", () => {
             const result = checkExplicit(["val owned = Owned.Boxed(Box(1));"]);
 
-            expectRejection(result, "R37", 1);
+            expectRejection(result, "L7 nothing forgotten", 1);
         });
 
         it("accepts the union when checking a free of a union with a box payload", () => {
@@ -141,10 +141,10 @@ describe("unions", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R38 when checking an assignment over a union that may own a box", () => {
+        it("rejects with L7 when checking an assignment over a union that may own a box", () => {
             const result = checkExplicit(["var owned = Owned.Boxed(Box(1));", "owned = Owned.Empty(0);", "free(owned);"]);
 
-            expectRejection(result, "R38", 2);
+            expectRejection(result, "L7 nothing forgotten", 2);
         });
 
         it("accepts the assignment when checking an assignment over a union with a box payload in automatic mode", () => {
@@ -153,16 +153,16 @@ describe("unions", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R8 when checking a free of the union while a binding is in use", () => {
+        it("rejects with L2 when checking a free of the union while a binding is in use", () => {
             const result = checkExplicit(["val owned = Owned.Boxed(Box(1));", "match owned {", "    Empty(n) => {", "        free(owned);", "        val v = n.*;", "    }", "    Boxed(b) => {", "        free(owned);", "    }", "}"]);
 
-            expectRejection(result, "R8", 4);
+            expectRejection(result, "L2 stable reader", 4);
         });
 
-        it("rejects with R4 when checking a use of a moving union after it was moved", () => {
+        it("rejects with L5 when checking a use of a moving union after it was moved", () => {
             const result = checkAutomatic(["val owned = Owned.Empty(1);", "val moved = owned;", "val again = owned;"]);
 
-            expectRejection(result, "R4", 3);
+            expectRejection(result, "L5 one owner", 3);
         });
     });
 
@@ -188,7 +188,7 @@ describe("unions", () => {
         it("rejects the type when checking a use of a binding after its arm", () => {
             const result = checkAutomatic(["val shape = Shape.Circle(1);", "match shape {", "    Circle(radius) => {", "    }", "    Spot(spot) => {", "    }", "}", "val r = radius.*;"]);
 
-            expect(result).toMatchObject({ accepted: false, rule: "type", line: 8, message: expect.stringContaining("unknown name 'radius'") });
+            expect(result).toMatchObject({ accepted: false, law: "types", line: 8, message: expect.stringContaining("unknown name 'radius'") });
         });
 
         it("rejects with R49 when checking a direct access to the payload of a case", () => {
@@ -230,7 +230,7 @@ describe("unions", () => {
         it("rejects the type when checking a match on a value that is not a union", () => {
             const result = checkAutomatic(["val point = Point { x = 1, y = 2 };", "match point {", "    x(value) => {", "    }", "}"]);
 
-            expect(result).toMatchObject({ accepted: false, rule: "type", message: expect.stringContaining("match needs a union") });
+            expect(result).toMatchObject({ accepted: false, law: "types", message: expect.stringContaining("match needs a union") });
         });
     });
 

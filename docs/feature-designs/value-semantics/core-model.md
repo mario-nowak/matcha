@@ -1,6 +1,6 @@
 # Core model of the reference checker
 
-A shorter model with a simpler idea for locks is in [path-model.md](path-model.md). The new checker follows that one.
+A shorter model with a simpler idea for locks is in [path-model.md](path-model.md). The checker follows that one. This document stays as history.
 
 Status — revised draft for review. The safety argument in §5 is conditional. The TypeScript checker has separate obligations (§8).
 
@@ -428,7 +428,7 @@ The probes are in `experiments/reference-checker/examples/core-model/`. These ob
 
 ## 9. Validation and open obligations
 
-Run `node scripts/check-core-model.mjs` from `experiments/reference-checker`. The script compares a finite authority matrix with explicit loan histories, checks weakening at joins and reuse of slots, and runs small source programs through the existing checker and interpreter. Those programs exercise availability, writability, reborrowing, argument and result lifetimes, and error cleanup. The matrix experiment enumerates all 29 occupancy and ancestry states reachable with three unique slots, 519 enabled transitions and 841 ordered pairs of predecessor states. It compares transfers after each join to the two concrete continuations. A negative control checks that replacing intersection with union would admit unjustified ancestry. This concerns ancestry alone, independent of which source programs can produce those states. It does not execute the full model.
+Run `node scripts/check-core-model.mjs` from `experiments/reference-checker`. The script compares a finite authority matrix with explicit loan histories, checks weakening at joins and reuse of slots, and runs small source programs through the existing checker and interpreter. Since 2026-12-22, this is the checker for `path-model.md`, so some verdicts differ from the table in §8.1. Those programs exercise availability, writability, reborrowing, argument and result lifetimes, and error cleanup. The matrix experiment enumerates all 29 occupancy and ancestry states reachable with three unique slots, 519 enabled transitions and 841 ordered pairs of predecessor states. It compares transfers after each join to the two concrete continuations. A negative control checks that replacing intersection with union would admit unjustified ancestry. This concerns ancestry alone, independent of which source programs can produce those states. It does not execute the full model.
 
 Before claiming soundness of a compiler, discharge these obligations.
 

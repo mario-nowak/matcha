@@ -1,6 +1,6 @@
-import { intType, isSameType, substituteType, type Access, type Arrow, type Expression, type FunctionDeclaration, type Place, type Statement, type Type } from "../ast.ts";
-import { isMovingType, type Functions, type NameInfo, type Structures } from "../types.ts";
-import { findCapturedPlaces } from "../captures.ts";
+import { intType, isSameType, substituteType, type Access, type Arrow, type Expression, type FunctionDeclaration, type Place, type Statement, type Type } from "./ast.ts";
+import { isMovingType, type Functions, type NameInfo, type Structures } from "./types.ts";
+import { findCapturedPlaces } from "./captures.ts";
 import { createPathTools, formatPath, getAccess, getFollowingStep, getPointedType, isOpaque, isPointer, isUnknown, leavesValue, parsePath, type Path, type PathTools, type PointerType, type TypedPath } from "./paths.ts";
 
 // The basic operations of the model. A statement becomes several of them, with a temporary such as `%3` for each value.

@@ -55,7 +55,7 @@ export function containsFile(type: Type, structures: Structures, visited = new S
 }
 
 // R37: a value owns memory if freeing it frees heap memory. A value of an unmarked type parameter may be such a value.
-export function ownsMemory(type: Type, structures: Structures, visited = new Set<string>()): boolean {
+function ownsMemory(type: Type, structures: Structures, visited = new Set<string>()): boolean {
     switch (type.kind) {
         case "box":
         case "list":
@@ -240,7 +240,7 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
 // The type one path segment further: `*` follows a reference, `box` enters the value a box owns, anything else is a field.
 // In an arena, `#<id>` and `#c<id>` are new places (R43, R44). Any other segment in an arena is a cell the checker cannot name.
 // R54: a summary segment such as `**` or `box**` has the type of the step it repeats.
-export function stepType(type: Type, segment: string, structures: Structures, arenaSites?: Map<string, Type>): Type {
+function stepType(type: Type, segment: string, structures: Structures, arenaSites?: Map<string, Type>): Type {
     if (segment.endsWith("**")) {
         return stepType(type, segment === "**" ? "*" : segment.slice(0, -2), structures, arenaSites);
     }
@@ -283,18 +283,13 @@ function getIndirectionKind(type: Type, segment: string): IndirectionKind | null
     return null;
 }
 
-// Whether `segment` is a step that a value of this type has: a field or a case, `*`, `box`, `_`, or a summary of one of them.
-export function isTypedStep(type: Type, segment: string, structures: Structures): boolean {
-    return getIndirectionKind(type, segment) !== null || getFieldType(type, segment, structures) !== undefined;
-}
-
 // No place of a program needs a path this long: R54 summarizes every recursion, so a path only grows with the nesting of
 // its types. A longer path shows a bug in the checker that could make a path grow without end, and with it a search over
 // paths or the fixpoint over states (see "A checker that did not terminate" in FINDINGS.md).
 export const maxPathSegments = 64;
 
 // R54: a summary segment stands for one or more repetitions of its step: `**` for references, `box**` and `_**` inline.
-export function isSummarySegment(segment: string): boolean {
+function isSummarySegment(segment: string): boolean {
     return segment.endsWith("**");
 }
 
@@ -305,7 +300,7 @@ function getSummarySegment(kind: IndirectionKind): string {
 const inlineRecursion = new WeakMap<Structures, Map<string, boolean>>();
 
 // R54: a type is inline-recursive if a value of it can hold another value of it in its own memory, through boxes and lists.
-export function isInlineRecursive(type: Type, structures: Structures): boolean {
+function isInlineRecursive(type: Type, structures: Structures): boolean {
     const cache = inlineRecursion.get(structures) ?? new Map<string, boolean>();
     inlineRecursion.set(structures, cache);
     const key = formatType(type);

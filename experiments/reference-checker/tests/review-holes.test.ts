@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { checkProgram, type CheckResult } from "../src/checker.ts";
+import { checkProgram, type Law, type Verdict } from "../src/checker.ts";
 import { parseProgram } from "../src/parser.ts";
 
 // Holes found by the review of docs/feature-designs/value-semantics/reference-rules.md on 2026-12-21. For each rejected
 // program, the interpreter reports a real error at run time. See "Holes found by the review" in FINDINGS.md.
 
-function checkSource(lines: string[]): CheckResult {
+function checkSource(lines: string[]): Verdict {
     return checkProgram(parseProgram(lines.join("\n")));
 }
 
-function expectRejection(result: CheckResult, rule: string, line: number, message?: RegExp): void {
-    expect(result).toMatchObject({ accepted: false, rule, line });
+function expectRejection(result: Verdict, law: Law, line: number, message?: RegExp): void {
+    expect(result).toMatchObject({ accepted: false, law, line });
     if (message) {
         expect(result).toMatchObject({ message: expect.stringMatching(message) });
     }
@@ -19,10 +19,10 @@ function expectRejection(result: CheckResult, rule: string, line: number, messag
 const firstOfList = ["item firstOf(l: *List<*int>): **int -> l.* = {", "    val s = items(l.*);", "    return *s[0];", "};"];
 
 describe("call results that point at list elements (R24, R28)", () => {
-    it("rejects with R8 when checking a write to the target of a list element that a call result under a plain arrow points at", () => {
+    it("rejects with L2 when checking a write to the target of a list element that a call result under a plain arrow points at", () => {
         const result = checkSource([...firstOfList, "var a = 1;", "var refs = List(*a, *a);", "val r = firstOf(*refs);", "val inner = r.*;", "a = 3;", "val v = inner.*;"]);
 
-        expectRejection(result, "R8", 9);
+        expectRejection(result, "L2 stable reader", 9);
     });
 
     it("accepts a write to a place that no list element points at when checking a call result that points at a list element", () => {
@@ -31,7 +31,7 @@ describe("call results that point at list elements (R24, R28)", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R8 when checking a write to the target of a reference that was stored through a call result into a list element", () => {
+    it("rejects with L2 when checking a write to the target of a reference that was stored through a call result into a list element", () => {
         const result = checkSource([
             "item firstOf(l: &List<*int>): &*int -> l.* = {",
             "    val s = mutableItems(l.*);",
@@ -47,10 +47,10 @@ describe("call results that point at list elements (R24, R28)", () => {
             "val v = reader[0].*;",
         ]);
 
-        expectRejection(result, "R8", 10);
+        expectRejection(result, "L2 stable reader", 10);
     });
 
-    it("rejects with R8 when checking a write to the target of a list element in a structure field that a call result points at", () => {
+    it("rejects with L2 when checking a write to the target of a list element in a structure field that a call result points at", () => {
         const result = checkSource([
             "item Bag = moving structure {",
             "    values: List<*int>;",
@@ -67,14 +67,14 @@ describe("call results that point at list elements (R24, R28)", () => {
             "val v = inner.*;",
         ]);
 
-        expectRejection(result, "R8", 12);
+        expectRejection(result, "L2 stable reader", 12);
     });
 });
 
 const lever = ["item Lever = moving structure {", "    handle: &*int;", "};"];
 
 describe("stores through write references that a parameter's value reaches (R22)", () => {
-    it("rejects with R22 when checking a store of a reference to a local through a write reference inside a ^ structure parameter", () => {
+    it("rejects with L3 when checking a store of a reference to a local through a write reference inside a ^ structure parameter", () => {
         const result = checkSource([
             ...lever,
             "item stash(^lever: Lever): unit = {",
@@ -88,10 +88,10 @@ describe("stores through write references that a parameter's value reaches (R22)
             "val v = slot.*;",
         ]);
 
-        expectRejection(result, "R22", 7, /lever\.handle\.\*/);
+        expectRejection(result, "L3 no dangling", 7, /'local' ends here/);
     });
 
-    it("rejects with R22 when checking a store of a reference to a local through a write reference inside a ^ box parameter", () => {
+    it("rejects with L3 when checking a store of a reference to a local through a write reference inside a ^ box parameter", () => {
         const result = checkSource([
             "item stash(^boxed: Box<&*int>): unit = {",
             "    val local = 5;",
@@ -104,10 +104,10 @@ describe("stores through write references that a parameter's value reaches (R22)
             "val v = slot.*;",
         ]);
 
-        expectRejection(result, "R22", 4, /boxed\.box\.\*/);
+        expectRejection(result, "L3 no dangling", 4, /'local' ends here/);
     });
 
-    it("rejects with R22 when checking a store of a reference to a local through a write reference inside a closure parameter", () => {
+    it("rejects with L3 when checking a store of a reference to a local through a write reference inside a closure parameter", () => {
         const result = checkSource([
             ...lever,
             "var a = 1;",
@@ -121,10 +121,10 @@ describe("stores through write references that a parameter's value reaches (R22)
             "val v = slot.*;",
         ]);
 
-        expectRejection(result, "R22", 10, /lever\.handle\.\*/);
+        expectRejection(result, "L3 no dangling", 10, /'local' ends here/);
     });
 
-    it("rejects with R22 when checking a store through a reference behind a write reference parameter and an arrow on the field that holds the reference", () => {
+    it("rejects with L6 when checking a store through a reference behind a write reference parameter and an arrow on the field that holds the reference", () => {
         const result = checkSource([
             ...lever,
             "item stash(lever: &Lever { handle -> other.* }, other: *int): unit = {",
@@ -139,10 +139,10 @@ describe("stores through write references that a parameter's value reaches (R22)
             "val v = slot.*;",
         ]);
 
-        expectRejection(result, "R22", 6, /lever\.\*\.handle\.\*/);
+        expectRejection(result, "L6 honest signature", 6, /may point into 'other\.\*'/);
     });
 
-    it("rejects with R22 when checking a store through a list element of a write reference parameter and an arrow on the parameter", () => {
+    it("rejects with L6 when checking a store through a list element of a write reference parameter and an arrow on the parameter", () => {
         const result = checkSource([
             "item stash(writers: &List<&*int> -> other.*, other: *int): unit = {",
             "    val slice = mutableItems(writers.*);",
@@ -157,7 +157,7 @@ describe("stores through write references that a parameter's value reaches (R22)
             "val v = slot.*;",
         ]);
 
-        expectRejection(result, "R22", 4, /writers\.\*\._\.\*/);
+        expectRejection(result, "L6 honest signature", 4, /may point into 'other\.\*'/);
     });
 
     it("accepts a store of the old target through a write reference inside a ^ structure parameter", () => {
@@ -183,13 +183,13 @@ describe("closure types at generic calls (R32, R35)", () => {
     it("rejects with the type rule R32 when checking a generic call that passes a writing closure to a * parameter of a function type", () => {
         const result = checkSource(["item apply<T: Copyable>(action: *(int) => unit, given: T): unit = {", "    action(1);", "};", ...writingClosure, "apply(*addToSum, 1);"]);
 
-        expectRejection(result, "type", 8, /^R32:/);
+        expectRejection(result, "types", 8, /^R32:/);
     });
 
     it("rejects with the type rule when checking a generic call that passes a writing closure to a by-value parameter of a written function type", () => {
         const result = checkSource(["item run<T: Copyable>(^action: (int) => unit, given: T): unit = {", "    action(1);", "};", ...writingClosure, "run(^addToSum, 1);"]);
 
-        expectRejection(result, "type", 8, /argument 1 of 'run' needs/);
+        expectRejection(result, "types", 8, /argument 1 of 'run' needs/);
     });
 
     it("rejects with the type rule when checking a generic call whose write reference argument points at a closure type that cannot take the closure the call may store", () => {
@@ -207,12 +207,12 @@ describe("closure types at generic calls (R32, R35)", () => {
             "val y = r.*;",
         ]);
 
-        expectRejection(result, "type", 11, /argument 2 of 'put' points at/);
+        expectRejection(result, "types", 11, /argument 2 of 'put' points at/);
     });
 
     it("rejects with the type rule when checking a generic call with '^' on a value that is not a place", () => {
         const result = checkSource(["item pass<T>(^value: T): T -> value.* = {", "    return value;", "};", "var a = 1;", "val r = pass(^&a);"]);
 
-        expectRejection(result, "type", 5, /'\^' needs a place/);
+        expectRejection(result, "types", 5, /'\^' needs a place/);
     });
 });

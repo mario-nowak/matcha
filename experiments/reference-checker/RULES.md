@@ -1,5 +1,7 @@
 # Rules
 
+**History (2026-12-22).** The checker follows `docs/feature-designs/value-semantics/path-model.md` now. This file lists the rules of the old checker. Only the rules that the type pass reports, such as R47, are still in the code.
+
 The rules come from `docs/feature-designs/value-semantics/learning-matcha-systems-draft2.mt`. Each check in the checker names the rule it applies. A later slice adds rules. It never renumbers them.
 
 ## Slice 1: locals, references, and blocks

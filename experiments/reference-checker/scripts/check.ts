@@ -13,7 +13,7 @@ if (!path) {
 const program = parseProgram(readFileSync(path, "utf8"));
 const choices = [...choiceText].map((character) => character === "t");
 const verdict = checkProgram(program);
-console.log(verdict.accepted ? "checker: accepted" : `checker: rejected by ${verdict.rule} at line ${verdict.line}: ${verdict.message}`);
+console.log(verdict.accepted ? "checker: accepted" : `checker: rejected by ${verdict.law} at line ${verdict.line}: ${verdict.message}`);
 const violations = interpret(program, choices).violations;
 console.log(violations.length === 0 ? "interpreter: no violation" : violations.map((violation) => `interpreter: ${violation.kind} at line ${violation.line}: ${violation.message}`).join("\n"));
 if (verdict.accepted && violations.length > 0) {

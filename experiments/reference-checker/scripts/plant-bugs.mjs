@@ -1,12 +1,12 @@
-// Plants bugs in copies of the model checker, and shows whether the attack and the examples in `examples/model` find them.
-// A bug that nothing finds means that the attack is too weak at that spot. Usage: node scripts/model/plant-bugs.mjs [seconds] [name part]
+// Plants bugs in copies of the checker, and shows whether the attack and the examples in `examples/verdicts` find them.
+// A bug that nothing finds means that the attack is too weak at that spot. Usage: node scripts/plant-bugs.mjs [seconds] [name part]
 import { spawn } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseProgram } from "../../src/parser.ts";
+import { parseProgram } from "../src/parser.ts";
 
-const project = new URL("../..", import.meta.url).pathname;
+const project = new URL("..", import.meta.url).pathname;
 const [seconds = "40", namePart = ""] = process.argv.slice(2);
 // Name, file, text, replacement.
 const bugs = [
@@ -46,7 +46,7 @@ const bugs = [
     ["free: an exit forgets the hidden list of a loop", "operations", "[...frames, { names: [hidden], deferred: [] }], [statement.binding]);", "frames, [statement.binding]);"],
     ["free: an exit leaves only the inner block", "operations", "frames.reduce((next, frame) => buildBlockEnd(kind, frame, line, next),", "frames.slice(-1).reduce((next, frame) => buildBlockEnd(kind, frame, line, next),"],
     ["free: a released value can still be used", "checker", "state.moved.add(operation.place[0] as string);", "state.moved.delete(operation.place[0] as string);"],
-    ["arena: a write to the arena leaves its cells alone", "checker", '(access === "read" && (lock.access === "read" || isInCell))', '(isInCell || (access === "read" && lock.access === "read"))'],
+    ["arena: a write to the arena leaves its cells alone", "checker", '(canOnlyRead && (lock.access === "read" || isInCell))', '(isInCell || (canOnlyRead && lock.access === "read"))'],
     ["arena: nobody asks what a function stored in its cells", "operations", "const references = [...listSignatureReferences(callee, paths), ...inCells]", "const references = [...listSignatureReferences(callee, paths)]"],
     ["arena: a function never links its cells", "checker", "return stored ? mergeReferences([stored, link]) : link;", "return stored;"],
     ["arena: all cells of one create are one place", "paths", ' || step === "own" || isCellStep(step) ||', ' || step === "own" ||'],
@@ -57,19 +57,19 @@ const bugs = [
 ].filter(([name]) => name.includes(namePart));
 
 const folder = mkdtempSync(join(tmpdir(), "planted-"));
-const examples = readdirSync(join(project, "examples/model")).filter((file) => file.endsWith(".mt"));
+const examples = readdirSync(join(project, "examples/verdicts")).filter((file) => file.endsWith(".mt"));
 const run = async ([name, file, text, replacement], index) => {
     const sources = join(folder, String(index), "src");
     cpSync(join(project, "src"), sources, { recursive: true });
-    const path = join(sources, "model", `${file}.ts`);
+    const path = join(sources, `${file}.ts`);
     const original = readFileSync(path, "utf8");
     if (original.split(text).length !== 2) {
         return `${name}: the text to replace does not occur exactly once`;
     }
     writeFileSync(path, original.replace(text, () => replacement));
-    const { checkProgram } = await import(`${sources}/model/checker.ts`);
+    const { checkProgram } = await import(`${sources}/checker.ts`);
     const wrong = examples.filter((example) => {
-        const source = readFileSync(join(project, "examples/model", example), "utf8");
+        const source = readFileSync(join(project, "examples/verdicts", example), "utf8");
         try {
             return source.startsWith("// Rejected") && checkProgram(parseProgram(source)).accepted;
         } catch {
@@ -78,7 +78,7 @@ const run = async ([name, file, text, replacement], index) => {
         }
     });
     const output = await new Promise((resolve) => {
-        const child = spawn(process.execPath, [join(project, "scripts/model/hunt.mjs"), "7", seconds, sources]);
+        const child = spawn(process.execPath, [join(project, "scripts/hunt.mjs"), "7", seconds, sources]);
         let collected = "";
         child.stdout.on("data", (data) => (collected += data));
         child.stderr.on("data", (data) => (collected += data));

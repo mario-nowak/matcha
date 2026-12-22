@@ -1,12 +1,12 @@
-// Grows random programs along the border of what the model checker accepts, and runs them. Stops at the first hole.
-// Usage: node scripts/model/hunt.mjs [seed] [seconds] [folder with the sources of another checker]
+// Grows random programs along the border of what the checker accepts, and runs them. Stops at the first hole.
+// Usage: node scripts/hunt.mjs [seed] [seconds] [folder with the sources of another checker]
 import fc from "fast-check";
-import { createCoreProgramArbitrary } from "../../src/model/generator.ts";
-import { interpret } from "../../src/interpreter.ts";
-import { parseProgram } from "../../src/parser.ts";
+import { createCoreProgramArbitrary } from "../src/growing-generator.ts";
+import { interpret } from "../src/interpreter.ts";
+import { parseProgram } from "../src/parser.ts";
 
-const [seedText = "1", secondsText = "60", sources = new URL("../../src", import.meta.url).pathname] = process.argv.slice(2);
-const { checkProgram } = await import(`${sources}/model/checker.ts`);
+const [seedText = "1", secondsText = "60", sources = new URL("../src", import.meta.url).pathname] = process.argv.slice(2);
+const { checkProgram } = await import(`${sources}/checker.ts`);
 const isKept = (source) => checkProgram(parseProgram(source)).accepted;
 const until = Date.now() + Number(secondsText) * 1000;
 let seed = Number(seedText) * 1000;

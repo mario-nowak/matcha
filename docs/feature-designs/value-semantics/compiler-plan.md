@@ -70,7 +70,7 @@ Each stage ends with working programs, e2e tests, and the differential test agai
 2. **References.**
    - Syntax and types for `*T`, `&T`, `*x`, `&x` and `.*`.
    - `*` is a prefix in expression position and multiplication between operands, so the parser can tell them apart.
-3. **The checker, first part (prototype slices 1 to 3):** locals, branches, loops, fields, and the lock rules R1 to R20, on the MIR. Diagnostics get a second span ("still in use here").
+3. **The checker, first part (prototype slices 1 to 3):** locals, branches, loops, fields, and the general rules L1 to L5 of `path-model.md`, on the MIR. Diagnostics get a second span ("still in use here").
 4. **Functions with arrows (slices 4 and 14).**
 5. **Heap memory, explicit from the start (slices 5, 6, 9 and 10):** allocators, `Box`, `List`, slices, `String`, `free`, `defer` and arenas.
 6. **Errors, unions and recursion (slices 11, 12, 13 and 16).**
@@ -79,7 +79,7 @@ Each stage ends with working programs, e2e tests, and the differential test agai
 
 ## The rules to implement
 
-`reference-rules.md` states the current rules, grouped by topic, with an accepted and a rejected example for each. Its section "Stages" maps the rules to the stages above. Its section "How the checker works" says what the MIR must give the checker.
+`path-model.md` states the rules for references: seven general rules and the operations that the MIR must give the checker. `reference-rules.md` states the rules about types and syntax, with examples. Its section "Stages" maps topics to the stages above. Its section "How the checker works" describes the old checker and is out of date.
 
 ## The oracle
 

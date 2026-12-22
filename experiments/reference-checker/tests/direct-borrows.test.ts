@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkProgram, type CheckResult } from "../src/checker.ts";
+import { checkProgram, type Law, type Verdict } from "../src/checker.ts";
 import { parseProgram } from "../src/parser.ts";
 
 // Slice 18 (R57): a borrow in the code takes only `keep` loans on the holders on its way, like a call result (R52).
@@ -16,12 +16,12 @@ const prelude = [
     "item Figure = structure { shape: Shape; count: int; };",
 ];
 
-function checkSource(lines: string[]): CheckResult {
+function checkSource(lines: string[]): Verdict {
     return checkProgram(parseProgram([...prelude, ...lines].join("\n")));
 }
 
-function expectRejection(result: CheckResult, rule: string, line: number): void {
-    expect(result).toMatchObject({ accepted: false, rule, line: line + prelude.length });
+function expectRejection(result: Verdict, law: Law, line: number): void {
+    expect(result).toMatchObject({ accepted: false, law, line: line + prelude.length });
 }
 
 const depotLines = ["var depot = Stock { count = 1, total = 2 };", "val keeper = &depot;"];
@@ -40,22 +40,22 @@ describe("direct borrows keep their path (R57)", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R9 when checking a write through the holder to the borrowed field while the borrow is in use", () => {
+        it("rejects with L1 when checking a write through the holder to the borrowed field while the borrow is in use", () => {
             const result = checkSource([...depotLines, "val held = &keeper.*.count;", "keeper.*.count = 5;", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R9 when checking a read of the whole value through the holder while the borrow is in use", () => {
+        it("rejects with L1 when checking a read of the whole value through the holder while the borrow is in use", () => {
             const result = checkSource([...depotLines, "val held = &keeper.*.count;", "val copy = keeper.*;", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R9 when checking a direct write to another field while the borrow keeps the holder in use", () => {
+        it("accepts the write when checking a direct write to another field while the borrow keeps the holder in use", () => {
             const result = checkSource([...depotLines, "val held = &keeper.*.count;", "depot.total = 5;", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expect(result).toEqual({ accepted: true });
         });
 
         it("accepts a write through the holder to another field when checking a read borrow through a write reference", () => {
@@ -64,10 +64,10 @@ describe("direct borrows keep their path (R57)", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R8 when checking a write through the holder to the field of a read borrow that is still in use", () => {
+        it("rejects with L2 when checking a write through the holder to the field of a read borrow that is still in use", () => {
             const result = checkSource([...depotLines, "val seen = *keeper.*.count;", "keeper.*.count = 5;", "val v = seen.*;"]);
 
-            expectRejection(result, "R8", 4);
+            expectRejection(result, "L2 stable reader", 4);
         });
     });
 
@@ -86,25 +86,25 @@ describe("direct borrows keep their path (R57)", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R9 when checking a holder that is moved into another name while the borrow is in use", () => {
+        it("rejects with L1 when checking a holder that is moved into another name while the borrow is in use", () => {
             const result = checkSource([...depotLines, "val held = &keeper.*.count;", "val moved = keeper;", "moved.*.total = 7;", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R9 when checking a holder that is moved into a call while the borrow is in use", () => {
+        it("rejects with L1 when checking a holder that is moved into a call while the borrow is in use", () => {
             const result = checkSource([...depotLines, "val held = &keeper.*.count;", "poke(keeper);", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R9 when checking a borrow of the holder itself that is passed to a call while the borrow is in use", () => {
+        it("rejects with L1 when checking a borrow of the holder itself that is passed to a call while the borrow is in use", () => {
             const result = checkSource(["var depot = Stock { count = 1, total = 2 };", "var keeper = &depot;", "val held = &keeper.*.count;", "pokeThrough(&keeper);", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R9 when checking a holder that replace() takes out while the borrow is in use", () => {
+        it("rejects with L1 when checking a holder that replace() takes out while the borrow is in use", () => {
             const result = checkSource([
                 "var depot = Stock { count = 1, total = 2 };",
                 "var spare = Stock { count = 1, total = 2 };",
@@ -115,22 +115,22 @@ describe("direct borrows keep their path (R57)", () => {
                 "held.* = 3;",
             ]);
 
-            expectRejection(result, "R9", 5);
+            expectRejection(result, "L1 exclusive writer", 5);
         });
 
-        it("rejects with R9 when checking a holder that is moved into a call while a call result reached through it is in use", () => {
+        it("rejects with L1 when checking a holder that is moved into a call while a call result reached through it is in use", () => {
             const result = checkSource([...depotLines, "val held = countOf(&keeper.*);", "poke(keeper);", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R9 when checking a borrow of the holder itself that is passed to a call while a call result reached through it is in use", () => {
+        it("rejects with L1 when checking a borrow of the holder itself that is passed to a call while a call result reached through it is in use", () => {
             const result = checkSource(["var depot = Stock { count = 1, total = 2 };", "var keeper = &depot;", "val held = countOf(&keeper.*);", "pokeThrough(&keeper);", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R9 when checking a holder that replace() takes out while a call result reached through it is in use", () => {
+        it("rejects with L1 when checking a holder that replace() takes out while a call result reached through it is in use", () => {
             const result = checkSource([
                 "var depot = Stock { count = 1, total = 2 };",
                 "var spare = Stock { count = 1, total = 2 };",
@@ -141,19 +141,19 @@ describe("direct borrows keep their path (R57)", () => {
                 "held.* = 3;",
             ]);
 
-            expectRejection(result, "R9", 5);
+            expectRejection(result, "L1 exclusive writer", 5);
         });
 
-        it("rejects with R9 when checking a closure that captures through the holder to the borrowed field while the borrow is in use", () => {
+        it("rejects with L1 when checking a closure that captures through the holder to the borrowed field while the borrow is in use", () => {
             const result = checkSource(["var depot = Stock { count = 1, total = 2 };", "var keeper = &depot;", "val held = &keeper.*.count;", "var bump = () => { poke(&keeper.*); };", "bump();", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R10 when checking a borrow that is used after the block of its target ends", () => {
+        it("rejects with L3 when checking a borrow that is used after the block of its target ends", () => {
             const result = checkSource(["var spot = 0;", "var held = &spot;", "{", "    var depot = Stock { count = 1, total = 2 };", "    val keeper = &depot;", "    held = &keeper.*.count;", "}", "held.* = 3;"]);
 
-            expectRejection(result, "R10", 8);
+            expectRejection(result, "L3 no dangling", 7);
         });
 
         it("accepts a borrow that is used after the block of the holder ends when checking a target outside the block", () => {
@@ -162,10 +162,10 @@ describe("direct borrows keep their path (R57)", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R9 when checking a reborrow through the holder that is passed to a call while the borrow is in use", () => {
+        it("rejects with L1 when checking a reborrow through the holder that is passed to a call while the borrow is in use", () => {
             const result = checkSource([...depotLines, "val held = &keeper.*.count;", "poke(&keeper.*);", "held.* = 3;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
         it("accepts a new value for a read reference when checking a read borrow through it that is still in use", () => {
@@ -188,34 +188,34 @@ describe("direct borrows keep their path (R57)", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R9 when checking a write through the reference while its reborrow is in use", () => {
+        it("rejects with L1 when checking a write through the reference while its reborrow is in use", () => {
             const result = checkSource(["var x = 1;", "val writer = &x;", "val again = &writer.*;", "writer.* = 3;", "again.* = 2;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R9 when checking a read borrow of the reference itself while its reborrow is in use", () => {
+        it("rejects with L1 when checking a read borrow of the reference itself while its reborrow is in use", () => {
             const result = checkSource(["var x = 1;", "var writer = &x;", "val again = &writer.*;", "val peek = *writer;", "again.* = 2;", "val v = peek.*.*;"]);
 
-            expectRejection(result, "R9", 4);
+            expectRejection(result, "L1 exclusive writer", 4);
         });
 
-        it("rejects with R9 when checking a holder that gets a reborrow of its own borrow while both are in use", () => {
+        it("rejects with L1 when checking a holder that gets a reborrow of its own borrow while both are in use", () => {
             const result = checkSource(["var x = 1;", "var keeper = &x;", "val held = &keeper.*;", "keeper = &held.*;", "held.* = 3;", "keeper.* = 2;"]);
 
-            expectRejection(result, "R9", 5);
+            expectRejection(result, "L1 exclusive writer", 5);
         });
 
-        it("rejects with R9 when checking a holder that gets a call result from its own borrow while both are in use", () => {
+        it("rejects with L1 when checking a holder that gets a call result from its own borrow while both are in use", () => {
             const result = checkSource(["var x = 1;", "var keeper = &x;", "val held = pass(&keeper.*);", "keeper = pass(&held.*);", "held.* = 3;", "keeper.* = 2;"]);
 
-            expectRejection(result, "R9", 5);
+            expectRejection(result, "L1 exclusive writer", 5);
         });
 
-        it("rejects with R9 when checking two names that are reborrowed from each other on different paths", () => {
+        it("rejects with L1 when checking two names that are reborrowed from each other on different paths", () => {
             const result = checkSource(["var x = 1;", "var y = 1;", "var keeper = &x;", "var held = &y;", "if ? {", "    held = &keeper.*;", "} else {", "    keeper = &held.*;", "}", "held.* = 3;", "keeper.* = 2;"]);
 
-            expectRejection(result, "R9", 10);
+            expectRejection(result, "L1 exclusive writer", 10);
         });
     });
 
@@ -226,10 +226,10 @@ describe("direct borrows keep their path (R57)", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R8 when checking an append through the holder while a slice of the list is in use", () => {
+        it("rejects with L2 when checking an append through the holder while a slice of the list is in use", () => {
             const result = checkSource(["var bag = Bag { values = List(1, 2), count = 0 };", "val keeper = &bag;", "val reader = items(keeper.*.values);", "append(keeper.*.values, 3);", "val v = reader[0];"]);
 
-            expectRejection(result, "R8", 4);
+            expectRejection(result, "L2 stable reader", 4);
         });
 
         it("accepts a write through the holder to another field when checking a match binding behind a write reference", () => {
@@ -250,7 +250,7 @@ describe("direct borrows keep their path (R57)", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R8 when checking a write through the holder to the matched union while a binding is in use", () => {
+        it("rejects with L2 when checking a write through the holder to the matched union while a binding is in use", () => {
             const result = checkSource([
                 "var figure = Figure { shape = Shape.Circle(5), count = 0 };",
                 "val keeper = &figure;",
@@ -265,7 +265,7 @@ describe("direct borrows keep their path (R57)", () => {
                 "}",
             ]);
 
-            expectRejection(result, "R8", 5);
+            expectRejection(result, "L2 stable reader", 5);
         });
 
         it("accepts a use after the loop when checking a for binding that is kept in a name", () => {
@@ -280,10 +280,10 @@ describe("direct borrows keep their path (R57)", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with R8 when checking an append after the loop while a kept for binding is in use", () => {
+        it("rejects with L2 when checking an append after the loop while a kept for binding is in use", () => {
             const result = checkSource(["var numbers = List(1, 2);", "var zero = 0;", "var kept = *zero;", "for number in items(numbers) {", "    kept = number;", "}", "append(numbers, 3);", "val v = kept.*;"]);
 
-            expectRejection(result, "R8", 7);
+            expectRejection(result, "L2 stable reader", 7);
         });
     });
 });

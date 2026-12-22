@@ -4,17 +4,24 @@ Date: 2026-12-21.
 
 ## 1. Purpose and status
 
-This document states Matcha's reference rules as they apply now. It has two audiences:
+**Read this first (2026-12-22).** The checker behind this document was replaced. The new one follows the short model in [path-model.md](path-model.md), with seven general rules.
+
+1. For references, locks, arrows and frees, `path-model.md` applies. Where this document says something else, it is out of date.
+2. The rules about types and syntax still apply. They are the ones with `checker type` in their examples.
+3. Section 5 describes the old checker. Its last version is `src/checker.ts` at commit `afbfd51`.
+4. The verdicts of all examples are up to date. Where an example is accepted now, the text around it still explains the old rejection.
+
+This document states Matcha's reference rules as they applied on 2026-12-21. It has two audiences:
 
 - **Programmers** read sections 2 to 4 and 6. These sections state every rule in terms of source code.
 - **Builders of the real checker** also read section 5. It describes how the prototype checker works, and the internal names it uses for places.
 
 The document relates to the other sources like this:
 
-1. **This document** describes only the current version of each rule. It does not tell how a rule came about.
+1. **This document** describes only the last version of each rule. It does not tell how a rule came about.
 2. **`experiments/reference-checker/RULES.md`** stays as the history. It lists the rules R1 to R59 slice by slice, with every replaced version. Each rule here gives the old R numbers it comes from, in brackets.
 3. **`experiments/reference-checker/FINDINGS.md`** tells why rules changed.
-4. **The prototype checker** (`experiments/reference-checker/src/checker.ts`, `src/types.ts` and `src/captures.ts`) is the implementation that runs. The code can be wrong too. Where this document and the code disagree, one of them has a bug. Until the bug is found, the code decides what "applies now" means.
+4. **The prototype checker** (`experiments/reference-checker/src/checker.ts`, `src/types.ts` and `src/captures.ts`) is the implementation that ran when this document was written. The code can be wrong too. Where this document and the code disagree, one of them has a bug. Until the bug is found, the code decides what "applies now" means.
 5. **The fuzzer** is evidence, not proof. Each slice ended with 1,000,000 generated programs without a hole. Each program was checked by the checker and run by an independent interpreter. Still, a review on 2026-12-21 found three holes after all slices were done. The fuzzer had missed all three. They are fixed now, and FINDINGS.md describes them. Slice 18 found four more holes by hand, in call results that keep their path (FN7). The fuzzer had missed those too.
 6. **This document is not a formal proof.** Some rules have a soundness argument in RULES.md. None has a proof.
 
@@ -33,8 +40,8 @@ The examples use the prototype's syntax. It differs a little from the draft in `
 Each example starts with a comment that states the verdict of the prototype:
 
 - `// Accepted.` means the checker accepts the program.
-- `// Rejected on line 6: LK1 (checker R8).` means the checker rejects the program on line 6. LK1 is the rule in this document. R8 is the rule name that the prototype reports.
-- `(checker type R18)` means a type rule. The prototype reports it with the rule `type`, and its message starts with `R18:`.
+- `// Rejected on line 6: LK1 (checker L2).` means the checker rejects the program on line 6. LK1 is the rule in this document. L2 is the general rule that the prototype reports.
+- `(checker type R18)` means a type rule. The prototype reports it with the rule `types`, and its message starts with `R18:`.
 - `(checker type)` means a type rule whose message has no rule number.
 
 Line numbers count from the comment line, which is line 1. The script `experiments/reference-checker/scripts/spec-examples/verify.sh` extracts every example and checks it with the prototype. It fails if a verdict, a line or a rule differs.
@@ -183,7 +190,7 @@ val old = replace(&count, count + 1);
 The value `count + 1` reads `count` before `replace` writes it. So the read does not conflict with the write.
 
 ```matcha
-// Rejected on line 7: MV2 (checker R4).
+// Rejected on line 7: MV2 (checker L5).
 item bump(counter: &int): int = {
     return counter.* + 1;
 };
@@ -224,7 +231,7 @@ start.*.x = 1;
 ```
 
 ```matcha
-// Rejected on line 12: PL1 (checker R9).
+// Rejected on line 12: PL1 (checker L1).
 item Point = structure {
     x: int;
     y: int;
@@ -255,7 +262,7 @@ p.* = 3;
 ```
 
 ```matcha
-// Rejected on line 5: PL2 (checker R8).
+// Rejected on line 5: PL2 (checker L2).
 var x = 1;
 var p = &x;
 val reader = *p;
@@ -282,7 +289,7 @@ val v = r.*;
 ```
 
 ```matcha
-// Rejected on line 7: PL3 (checker R8).
+// Rejected on line 7: PL3 (checker L2).
 var a = 1;
 var b = 2;
 var refs = List(*a, *a);
@@ -315,7 +322,7 @@ val v = second.*;
 ```
 
 ```matcha
-// Rejected on line 8: RF1 (checker R8).
+// Rejected on line 8: RF1 (checker L2).
 var a = 1;
 var b = 2;
 var r = *a;
@@ -345,7 +352,7 @@ writer.* = 2;
 ```
 
 ```matcha
-// Rejected on line 5: RF2 (checker R2).
+// Rejected on line 5: RF2 (checker L4).
 var x = 1;
 val writer = &x;
 val reader = *writer;
@@ -355,7 +362,7 @@ val deep = &reader.*.*;
 `reader` is a read reference to a write reference. A write reference through it would give write access through a read reference.
 
 ```matcha
-// Rejected on line 4: RF2 (checker R2).
+// Rejected on line 4: RF2 (checker L4).
 var numbers = List(1, 2);
 val reader = items(numbers);
 reader[0] = 5;
@@ -417,7 +424,7 @@ first.* = 3;
 ```
 
 ```matcha
-// Rejected on line 7: MV2 (checker R4).
+// Rejected on line 7: MV2 (checker L5).
 var x = 1;
 var first = &x;
 if ? {
@@ -446,7 +453,7 @@ taken.* = 5;
 ```
 
 ```matcha
-// Rejected on line 8: MV3 (checker R3).
+// Rejected on line 8: MV3 (checker L5).
 item Lever = moving structure {
     handle: &int;
     spare: int;
@@ -477,7 +484,7 @@ bump(writer);
 ```
 
 ```matcha
-// Rejected on line 8: MV4 (checker R4).
+// Rejected on line 8: MV4 (checker L5).
 item bump(counter: &int): unit = {
     counter.* = counter.* + 1;
 };
@@ -488,7 +495,7 @@ bump(writer);
 ```
 
 ```matcha
-// Rejected on line 8: MV4 (checker R4).
+// Rejected on line 8: MV4 (checker L5).
 item fill(values: [&]int): unit = {
     values[0] = 1;
 };
@@ -539,7 +546,7 @@ val copy = target;
 ```
 
 ```matcha
-// Rejected on line 4: US1 (checker R9).
+// Rejected on line 4: US1 (checker L1).
 var target = 1;
 val writer = &target;
 writer.* = target;
@@ -548,7 +555,7 @@ writer.* = target;
 The value `target` is read before the write through `writer`, which is still to come.
 
 ```matcha
-// Rejected on line 6: US1 (checker R8).
+// Rejected on line 6: US1 (checker L2).
 var a = 1;
 val reader = *a;
 while ? {
@@ -576,7 +583,7 @@ target = 2;
 ```
 
 ```matcha
-// Rejected on line 5: US2 (checker R8).
+// Rejected on line 5: US2 (checker L2).
 var target = 1;
 var first = *target;
 val second = *first;
@@ -585,7 +592,7 @@ val v = second.*.*;
 ```
 
 ```matcha
-// Rejected on line 7: US2 (checker R8).
+// Rejected on line 7: US2 (checker L2).
 item Holder = structure {
     seen: *int;
 };
@@ -614,7 +621,7 @@ val lever = Lever { handle = &target, spare = 2 };
 ```
 
 ```matcha
-// Rejected on line 7: US3 (checker R9).
+// Rejected on line 7: US3 (checker L1).
 item Lever = moving structure {
     handle: &int;
     spare: int;
@@ -642,7 +649,7 @@ val sum = first.* + second.*;
 ```
 
 ```matcha
-// Rejected on line 4: LK1 (checker R8).
+// Rejected on line 4: LK1 (checker L2).
 var x = 1;
 val reader = *x;
 x = 2;
@@ -664,7 +671,7 @@ writer.* = copy;
 ```
 
 ```matcha
-// Rejected on line 4: LK2 (checker R9).
+// Rejected on line 4: LK2 (checker L1).
 var x = 1;
 val writer = &x;
 val reader = *x;
@@ -691,7 +698,7 @@ writer.* = 3;
 ```
 
 ```matcha
-// Rejected on line 5: LK3 (checker R9).
+// Rejected on line 5: LK3 (checker L1).
 var x = 1;
 val writer = &x;
 val again = &writer.*;
@@ -702,7 +709,7 @@ again.* = 2;
 The accepted example of AR3 shows point 5. Its last line reads `a` through the arena, while the arena holds a unique loan on `a`.
 
 ```matcha
-// Rejected on line 15: LK3 (checker R9).
+// Rejected on line 15: LK3 (checker L1).
 var x = 1;
 var z = 3;
 var r = &x;
@@ -769,7 +776,7 @@ held.* = 3;
 The same borrow through a helper function is accepted too (FN7).
 
 ```matcha
-// Rejected on line 9: LK4 (checker R9).
+// Rejected on line 9: LK4 (checker L1).
 item Stock = structure {
     count: int;
     total: int;
@@ -782,7 +789,7 @@ held.* = 3;
 ```
 
 ```matcha
-// Rejected on line 12: LK4 (checker R9).
+// Rejected on line 12: LK4 (checker L1).
 item Stock = structure {
     count: int;
     total: int;
@@ -813,7 +820,7 @@ val v = reader[0];
 ```
 
 ```matcha
-// Rejected on line 6: LK4 (checker R9).
+// Rejected on line 6: LK4 (checker L1).
 var x = 1;
 var keeper = &x;
 val held = &keeper.*;
@@ -832,7 +839,7 @@ keeper.* = 2;
 4. The rule is stricter than needed for `slice[0] = &slice[0].*;`, where the new reference replaces its own source (K16).
 
 ```matcha
-// Rejected on line 6: LK5 (checker R9).
+// Rejected on line 7: LK5 (checker L1).
 var x = 1;
 var y = 2;
 var values = List(&x, &y);
@@ -876,7 +883,7 @@ var reader = *cursor;
 ```
 
 ```matcha
-// Rejected on line 8: SC1 (checker R10).
+// Rejected on line 7: SC1 (checker L3).
 var cursor = 1;
 var reader = *cursor;
 {
@@ -903,7 +910,7 @@ while ? {
 ```
 
 ```matcha
-// Rejected on line 5: SC2 (checker R10).
+// Rejected on line 8: SC2 (checker L3).
 var a = 1;
 var reader = *a;
 while ? {
@@ -935,7 +942,7 @@ val total = steps;
 ```
 
 ```matcha
-// Rejected on line 8: FN1 (checker R8).
+// Rejected on line 8: FN1 (checker L2).
 item pick(first: *int, second: *int): *int -> first.*, second.* = {
     return first;
 };
@@ -967,7 +974,7 @@ val kept = keepInput(*a);
 ```
 
 ```matcha
-// Rejected on line 4: FN2 (checker R21).
+// Rejected on line 4: FN2 (checker L3).
 item leak(input: *int): *int -> input.* = {
     val local = 5;
     return *local;
@@ -982,7 +989,7 @@ item noArrow(input: *int): *int = {
 ```
 
 ```matcha
-// Rejected on line 21: FN2 (checker R8).
+// Rejected on line 21: FN2 (checker L2).
 item Shape = union {
     Circle: int,
     Spot: *int
@@ -1032,7 +1039,7 @@ val v = x.*;
 ```
 
 ```matcha
-// Rejected on line 11: FN3 (checker R21).
+// Rejected on line 11: FN3 (checker L6).
 item Point = structure {
     x: int;
     y: int;
@@ -1047,7 +1054,7 @@ item getStart(pair: *Pair): *Point -> pair.* = {
 ```
 
 ```matcha
-// Rejected on line 11: FN3 (checker R8).
+// Rejected on line 11: FN3 (checker L2).
 item Point = structure {
     x: int;
     y: int;
@@ -1078,7 +1085,7 @@ val v = first.*.*;
 ```
 
 ```matcha
-// Rejected on line 9: FN3 (checker R8).
+// Rejected on line 9: FN3 (checker L2).
 item firstOf(values: *List<*int>): **int -> values.* = {
     val reader = items(values.*);
     return *reader[0];
@@ -1122,7 +1129,7 @@ b.x = 5;
 ```
 
 ```matcha
-// Rejected on line 17: FN4 (checker R8).
+// Rejected on line 17: FN4 (checker L2).
 item Point = structure {
     x: int;
     y: int;
@@ -1168,7 +1175,7 @@ item select(selection: &Selection { target -> point.* }, point: *Point): unit = 
 ```
 
 ```matcha
-// Rejected on line 11: FN5 (checker R22).
+// Rejected on line 11: FN5 (checker L6).
 item Point = structure {
     x: int;
     y: int;
@@ -1182,7 +1189,7 @@ item select(selection: &Selection, point: *Point): unit = {
 ```
 
 ```matcha
-// Rejected on line 16: FN5 (checker R8).
+// Rejected on line 16: FN5 (checker L2).
 item Point = structure {
     x: int;
     y: int;
@@ -1219,7 +1226,7 @@ val v = slot.*;
 ```
 
 ```matcha
-// Rejected on line 8: FN5 (checker R22).
+// Rejected on line 8: FN5 (checker L3).
 item Lever = moving structure {
     handle: &*int;
 };
@@ -1232,7 +1239,7 @@ item stash(^lever: Lever): unit = {
 `lever.handle` is a write reference into the caller's memory. The store leaves a reference to the local `local` there.
 
 ```matcha
-// Rejected on line 7: FN5 (checker R22).
+// Rejected on line 7: FN5 (checker L6).
 item Lever = moving structure {
     handle: &*int;
 };
@@ -1263,7 +1270,7 @@ target = 2;
 ```
 
 ```matcha
-// Rejected on line 10: FN6 (checker R8).
+// Rejected on line 10: FN6 (checker L2).
 item Holder = structure {
     seen: *int;
 };
@@ -1304,7 +1311,7 @@ held.* = 1;
 ```
 
 ```matcha
-// Rejected on line 13: FN7 (checker R9).
+// Accepted. The old checker rejected it on line 13 (FN7).
 item Stock = structure {
     count: int;
     total: int;
@@ -1384,7 +1391,7 @@ val v = boxed.*;
 ```
 
 ```matcha
-// Rejected on line 4: HP1 (checker R8).
+// Rejected on line 4: HP1 (checker L2).
 var boxed = Box(1);
 val inside = *boxed.*;
 val moved = boxed;
@@ -1406,7 +1413,7 @@ val sum = first.* + second.*;
 ```
 
 ```matcha
-// Rejected on line 5: HP2 (checker R8).
+// Rejected on line 5: HP2 (checker L2).
 var numbers = List(1, 2);
 val reader = items(numbers);
 val second = *reader[1];
@@ -1430,7 +1437,7 @@ writer[0] = 5;
 ```
 
 ```matcha
-// Rejected on line 3: HP3 (checker R2).
+// Rejected on line 3: HP3 (checker L4).
 val numbers = List(1, 2);
 val writer = mutableItems(numbers);
 ```
@@ -1452,7 +1459,7 @@ append(numbers, 3);
 ```
 
 ```matcha
-// Rejected on line 4: HP4 (checker R8).
+// Rejected on line 4: HP4 (checker L2).
 var numbers = List(1, 2);
 for number in items(numbers) {
     append(numbers, number.*);
@@ -1471,7 +1478,7 @@ val v = kept.*;
 ```
 
 ```matcha
-// Rejected on line 8: HP4 (checker R8).
+// Rejected on line 8: HP4 (checker L2).
 var numbers = List(1, 2);
 var zero = 0;
 var kept = *zero;
@@ -1496,7 +1503,7 @@ append(numbers, 3);
 ```
 
 ```matcha
-// Rejected on line 4: HP5 (checker R8).
+// Rejected on line 4: HP5 (checker L2).
 var numbers = List(1, 2);
 val reader = items(numbers);
 append(numbers, 3);
@@ -1549,7 +1556,7 @@ bump();
 ```
 
 ```matcha
-// Rejected on line 8: CL1 (checker R9).
+// Rejected on line 8: CL1 (checker L1).
 var count = 0;
 var counter = &count;
 var bump = () => {
@@ -1577,7 +1584,7 @@ item run(action: &(int) => unit): unit = {
 ```
 
 ```matcha
-// Rejected on line 3: CL2 (checker R3).
+// Rejected on line 3: CL2 (checker L5).
 item run(action: &(int) => unit): unit = {
     var copy = action.*;
 };
@@ -1638,7 +1645,7 @@ add(1);
 ```
 
 ```matcha
-// Rejected on line 6: CL3 (checker R2).
+// Rejected on line 6: CL3 (checker L4).
 var total = 0;
 val add = (n: int) => {
     total = total + n;
@@ -1679,7 +1686,7 @@ val v = peek();
 ```
 
 ```matcha
-// Rejected on line 4: CL4 (checker R3).
+// Rejected on line 4: CL4 (checker L5).
 var boxed = Box(1);
 val steal = () => {
     var stolen = boxed;
@@ -1688,7 +1695,7 @@ val steal = () => {
 ```
 
 ```matcha
-// Rejected on line 7: CL4 (checker R33).
+// Rejected on line 7: CL4 (checker L6).
 var a = 1;
 var b = 2;
 var reader = *a;
@@ -1698,7 +1705,7 @@ var retarget = () => {
 ```
 
 ```matcha
-// Rejected on line 10: CL4 (checker R22).
+// Rejected on line 10: CL4 (checker L3).
 item Lever = moving structure {
     handle: &*int;
 };
@@ -1727,7 +1734,7 @@ count = 2;
 ```
 
 ```matcha
-// Rejected on line 7: CL5 (checker R8).
+// Rejected on line 7: CL5 (checker L2).
 var count = 1;
 val peek = () => {
     return *count;
@@ -1762,7 +1769,7 @@ count = 2;
 ```
 
 ```matcha
-// Rejected on line 10: CL6 (checker R8).
+// Rejected on line 10: CL6 (checker L2).
 item pass(^value: (int) => unit): (int) => unit -> value.* = {
     return value;
 };
@@ -1785,14 +1792,14 @@ item pass(^value: (int) => unit): (int) => unit = {
 ```
 
 ```matcha
-// Rejected on line 4: CL6 (checker R22).
+// Rejected on line 4: CL6 (checker L6).
 item keep(list: &List<(int) => int>, ^value: (int) => int): unit = {
     append(list.*, value);
 };
 ```
 
 ```matcha
-// Rejected on line 14: CL6 (checker R8).
+// Rejected on line 14: CL6 (checker L2).
 item keep(list: &List<(int) => int> -> value.*, ^value: (int) => int): unit = {
     append(list.*, value);
 };
@@ -1833,7 +1840,7 @@ val head = first(items(numbers));
 ```
 
 ```matcha
-// Rejected on line 3: GN1 (checker R3).
+// Rejected on line 3: GN1 (checker L5).
 item first<T>(values: []T): T -> values[_].* = {
     return values[0];
 };
@@ -1870,7 +1877,7 @@ a = 3;
 ```
 
 ```matcha
-// Rejected on line 9: GN2 (checker R8).
+// Rejected on line 9: GN2 (checker L2).
 item first<T: Copyable>(values: []T): T -> values[_].* = {
     return values[0];
 };
@@ -1955,7 +1962,7 @@ val v = boxed.*;
 ```
 
 ```matcha
-// Rejected on line 6: OW1 (checker R37).
+// Rejected on line 4: OW1 (checker L7).
 explicit frees;
 var boxed = Box(1);
 if ? {
@@ -1979,7 +1986,7 @@ free(boxed);
 ```
 
 ```matcha
-// Rejected on line 4: OW2 (checker R38).
+// Rejected on line 4: OW2 (checker L7).
 explicit frees;
 var boxed = Box(1);
 boxed = Box(2);
@@ -2004,7 +2011,7 @@ free(boxed);
 ```
 
 ```matcha
-// Rejected on line 5: OW3 (checker R8).
+// Rejected on line 5: OW3 (checker L2).
 explicit frees;
 var boxed = Box(1);
 val inside = *boxed.*;
@@ -2032,7 +2039,7 @@ val sum = total(^values);
 ```
 
 ```matcha
-// Rejected on line 7: OW4 (checker R8).
+// Rejected on line 7: OW4 (checker L2).
 explicit frees;
 var outer = 0;
 var reader = *outer;
@@ -2088,7 +2095,7 @@ for boxed in drain(boxes) {
 ```
 
 ```matcha
-// Rejected on line 6: OW6 (checker R37).
+// Rejected on line 6: OW6 (checker L7).
 explicit frees;
 var boxes = List(Box(1), Box(2));
 for boxed in drain(boxes) {
@@ -2116,7 +2123,7 @@ free(boxed);
 ```
 
 ```matcha
-// Rejected on line 5: OW7 (checker R8).
+// Rejected on line 5: OW7 (checker L2).
 explicit frees;
 var boxed = Box(1);
 val inside = *boxed.*;
@@ -2150,7 +2157,7 @@ first.*.x = second.*.x;
 ```
 
 ```matcha
-// Rejected on line 8: AR1 (checker R9).
+// Rejected on line 8: AR1 (checker L1).
 item Point = structure {
     x: int;
     y: int;
@@ -2191,7 +2198,7 @@ val v = first.*.x + second.*.x;
 ```
 
 ```matcha
-// Rejected on line 7: AR2 (checker R44).
+// Rejected on line 7: AR2 (checker L6).
 item Point = structure {
     x: int;
     y: int;
@@ -2226,7 +2233,7 @@ val v = link.*.target.*;
 ```
 
 ```matcha
-// Rejected on line 7: AR3 (checker R22).
+// Rejected on line 6: AR3 (checker L6).
 item Link = structure {
     target: *int;
 };
@@ -2258,7 +2265,7 @@ item consume(^boxed: Box<int>): unit = {
 ```
 
 ```matcha
-// Rejected on line 5: EX1 (checker R37).
+// Rejected on line 5: EX1 (checker L7).
 explicit frees;
 item consume(^boxed: Box<int>): unit = {
     if ? {
@@ -2291,7 +2298,7 @@ free(made);
 ```
 
 ```matcha
-// Rejected on line 5: EX2 (checker R4).
+// Rejected on line 5: EX2 (checker L5).
 explicit frees;
 item build(): Box<int> ! = {
     var boxed = Box(1);
@@ -2348,7 +2355,7 @@ item run(): unit ! = {
 ```
 
 ```matcha
-// Rejected on line 8: EX4 (checker R4).
+// Rejected on line 8: EX4 (checker L5).
 explicit frees;
 item step(^boxed: Box<int>): unit ! = {
     free(boxed);
@@ -2421,7 +2428,7 @@ match &shape {
 ```
 
 ```matcha
-// Rejected on line 9: UN2 (checker R8).
+// Rejected on line 9: UN2 (checker L2).
 item Shape = union {
     Circle: int,
     Spot: *int
@@ -2492,7 +2499,7 @@ b = 3;
 ```
 
 ```matcha
-// Rejected on line 14: RC1 (checker R8).
+// Rejected on line 14: RC1 (checker L2).
 item Tree = moving union {
     Leaf: *int,
     Branch: Box<Fork>
@@ -2545,7 +2552,7 @@ tail.value = 5;
 ```
 
 ```matcha
-// Rejected on line 24: RC2 (checker R8).
+// Rejected on line 24: RC2 (checker L2).
 item Node = structure {
     value: int;
     next: Link;
@@ -2628,7 +2635,7 @@ Some rules are checked by the type pass, before the reference checker runs. They
 
 ## 5. How the checker works
 
-This section is for the builders of the real checker. It describes `checkProgram()` in `experiments/reference-checker/src/checker.ts`.
+**Out of date.** This section describes the old checker, `checkProgram()` in `experiments/reference-checker/src/checker.ts` at commit `afbfd51`. The new checker follows [path-model.md](path-model.md).
 
 ### 5.1 Internal names for places
 
@@ -2738,7 +2745,7 @@ The checker rejects these correct programs. Each one is safe at run time. Each o
 A second borrow of the whole arena overlaps every cell, also the cell of the first result. With read results, `make(*arena)` twice is accepted (AR2). With write results, it is rejected.
 
 ```matcha
-// Rejected on line 11: AR2 (checker R9).
+// Accepted. The old checker rejected it on line 11 (AR2).
 item Point = structure {
     x: int;
     y: int;
@@ -2760,7 +2767,7 @@ first.*.x = second.*.x;
 4. A fork in a local is precise: `&fork.left` and `*fork.right` are accepted.
 
 ```matcha
-// Rejected on line 8: HP1 (checker R9).
+// Accepted. The old checker rejected it on line 8 (HP1).
 item Pair = structure {
     left: int;
     right: int;
@@ -2772,7 +2779,7 @@ val keep = left;
 ```
 
 ```matcha
-// Rejected on line 12: RC1 (checker R9).
+// Accepted. The old checker rejected it on line 12 (RC1).
 item Tree = moving union {
     Leaf: int,
     Branch: Box<Fork>
@@ -2808,7 +2815,7 @@ val keep = left;
 The value stays at its heap address, so the reference stays valid. The checker rejects the move anyway, because the new owner could free the box. Rust does the same.
 
 ```matcha
-// Rejected on line 4: HP1 (checker R8).
+// Rejected on line 4: HP1 (checker L2).
 var boxed = Box(1);
 val inside = *boxed.*;
 val moved = boxed;
@@ -2820,7 +2827,7 @@ val v = inside.*;
 Two write references to two different elements are rejected, because all elements count as one place (HP2). Library functions with unsafe code inside, such as a split, can cover these cases.
 
 ```matcha
-// Rejected on line 5: HP2 (checker R9).
+// Rejected on line 5: HP2 (checker L1).
 var numbers = List(1, 2);
 val writer = mutableItems(numbers);
 val first = &writer[0];
@@ -2833,7 +2840,7 @@ first.* = second.*;
 All values that one `create` call makes in different iterations count as one place. So they conflict, although they are different cells.
 
 ```matcha
-// Rejected on line 7: AR1 (checker R9).
+// Accepted. The old checker rejected it on line 7 (AR1).
 val arena = Arena();
 var zero = 0;
 var previous = &zero;
@@ -2849,7 +2856,7 @@ while ? {
 The elements that the loop did not reach are never consumed in the code. At run time the loop frees them, so nothing leaks.
 
 ```matcha
-// Rejected on line 7: EX1 (checker R37).
+// Rejected on line 7: EX1 (checker L7).
 explicit frees;
 item firstValue(^boxes: List<Box<int>>): int = {
     for boxed in drain(boxes) {
@@ -2866,7 +2873,7 @@ item firstValue(^boxes: List<Box<int>>): int = {
 Copying a reference counts as a read of its value, also when the copy is never followed. At run time nothing is read. Rust behaves the same way.
 
 ```matcha
-// Rejected on line 4: US1 (checker R8).
+// Rejected on line 4: US1 (checker L2).
 var x = 1;
 val reader = *x;
 x = 2;
@@ -2878,7 +2885,7 @@ val copy = reader;
 The stored references may be write references, so the arena's hidden holder has unique loans. A read reference stored there still blocks reads of its target.
 
 ```matcha
-// Rejected on line 11: AR3 (checker R9).
+// Accepted. The old checker rejected it on line 11 (AR3).
 item Link = structure {
     target: *int;
 };
@@ -2897,7 +2904,7 @@ val v = link.*.target.*;
 An index ends a captured place, so the closure captures the whole name `writer` with mode write. A write capture of a name needs a `var`. Writing through `writer[0]` directly needs no `var` (RF2).
 
 ```matcha
-// Rejected on line 4: CL1 (checker R2).
+// Rejected on line 4: CL1 (checker L4).
 var numbers = List(1, 2);
 val writer = mutableItems(numbers);
 var reset = () => {
@@ -2921,7 +2928,7 @@ reset();
 `writer.* = *y` replaces the reference in `slot` for sure. But only a store to a place without `.*` ends the use of the old value. So `slot` still locks `x` on line 6, although its old value is never read again.
 
 ```matcha
-// Rejected on line 6: US1 (checker R8).
+// Rejected on line 6: US1 (checker L2).
 var x = 1;
 var y = 2;
 var slot = *x;
@@ -2936,7 +2943,7 @@ val v = slot.*;
 `free` reads the whole value, so it uses every reference inside the list. At run time, `free` does not follow those references.
 
 ```matcha
-// Rejected on line 5: OW3 (checker R8).
+// Rejected on line 5: OW3 (checker L2).
 explicit frees;
 var a = 1;
 var refs = List(*a);
@@ -2949,7 +2956,7 @@ free(refs);
 A function body sees the target of a parameter `keeper` as the place `keeper.*`, which counts as inside `keeper`. A write through `keeper.*` writes `keeper` (PL2), so it overlaps every loan behind `keeper`. So LK4 and FN7 do not help for a parameter inside a function body. The same code with a local `keeper` is accepted (LK4).
 
 ```matcha
-// Rejected on line 8: PL2 (checker R9).
+// Accepted. The old checker rejected it on line 8 (PL2).
 item Stock = structure {
     count: int;
     total: int;
@@ -2966,7 +2973,7 @@ item work(keeper: &Stock): unit = {
 The checker sees one holder for all elements, so it cannot see that the new reference replaces its own source.
 
 ```matcha
-// Rejected on line 5: LK5 (checker R9).
+// Rejected on line 6: LK5 (checker L1).
 var x = 1;
 var values = List(&x);
 val slice = mutableItems(values);

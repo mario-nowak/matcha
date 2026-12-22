@@ -4,22 +4,14 @@ A throwaway prototype that tests whether the reference rules in `docs/feature-de
 
 ## The rules
 
-`RULES.md` is the history of the rules, slice by slice. The current rules, grouped by topic with checked examples, are in `docs/feature-designs/value-semantics/reference-rules.md`. `scripts/spec-examples/verify.sh` checks every example in it with the prototype.
+The checker follows the short model in `docs/feature-designs/value-semantics/path-model.md`. It has seven general rules, L1 to L7. If a program breaks the checker, the model changes first and the code second. A fix that the model cannot explain is not added.
 
-## The new checker
-
-`src/model/` holds a second checker, built from the short model in `docs/feature-designs/value-semantics/path-model.md`. It covers the whole language of the prototype. If a program breaks it, the model changes first and the code second.
-
-Three things test it:
-
-1. `node scripts/model/hunt.mjs [seed] [seconds]` grows random programs along the border of what the checker accepts, and runs them. It stops at the first program that breaks.
-2. `examples/model/` holds small programs made by hand. The first line of each says what the checker must answer, and why. `tests/model-examples.test.ts` checks them.
-3. `node scripts/model/plant-bugs.mjs [seconds]` plants bugs in copies of the checker. It shows whether the first two find them. A bug that nothing finds means that the attack is too weak there.
+An older checker followed the rules R1 to R59 in `RULES.md`. It was removed on 2026-12-22. `FINDINGS.md` tells why, and what changed. `docs/feature-designs/value-semantics/reference-rules.md` describes the old rules by topic. Its rules about types and syntax still apply, and `scripts/spec-examples/verify.sh` checks the verdict of every example in it.
 
 ## Method
 
-1. `RULES.md` lists the rules with numbers. Every check in the code names its rule.
-2. The checker applies the rules at compile time. It accepts a program, or rejects it with a rule number and a line.
+1. `path-model.md` states the general rules. Every rejection names its rule.
+2. The checker translates a program into basic operations and applies the rules to each one. It accepts a program, or rejects it with a rule and a line.
 3. The interpreter runs the same program on a concrete model of memory. It reports real errors: a read of a freed cell, or a write while another live reference exists. It shares no logic with the checker.
 4. fast-check generates small random programs and compares the two verdicts. It shrinks each failure to a minimal program.
 
@@ -30,11 +22,18 @@ Three things test it:
 | accepted | no error | Correct. |
 | rejected | error | Correct. |
 
-5. Every hole becomes a regression test in `tests/`, and the rule fix goes into `FINDINGS.md`.
+5. Every hole becomes an example in `examples/verdicts/`, and the story goes into `FINDINGS.md`.
+
+Four things attack the checker:
+
+1. `npm run fuzz` checks whole random programs. Most of them have a conflict early.
+2. `node scripts/hunt.mjs [seed] [seconds]` grows random programs along the border of what the checker accepts. It stops at the first program that breaks.
+3. `examples/verdicts/` holds small programs made by hand. The first line of each says what the checker must answer, and why.
+4. `node scripts/plant-bugs.mjs [seconds] [part of a name]` plants bugs in copies of the checker. It shows whether points 2 and 3 find them. A bug that nothing finds means that the attack is too weak there.
 
 ## Slices
 
-Each slice goes through the whole loop before the next one starts. A slice is done when 1,000,000 generated programs find no hole. All eighteen are done. `FINDINGS.md` starts with a summary.
+The language grew in slices. `FINDINGS.md` starts with a summary.
 
 1. Locals, `*`, `&`, blocks, and the lock rule
 2. Branches and loops
@@ -134,10 +133,10 @@ The language is a small model of the draft, not real Matcha. `RULES.md` lists it
 
 ## Changing the rules
 
-1. Add or change a rule in `RULES.md`, with a number.
-2. Change `src/checker.ts` or `src/types.ts`. Name the rule in the rejection.
-3. Add a hand-written test in `tests/`.
-4. Run `npm run fuzz`. Keep `src/interpreter.ts` independent of the rules: it must not read `RULES.md` or the checker.
+1. Change `path-model.md`.
+2. Change the code. Name the general rule in the rejection.
+3. Add a program to `examples/verdicts/`, and a bug to `scripts/plant-bugs.mjs`.
+4. Run `scripts/hunt.mjs` and `npm run fuzz`. Keep `src/interpreter.ts` independent of the rules: it must not read the model or the checker.
 5. Write what you found in `FINDINGS.md`.
 
 ## Files
@@ -146,8 +145,11 @@ The language is a small model of the draft, not real Matcha. `RULES.md` lists it
 |---|---|
 | `src/parser.ts`, `src/printer.ts`, `src/ast.ts` | The language |
 | `src/types.ts` | The type pass, including `Copyable` and arrow syntax |
-| `src/checker.ts` | The static checker for the reference rules |
+| `src/operations.ts` | Translates each function body into a graph of basic operations |
+| `src/paths.ts` | Paths to places, and the folds of recursive types |
+| `src/checker.ts` | Applies the general rules to the operations |
 | `src/interpreter.ts` | The run-time model of memory, written without the rules |
-| `src/generator.ts` | The random program generator for fast-check |
+| `src/generator.ts` | Whole random programs for `npm run fuzz` |
+| `src/growing-generator.ts` | Random programs that grow along the border of what the checker accepts |
 | `tests/differential.test.ts` | The comparison of checker and interpreter |
 | `scripts/check.ts` | `npm run check` |

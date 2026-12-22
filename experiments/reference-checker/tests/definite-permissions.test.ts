@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { checkProgram, type CheckResult } from "../src/checker.ts";
+import { checkProgram, type Verdict } from "../src/checker.ts";
 import { interpret } from "../src/interpreter.ts";
 import { parseProgram } from "../src/parser.ts";
 
 // R58: a reference may go around the loans of a holder only if that is safe on every path.
 // R59: a place that stands for many values cannot hold two related write references.
 
-function checkSource(lines: string[]): CheckResult {
+function checkSource(lines: string[]): Verdict {
     return checkProgram(parseProgram(lines.join("\n")));
 }
 
@@ -19,12 +19,12 @@ const writers = ["var x = 1;", "var y = 2;", "var z = 3;", "var r = &x;", "var w
 describe("definite permissions at a merge (R58)", () => {
     const crossed = [...writers, "if ? {", "    m = &r.*;", "    w = &m.*;", "    m = &z;", "} else {", "    w = &x;", "    r = &w.*;", "}"];
 
-    it("rejects with R9 when checking a write around a reference and the link between them was replaced in one branch", () => {
+    it("rejects with L1 when checking a write around a reference and the link between them was replaced in one branch", () => {
         const lines = [...crossed, "r.* = 2;", "w.* = 3;"];
 
         const result = checkSource(lines);
 
-        expect(result).toMatchObject({ accepted: false, rule: "R9", line: 15 });
+        expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 15 });
         expect(findViolations(lines, [true])).toEqual(["unique-alias"]);
     });
 
@@ -34,16 +34,16 @@ describe("definite permissions at a merge (R58)", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a reference that is rebuilt from its own child in one branch", () => {
+    it("rejects with L1 when checking a reference that is rebuilt from its own child in one branch", () => {
         const lines = [...writers, "if ? {", "    r = &w.*;", "    m = &r.*;", "    r = &m.*;", "} else {", "    w = &r.*;", "}", "w.* = 2;", "r.* = 3;"];
 
         const result = checkSource(lines);
 
-        expect(result).toMatchObject({ accepted: false, rule: "R9", line: 14 });
+        expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 14 });
         expect(findViolations(lines, [true])).toEqual(["unique-alias"]);
     });
 
-    it("rejects with R9 when checking an overwrite of a tree and a reference into the tree is still in use", () => {
+    it("rejects with L1 when checking an overwrite of a tree and a reference into the tree is still in use", () => {
         const lines = [
             "item Tree = moving union { Leaf: int, Branch: Box<Fork> };",
             "item Fork = moving structure { left: Tree; right: Tree; };",
@@ -70,7 +70,7 @@ describe("definite permissions at a merge (R58)", () => {
 
         const result = checkSource(lines);
 
-        expect(result).toMatchObject({ accepted: false, rule: "R9", line: 20 });
+        expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 20 });
         expect(findViolations(lines, [true])).toEqual(["use-after-free"]);
     });
 
@@ -93,21 +93,21 @@ describe("definite permissions at a merge (R58)", () => {
 describe("related write references in one summary (R59)", () => {
     const list = ["var x = 1;", "var y = 2;", "var z = 3;", "var l = List(&x, &y);", "val s = mutableItems(l);"];
 
-    it("rejects with R9 when checking a list element that is reached through another element", () => {
+    it("rejects with L1 when checking a list element that is reached through another element", () => {
         const lines = [...list, "s[1] = &s[0].*;", "s[0].* = 2;", "s[1].* = 3;"];
 
         const result = checkSource(lines);
 
-        expect(result).toMatchObject({ accepted: false, rule: "R9", line: 6 });
+        expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 7 });
         expect(findViolations(lines, [])).toEqual(["unique-alias"]);
     });
 
-    it("rejects with R9 when checking the same store through a name", () => {
+    it("rejects with L1 when checking the same store through a name", () => {
         const lines = [...list, "val c = &s[0].*;", "s[1] = c;", "s[0].* = 2;", "s[1].* = 3;"];
 
         const result = checkSource(lines);
 
-        expect(result).toMatchObject({ accepted: false, rule: "R9", line: 7 });
+        expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 8 });
         expect(findViolations(lines, [])).toEqual(["unique-alias"]);
     });
 
@@ -118,12 +118,12 @@ describe("related write references in one summary (R59)", () => {
     });
 
     // Strict: the element replaces its own source, so no two related references are left. The checker cannot see that.
-    it("rejects with R9 when checking an element that gets a reborrow of itself", () => {
+    it("rejects with L1 when checking an element that gets a reborrow of itself", () => {
         const lines = [...list, "s[0] = &s[0].*;", "s[0].* = 2;"];
 
         const result = checkSource(lines);
 
-        expect(result).toMatchObject({ accepted: false, rule: "R9", line: 6 });
+        expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 7 });
         expect(findViolations(lines, [])).toEqual([]);
     });
 });

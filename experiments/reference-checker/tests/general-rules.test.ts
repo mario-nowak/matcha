@@ -1,11 +1,11 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { interpret } from "../src/interpreter.ts";
-import { checkProgram, type Verdict } from "../src/model/checker.ts";
-import { createCoreProgramArbitrary } from "../src/model/generator.ts";
+import { checkProgram, type Verdict } from "../src/checker.ts";
+import { createCoreProgramArbitrary } from "../src/growing-generator.ts";
 import { parseProgram } from "../src/parser.ts";
 
-// The new checker, built from docs/feature-designs/value-semantics/path-model.md. 
+// The general rules L1 to L7 of docs/feature-designs/value-semantics/path-model.md.
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -23,7 +23,7 @@ function findViolations(lines: string[], choices: boolean[] = []): string[] {
     return interpret(parseProgram(lines.join("\n")), choices).violations.map((violation) => violation.kind);
 }
 
-describe("model checker", () => {
+describe("general rules", () => {
     describe("L1 exclusive writer", () => {
         it("rejects a write to the target while the write reference is still in use", () => {
             const result = checkSource(["var x = 1;", "val w = &x;", "x = 2;", "w.* = 3;"]);
@@ -360,7 +360,7 @@ describe("model checker", () => {
                 const program = parseProgram(source);
                 const violations = checkProgram(program).accepted ? interpret(program, choices).violations : [];
                 if (violations.length > 0) {
-                    throw new Error(`hole: the model checker accepts a program that breaks at run time\n${source}\nchoices: ${JSON.stringify(choices)}\n${violations.map((violation) => violation.message).join("\n")}`);
+                    throw new Error(`hole: the checker accepts a program that breaks at run time\n${source}\nchoices: ${JSON.stringify(choices)}\n${violations.map((violation) => violation.message).join("\n")}`);
                 }
             }),
             { numRuns: runCount, seed },

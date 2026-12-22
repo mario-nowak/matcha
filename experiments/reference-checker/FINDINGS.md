@@ -596,9 +596,18 @@ slice[1].* = 3;
 
 ## Four more holes in the old checker (2026-12-22)
 
-The new checker in `src/model/` rejects these programs. The old checker in `src/checker.ts` accepted all four, and each one breaks at run time.
+The new checker rejects these programs. The old checker accepted all four, and each one breaks at run time.
 
-1. **A function unhooks a node.** After `first.*.next = second.*.*.next;`, the first node points at the third one. The signature does not say so. Inside the function, all nodes after the first one are the same summary place, so the old rule "it points where it pointed before" holds. The old checker still accepts this. See `examples/model/chain-unhooks-a-node.mt`.
-2. **A function calls a closure twice.** `val a = action(); val b = action();` with `action: &() => *int`. The type of the parameter does not say that the closure writes, so the old checker counts the second call as a read. The old checker still accepts this. See `examples/model/closure-twice-in-function.mt`.
-3. **A closure writes through a reference that was moved in.** `[^w] () => { w.* = 8; }` did not count as a closure that writes. The error was in the type pass, which both checkers use. It is fixed there (`writesCaptures()` in `src/captures.ts`). See `examples/model/closure-moved-writer.mt`.
-4. **An error in the middle of a statement loses a value.** In `two(^b, try may())`, the box is already moved out of `b` when `may` fails. Nobody frees it. The old checker looks only at names when an error leaves a function, not at the values that the statement has made so far. It still accepts this. See `examples/model/free-lost-argument.mt`.
+1. **A function unhooks a node.** After `first.*.next = second.*.*.next;`, the first node points at the third one. The signature does not say so. Inside the function, all nodes after the first one are the same summary place, so the old rule "it points where it pointed before" holds. See `examples/verdicts/chain-unhooks-a-node.mt`.
+2. **A function calls a closure twice.** `val a = action(); val b = action();` with `action: &() => *int`. The type of the parameter does not say that the closure writes, so the old checker counts the second call as a read. See `examples/verdicts/closure-twice-in-function.mt`.
+3. **A closure writes through a reference that was moved in.** `[^w] () => { w.* = 8; }` did not count as a closure that writes. The error was in the type pass, which both checkers used. It is fixed there (`writesCaptures()` in `src/captures.ts`). See `examples/verdicts/closure-moved-writer.mt`.
+4. **An error in the middle of a statement loses a value.** In `two(^b, try may())`, the box is already moved out of `b` when `may` fails. Nobody frees it. The old checker looks only at names when an error leaves a function, not at the values that the statement has made so far. See `examples/verdicts/free-lost-argument.mt`.
+
+## The old checker is replaced (2026-12-22)
+
+The checker for `path-model.md` replaced the old one, which followed the rules in `RULES.md`. The last version of the old checker is `src/checker.ts` at commit `afbfd51`. Slices and rules above this section describe the old one.
+
+1. **The old tests ran through both checkers.** They hold 384 programs. 377 of them got the same verdict.
+2. **Six safe programs are accepted now.** Three of them write to another field, or use a holder, while a borrow through that holder is in use. The other three use cells of an arena.
+3. **One safe program is rejected now.** A function returns the right subtree of a fork, and the caller writes the left one. See point 9 of "Known strictness" in `path-model.md`.
+4. **The examples of `reference-rules.md`** have 178 verdicts. Seven rejections became acceptances, and nothing else changed except some line numbers.

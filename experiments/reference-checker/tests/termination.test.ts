@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { intType } from "../src/ast.ts";
-import { checkProgram, type CheckResult } from "../src/checker.ts";
+import { checkProgram, type Verdict } from "../src/checker.ts";
 import { interpret } from "../src/interpreter.ts";
 import { parseProgram } from "../src/parser.ts";
 import { maxPathSegments, normalizeSegments } from "../src/types.ts";
@@ -10,7 +10,7 @@ import { maxPathSegments, normalizeSegments } from "../src/types.ts";
 // at their own paths, so a loop made the holder keys longer on every pass. For each rejection with a reference rule,
 // the interpreter reports a real error on the same program.
 
-function checkSource(lines: string[]): CheckResult {
+function checkSource(lines: string[]): Verdict {
     return checkProgram(parseProgram(lines.join("\n")));
 }
 
@@ -22,10 +22,10 @@ describe("termination of the checker", () => {
     describe("values read through a closure call", () => {
         const movedList = ["var v2 = List(0);", "var v3 = items(v2);", "for v5 in v3 {", "    var v7 = [^v2] () => v5;", "    val v9 = v7();", "    append(v2, v9.*);", "}"];
 
-        it("rejects with R4 when checking a loop that moves a list into a closure and appends a value read through the closure's result", () => {
+        it("rejects with L5 when checking a loop that moves a list into a closure and appends a value read through the closure's result", () => {
             const result = checkSource(movedList);
 
-            expect(result).toMatchObject({ accepted: false, rule: "R4", line: 4 });
+            expect(result).toMatchObject({ accepted: false, law: "L5 one owner", line: 4 });
         });
 
         it("finds a use after a move when running a loop that moves a list into a closure and appends to it", () => {
@@ -50,10 +50,10 @@ describe("termination of the checker", () => {
 
         const refilledReferences = ["var a = 1;", "val p = *a;", "var w = List(*a);", "while ? {", "    val c = [^w] () => *p;", "    val r = c();", "    w = List(r.*);", "}", "a = 2;", "val s = items(w);", "val x = s[0].*;"];
 
-        it("rejects with R8 when checking a write to a place that a reference read through a closure's result points at", () => {
+        it("rejects with L2 when checking a write to a place that a reference read through a closure's result points at", () => {
             const result = checkSource(refilledReferences);
 
-            expect(result).toMatchObject({ accepted: false, rule: "R8", line: 9 });
+            expect(result).toMatchObject({ accepted: false, law: "L2 stable reader", line: 9 });
         });
 
         it("finds a write to a shared place when running a loop that refills a list with a reference read through a closure's result", () => {

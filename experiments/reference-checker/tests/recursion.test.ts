@@ -1,24 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { checkProgram, type CheckResult } from "../src/checker.ts";
+import { checkProgram, type Law, type Verdict } from "../src/checker.ts";
 import { parseProgram } from "../src/parser.ts";
 
 const structures = ["item Point = structure { x: int; y: int; };"];
 
 // Line numbers in the tests count from the first line after the structures, and after the mode line.
-function checkAutomatic(lines: string[]): CheckResult {
+function checkAutomatic(lines: string[]): Verdict {
     const result = checkProgram(parseProgram([...structures, ...lines].join("\n")));
 
     return result.accepted ? result : { ...result, line: result.line - structures.length };
 }
 
-function checkExplicit(lines: string[]): CheckResult {
+function checkExplicit(lines: string[]): Verdict {
     const result = checkProgram(parseProgram(["explicit frees;", ...structures, ...lines].join("\n")));
 
     return result.accepted ? result : { ...result, line: result.line - structures.length - 1 };
 }
 
-function expectRejection(result: CheckResult, rule: string, line: number): void {
-    expect(result).toMatchObject({ accepted: false, rule, line });
+function expectRejection(result: Verdict, law: Law, line: number): void {
+    expect(result).toMatchObject({ accepted: false, law, line });
 }
 
 // Lines 1 to 7.
@@ -45,16 +45,16 @@ describe("recursion", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R8 when checking a free of the arena while the result of a recursive call is in use", () => {
+    it("rejects with L2 when checking a free of the arena while the result of a recursive call is in use", () => {
         const result = checkExplicit([...build, "val pool = Arena();", "val point = build(*pool);", "free(pool);", "val x = point.*.x;"]);
 
-        expectRejection(result, "R8", 10);
+        expectRejection(result, "L2 stable reader", 10);
     });
 
-    it("rejects with R21 when checking a recursive function that returns a reference no arrow names", () => {
+    it("rejects with L6 when checking a recursive function that returns a reference no arrow names", () => {
         const result = checkAutomatic(["item walk(first: *Point, second: *Point): *Point -> first.* = {", "    if ? {", "        return first;", "    }", "    return walk(second, first);", "};"]);
 
-        expectRejection(result, "R21", 5);
+        expectRejection(result, "L6 honest signature", 5);
     });
 
     it("accepts the box when checking a recursive function that passes its owned box down and frees it in the base case", () => {
@@ -63,7 +63,7 @@ describe("recursion", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R4 when checking a recursive function with ! that frees a box after a failing call took it", () => {
+    it("rejects with L5 when checking a recursive function with ! that frees a box after a failing call took it", () => {
         const result = checkExplicit([
             "item drop(^b: Box<int>): int ! = {",
             "    errdefer free(b);",
@@ -78,7 +78,7 @@ describe("recursion", () => {
             "};",
         ]);
 
-        expectRejection(result, "R4", 2);
+        expectRejection(result, "L5 one owner", 2);
     });
 
     it("accepts the box when checking a recursive function with ! that frees its box before the base case fails", () => {

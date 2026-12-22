@@ -1,6 +1,6 @@
 # The path model
 
-Status: draft of 2026-12-22. It covers the whole language of the prototype. The new checker in `experiments/reference-checker/src/model/` implements it.
+Status: draft of 2026-12-22. It covers the whole language of the prototype. The checker in `experiments/reference-checker/src/` implements it.
 
 This is the short model. It replaces the exemptions of `core-model.md` (section 2.3 there) with a simpler idea: **a reference locks its target under every name that reaches the target.**
 
@@ -233,6 +233,7 @@ The caller does not see what a function stored in its new cells:
 6. Two results of a closure that creates cells count as the same cell.
 7. A result of a closure that owns values counts as pointing into the closure, also if it is a copy of a reference that was moved in.
 8. `replace(&r, *r.*)` is rejected, because the old value of `r` leaves while the new one was reached through it.
+9. A function folds the paths of a recursive type. So after `val right = rightOf(*pair);`, with the arrow `-> fork.*.right`, the caller cannot write `pair.left` while `right` is in use. A direct `*pair.right` has no such limit.
 
 ## 14. Open
 

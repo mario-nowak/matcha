@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkProgram, type CheckResult } from "../src/checker.ts";
+import { checkProgram, type Law, type Verdict } from "../src/checker.ts";
 import { parseProgram } from "../src/parser.ts";
 
 const prelude = [
@@ -25,16 +25,16 @@ const prelude = [
     "};",
 ];
 
-function checkSource(lines: string[]): CheckResult {
+function checkSource(lines: string[]): Verdict {
     return checkProgram(parseProgram([...prelude, ...lines].join("\n")));
 }
 
-function checkExplicitSource(lines: string[]): CheckResult {
+function checkExplicitSource(lines: string[]): Verdict {
     return checkProgram(parseProgram(["explicit frees;", ...prelude, ...lines].join("\n")));
 }
 
-function expectRejection(result: CheckResult, rule: string, line: number, offset = prelude.length): void {
-    expect(result).toMatchObject({ accepted: false, rule, line: line + offset });
+function expectRejection(result: Verdict, law: Law, line: number, offset = prelude.length): void {
+    expect(result).toMatchObject({ accepted: false, law, line: line + offset });
 }
 
 // Pair 09 of the second reading test, in experiments/readability-test/reading-v2/09.mt.
@@ -111,34 +111,34 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking pair 01 of the reading test and a write through the reborrowed reference to the field that the arrow names", () => {
+    it("rejects with L1 when checking pair 01 of the reading test and a write through the reborrowed reference to the field that the arrow names", () => {
         const result = checkProgram(parseProgram([...readingPair01, "pilot.*.velocity.y = 7;", "val probe = push.*.x;"].join("\n")));
 
-        expectRejection(result, "R9", 17, 0);
+        expectRejection(result, "L1 exclusive writer", 17, 0);
     });
 
-    it("rejects with R9 when checking pair 01 of the reading test and a direct write to another field while the result keeps the reborrowed reference in use", () => {
+    it("accepts the write when checking pair 01 of the reading test and a direct write to another field while the result keeps the reborrowed reference in use", () => {
         const result = checkProgram(parseProgram([...readingPair01, "ship.position = Point { x = 9, y = 9 };", "val probe = push.*.x;"].join("\n")));
 
-        expectRejection(result, "R9", 17, 0);
+        expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a write through the reborrowed reference to the field that the arrow names", () => {
+    it("rejects with L1 when checking a write through the reborrowed reference to the field that the arrow names", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "val keeper = &depot;", "val held = reserve(&keeper.*, 3);", "keeper.*.count = 5;", "held.* = 4;"]);
 
-        expectRejection(result, "R9", 4);
+        expectRejection(result, "L1 exclusive writer", 4);
     });
 
-    it("rejects with R9 when checking a read of the whole value through the reborrowed reference while the result is in use", () => {
+    it("rejects with L1 when checking a read of the whole value through the reborrowed reference while the result is in use", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "val keeper = &depot;", "val held = reserve(&keeper.*, 3);", "val copy = *keeper.*;", "held.* = 4;"]);
 
-        expectRejection(result, "R9", 4);
+        expectRejection(result, "L1 exclusive writer", 4);
     });
 
-    it("rejects with R9 when checking a direct write to another field while the result keeps the reborrowed reference in use", () => {
+    it("accepts the write when checking a direct write to another field while the result keeps the reborrowed reference in use", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "val keeper = &depot;", "val held = reserve(&keeper.*, 3);", "depot.total = 5;", "held.* = 4;"]);
 
-        expectRejection(result, "R9", 4);
+        expect(result).toEqual({ accepted: true });
     });
 
     it("accepts a direct write to another field when checking a call with a borrow of the value itself", () => {
@@ -147,16 +147,16 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a free of the whole value while the result is in use", () => {
+    it("rejects with L1 when checking a free of the whole value while the result is in use", () => {
         const result = checkExplicitSource(["var depot = Stock { count = 1, total = 6 };", "val held = reserve(&depot, 3);", "free(depot);", "held.* = 4;"]);
 
-        expectRejection(result, "R9", 3, prelude.length + 1);
+        expectRejection(result, "L1 exclusive writer", 3, prelude.length + 1);
     });
 
-    it("rejects with R10 when checking a result that is used after the block of the value it points into ends", () => {
+    it("rejects with L3 when checking a result that is used after the block of the value it points into ends", () => {
         const result = checkSource(["var spot = 0;", "var held = &spot;", "{", "    var depot = Stock { count = 1, total = 6 };", "    val keeper = &depot;", "    held = reserve(&keeper.*, 3);", "}", "held.* = 4;"]);
 
-        expectRejection(result, "R10", 8);
+        expectRejection(result, "L3 no dangling", 7);
     });
 
     it("accepts a result that is used after the block of the reborrowed reference ends when checking a call whose arrow names one field", () => {
@@ -179,10 +179,10 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a move of the reborrowed reference while the result is in use", () => {
+    it("rejects with L1 when checking a move of the reborrowed reference while the result is in use", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "val keeper = &depot;", "val held = reserve(&keeper.*, 3);", "val moved = keeper;", "moved.*.count = 2;", "held.* = 4;"]);
 
-        expectRejection(result, "R9", 4);
+        expectRejection(result, "L1 exclusive writer", 4);
     });
 
     it("accepts a later argument that reads another field when checking a call result passed to an outer call", () => {
@@ -191,10 +191,10 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a later argument that reads the field that the inner call result points into", () => {
+    it("rejects with L1 when checking a later argument that reads the field that the inner call result points into", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "val keeper = &depot;", "pair(reserve(&keeper.*, 3), *keeper.*.count);"]);
 
-        expectRejection(result, "R9", 3);
+        expectRejection(result, "L1 exclusive writer", 3);
     });
 
     it("accepts a write through the reborrowed reference to another field when checking a call that stores a reference through a parameter arrow", () => {
@@ -203,10 +203,10 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a write to the field that a stored reference points into while its holder is in use", () => {
+    it("rejects with L1 when checking a write to the field that a stored reference points into while its holder is in use", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "var spot = 0;", "var shelf = Shelf { slot = &spot };", "val keeper = &depot;", "stash(&shelf, &keeper.*);", "keeper.*.total = 5;", "shelf.slot.* = 2;"]);
 
-        expectRejection(result, "R9", 6);
+        expectRejection(result, "L1 exclusive writer", 6);
     });
 
     it("accepts a write to another field when checking a call that stores a moved write reference through a parameter arrow", () => {
@@ -224,7 +224,7 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a write to the target of a moved write reference that a call stored through a parameter arrow", () => {
+    it("rejects with L1 when checking a write to the target of a moved write reference that a call stored through a parameter arrow", () => {
         const result = checkSource([
             "var depot = Stock { count = 1, total = 6 };",
             "var spot = 0;",
@@ -236,19 +236,19 @@ describe("precise call results", () => {
             "shelf.slot.* = 2;",
         ]);
 
-        expectRejection(result, "R9", 7);
+        expectRejection(result, "L1 exclusive writer", 7);
     });
 
-    it("rejects with R9 when checking a write through a reference whose reborrow a call stored through a parameter arrow", () => {
+    it("rejects with L1 when checking a write through a reference whose reborrow a call stored through a parameter arrow", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "var spot = 0;", "var shelf = Shelf { slot = &spot };", "val writer = &depot.total;", "put(&shelf, &writer.*);", "writer.* = 5;", "shelf.slot.* = 2;"]);
 
-        expectRejection(result, "R9", 6);
+        expectRejection(result, "L1 exclusive writer", 6);
     });
 
-    it("rejects with R4 when checking a use of a write reference that a call stored through a parameter arrow", () => {
+    it("rejects with L5 when checking a use of a write reference that a call stored through a parameter arrow", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "var spot = 0;", "var shelf = Shelf { slot = &spot };", "val writer = &depot.total;", "put(&shelf, writer);", "writer.* = 5;", "shelf.slot.* = 2;"]);
 
-        expectRejection(result, "R4", 6);
+        expectRejection(result, "L5 one owner", 6);
     });
 
     it("accepts a write to another field when checking a generic call whose type argument is a write reference", () => {
@@ -257,10 +257,10 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a write to the target of a generic result whose type argument is a write reference", () => {
+    it("rejects with L1 when checking a write to the target of a generic result whose type argument is a write reference", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "val keeper = &depot;", "val writer = &keeper.*.total;", "val result = pass(^writer);", "keeper.*.total = 5;", "result.* = 2;"]);
 
-        expectRejection(result, "R9", 5);
+        expectRejection(result, "L1 exclusive writer", 5);
     });
 
     it("accepts a write to another field when checking a generic call that stores a write reference into a list", () => {
@@ -279,7 +279,7 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with R9 when checking a write to the target of a write reference that a generic call stored into a list", () => {
+    it("rejects with L1 when checking a write to the target of a write reference that a generic call stored into a list", () => {
         const result = checkSource([
             "var depot = Stock { count = 1, total = 6 };",
             "var spot = 0;",
@@ -292,6 +292,6 @@ describe("precise call results", () => {
             "view[1].* = 2;",
         ]);
 
-        expectRejection(result, "R9", 7);
+        expectRejection(result, "L1 exclusive writer", 7);
     });
 });

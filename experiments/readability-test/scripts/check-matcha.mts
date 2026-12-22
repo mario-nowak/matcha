@@ -24,7 +24,7 @@ try {
 }
 
 const verdict = checkProgram(program);
-console.log(verdict.accepted ? "checker: accepted" : `checker: rejected by ${verdict.rule} at line ${verdict.line}: ${verdict.message}`);
+console.log(verdict.accepted ? "checker: accepted" : `checker: rejected by ${verdict.law} at line ${verdict.line}: ${verdict.message}`);
 
 // One line per distinct violation, with the first choice string that shows it.
 const firstChoicesByViolation = new Map<string, string>();
