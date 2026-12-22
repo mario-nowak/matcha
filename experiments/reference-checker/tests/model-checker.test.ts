@@ -6,7 +6,7 @@ import { createCoreProgramArbitrary } from "../src/model/generator.ts";
 import { UnsupportedError } from "../src/model/operations.ts";
 import { parseProgram } from "../src/parser.ts";
 
-// The new checker, built from docs/feature-designs/value-semantics/path-model.md. It covers the core of the language.
+// The new checker, built from docs/feature-designs/value-semantics/path-model.md. It covers the core of the language, functions, boxes and lists.
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -63,6 +63,27 @@ describe("model checker", () => {
 
             expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 8 });
             expect(findViolations(lines)).toEqual(["unique-alias"]);
+        });
+
+        it("accepts another field of the target when the reference on the way is no longer used", () => {
+            const result = checkSource(["item Stock = structure { count: int; total: int; };", "var depot = Stock { count = 1, total = 2 };", "val keeper = &depot;", "val held = &keeper.*.count;", "depot.total = 5;", "held.* = 3;"]);
+
+            expect(result).toEqual({ accepted: true });
+        });
+
+        it("still locks a place after a write through a reference to it", () => {
+            const lines = [...writers, "a.* = 7;", "z = x;", "a.* = 8;"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 7 });
+            expect(findViolations(lines)).toEqual(["unique-alias"]);
+        });
+
+        it("accepts a reference that is replaced by one reached through itself", () => {
+            const result = checkSource([...writers, "val outer = &a;", "outer.* = &outer.*.*;", "a.* = 1;"]);
+
+            expect(result).toEqual({ accepted: true });
         });
 
         it("keeps the old target locked when a store may have gone to another reference", () => {
@@ -137,8 +158,175 @@ describe("model checker", () => {
         });
     });
 
+    describe("calls", () => {
+        const stock = ["item Stock = structure { count: int; total: int; };", "item countOf(stock: &Stock): &int -> stock.*.count = { return &stock.*.count; };", "var depot = Stock { count = 1, total = 2 };"];
+
+        it("locks only the place that the arrow names", () => {
+            const result = checkSource([...stock, "val held = countOf(&depot);", "depot.total = 5;", "held.* = 3;"]);
+
+            expect(result).toEqual({ accepted: true });
+        });
+
+        it("rejects a write to the place that the arrow names while the result is in use", () => {
+            const lines = [...stock, "val held = countOf(&depot);", "depot.count = 5;", "held.* = 3;"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 5 });
+            expect(findViolations(lines)).toEqual(["unique-alias"]);
+        });
+
+        it("locks every place that the result may point at", () => {
+            const result = checkSource(["item pick(first: *int, second: *int): *int -> first.*, second.* = { return first; };", "var a = 1;", "var b = 2;", "val chosen = pick(*a, *b);", "b = 3;", "val v = chosen.*;"]);
+
+            expect(result).toMatchObject({ accepted: false, law: "L2 stable reader", line: 5 });
+        });
+
+        it("keeps an argument locked while the later arguments are evaluated", () => {
+            const result = checkSource(["item pair(p: &int, q: *int): unit = { };", "var x = 1;", "pair(&x, *x);"]);
+
+            expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 3 });
+        });
+
+        it("keeps the old and the new target locked after a store in the function", () => {
+            const declarations = ["item select(slot: &*int -> other.*, other: *int): unit = { slot.* = other; };", "var a = 1;", "var b = 2;", "var chosen = *a;", "select(&chosen, *b);"];
+
+            const results = ["a = 3;", "b = 3;"].map((write) => checkSource([...declarations, write, "val v = chosen.*;"]));
+
+            expect(results).toMatchObject([
+                { accepted: false, law: "L2 stable reader", line: 6 },
+                { accepted: false, law: "L2 stable reader", line: 6 },
+            ]);
+        });
+
+        it("accepts a second call that moves the same reference forward", () => {
+            const result = checkSource(["item advance(cursor: &&int -> cursor.*.*): unit = { cursor.* = &cursor.*.*; };", "var x = 1;", "var w = &x;", "advance(&w);", "advance(&w);", "w.* = 2;"]);
+
+            expect(result).toEqual({ accepted: true });
+        });
+    });
+
+    describe("boxes and lists", () => {
+        const list = ["var x = 1;", "var y = 2;", "var l = List(&x, &y);"];
+
+        it("accepts borrows of two fields of the value in one box", () => {
+            const result = checkSource(["item Pair = structure { left: int; right: int; };", "var b = Box(Pair { left = 1, right = 2 });", "val left = &b.*.left;", "b.*.right = 3;", "left.* = 4;"]);
+
+            expect(result).toEqual({ accepted: true });
+        });
+
+        it("rejects a new value for a box while a reference into the old value is in use", () => {
+            const lines = ["var b = Box(1);", "val r = *b.*;", "b = Box(2);", "val v = r.*;"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L2 stable reader", line: 3 });
+            expect(findViolations(lines)).not.toEqual([]);
+        });
+
+        it("rejects the end of a box while a reference to its value is in use", () => {
+            const result = checkSource(["var x = 1;", "var r = *x;", "{", "    val b = Box(2);", "    r = *b.*;", "}", "val v = r.*;"]);
+
+            expect(result).toMatchObject({ accepted: false, law: "L3 no dangling", line: 6 });
+        });
+
+        it("rejects an append while a reference to an element is in use", () => {
+            const lines = ["var l = List(1, 2);", "val s = items(l);", "val e = *s[0];", "append(l, 3);", "val v = e.*;"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L2 stable reader", line: 4 });
+            expect(findViolations(lines)).not.toEqual([]);
+        });
+
+        it("rejects an append in a loop over the same list", () => {
+            const result = checkSource(["var l = List(1, 2);", "for e in items(l) {", "    append(l, e.*);", "}"]);
+
+            expect(result).toMatchObject({ accepted: false, law: "L2 stable reader", line: 3 });
+        });
+
+        it("keeps the targets of the other elements locked after a store into one element", () => {
+            const lines = [...list, "var z = 3;", "val s = mutableItems(l);", "s[0] = &z;", "y = 5;", "s[1].* = 6;"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 7 });
+            expect(findViolations(lines)).toEqual(["unique-alias"]);
+        });
+
+        it("rejects the use of two elements when one was reached through the other", () => {
+            const lines = [...list, "val s = mutableItems(l);", "s[1] = &s[0].*;", "s[0].* = 2;", "s[1].* = 3;"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L1 exclusive writer", line: 6 });
+            expect(findViolations(lines)).toEqual(["unique-alias"]);
+        });
+
+        it("accepts writes through the elements that a drain loop takes out", () => {
+            const result = checkSource([...list, "for w in drain(l) {", "    w.* = 5;", "}", "x = 6;"]);
+
+            expect(result).toEqual({ accepted: true });
+        });
+
+        it("accepts a swap of two elements", () => {
+            const result = checkSource([...list, "var z = 3;", "val s = mutableItems(l);", "val first = replace(&s[0], &z);", "s[1] = first;", "s[0].* = 4;", "s[1].* = 5;"]);
+
+            expect(result).toEqual({ accepted: true });
+        });
+    });
+
+    describe("L6 honest signature", () => {
+        it("rejects a function that links two elements of the caller's list", () => {
+            const lines = ["item link(s: [&]&int): unit = {", "    s[1] = &s[0].*;", "};", "var x = 1;", "var y = 2;", "var l = List(&x, &y);", "link(mutableItems(l));", "val t = mutableItems(l);", "t[0].* = 5;", "t[1].* = 6;"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L6 honest signature", line: 3 });
+            expect(findViolations(lines)).toEqual(["unique-alias"]);
+        });
+
+        it("rejects a result that points where no arrow says", () => {
+            const result = checkSource(["item second(a: *int, b: *int): *int -> a.* = {", "    return b;", "};"]);
+
+            expect(result).toMatchObject({ accepted: false, law: "L6 honest signature", line: 2 });
+        });
+
+        it("rejects an early return that points where no arrow says", () => {
+            const result = checkSource(["item second(a: *int, b: *int): *int -> a.* = {", "    if ? {", "        return b;", "    }", "    return a;", "};"]);
+
+            expect(result).toMatchObject({ accepted: false, law: "L6 honest signature", line: 3 });
+        });
+
+        it("rejects a store that the parameter does not announce", () => {
+            const result = checkSource(["item select(slot: &*int, other: *int): unit = {", "    slot.* = other;", "};"]);
+
+            expect(result).toMatchObject({ accepted: false, law: "L6 honest signature", line: 3 });
+        });
+
+        it("rejects a reference to a local with the rule for dangling references", () => {
+            const result = checkSource(["item leak(input: *int): *int -> input.* = {", "    val local = 5;", "    return *local;", "};"]);
+
+            expect(result).toMatchObject({ accepted: false, law: "L3 no dangling", line: 3 });
+        });
+
+        it("rejects a function that hands out a reader and a writer of the same place", () => {
+            const lines = ["item split(slot: &*int -> value.*, value: &int): &int -> value.* = {", "    slot.* = *value.*;", "    return &value.*;", "};"];
+
+            const result = checkSource(lines);
+
+            expect(result).toMatchObject({ accepted: false, law: "L2 stable reader", line: 3 });
+        });
+
+        it("accepts a write to another field while a borrow through the parameter is in use", () => {
+            const result = checkSource(["item Stock = structure { count: int; total: int; };", "item work(keeper: &Stock): unit = {", "    val held = &keeper.*.count;", "    keeper.*.total = 5;", "    held.* = 3;", "};"]);
+
+            expect(result).toEqual({ accepted: true });
+        });
+    });
+
     it("refuses programs outside the core instead of giving a verdict", () => {
-        const program = parseProgram("var values = List(1, 2);");
+        const program = parseProgram("var arena = Arena();");
 
         expect(() => checkProgram(program)).toThrow(UnsupportedError);
     });

@@ -8,7 +8,7 @@ A throwaway prototype that tests whether the reference rules in `docs/feature-de
 
 ## The new checker
 
-`src/model/` holds a second checker, built from the short model in `docs/feature-designs/value-semantics/path-model.md`. It covers only the core so far: numbers, structures, references, branches, loops and blocks. It throws an `UnsupportedError` for other programs. If a program breaks it, the model changes first and the code second.
+`src/model/` holds a second checker, built from the short model in `docs/feature-designs/value-semantics/path-model.md`. So far it covers numbers, structures, references, branches, loops, blocks, functions, boxes and lists. It throws an `UnsupportedError` for other programs. If a program breaks it, the model changes first and the code second.
 
 ## Method
 
