@@ -1590,8 +1590,81 @@ function createTreeSource(numbers: number[], isKept: StatementFilter): string {
     return format();
 }
 
+// Functions that change references at any depth: in a chain of nodes, and in a structure that leads to the chain. Their arrows
+// have a field or not, and some are wrong. The caller looks at every node afterwards.
+function createDeepSource(numbers: number[], isKept: StatementFilter): string {
+    let position = 0;
+    let nameCount = 0;
+    const roll = (count: number): number => (numbers[position++] ?? 0) % count;
+    const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
+    const createName = (): string => `n${(nameCount += 1)}`;
+    const listArrows = (fields: string[], targets: string[]): string => {
+        const chosen = targets.filter((_, index) => index === 0 || roll(2) === 0);
+        if (roll(2) === 0) {
+            return ` -> ${chosen.join(", ")}`;
+        }
+
+        return ` { ${fields.filter((_, index) => index === 0 || roll(2) === 0).flatMap((field) => chosen.map((target) => `${field} -> ${target}`)).join(", ")} }`;
+    };
+    const types = [
+        "item Node = moving structure { name: *int; mark: *int; w: &int; next: Next; };",
+        "item Next = moving union { End: int, More: &Node };",
+        "item Wrap = moving structure { node: &Node; name: *int; look: *Node; };",
+    ];
+    const isWrap = roll(3) === 0;
+    const root = isWrap ? "a.*.node.*" : "a.*";
+    const nodeArrows = listArrows(pick([["name", "mark"], ["mark", "name"], ["next", "name"], ["w", "name"]]), pick([["b.*", "a.*.name.*"], ["b.*", "a.*.mark.*"], ["c.*"], ["b.*", "c.*"], ["b.*", "a.*.*"]]));
+    const header = `item change(a: &${isWrap ? "Wrap" : "Node"}${isWrap ? listArrows(["node", "name"], pick([["b.*", "a.*.name.*"], ["b.*", "a.*.*"], ["b.*", "c.*"]])) : nodeArrows}, b: *int, c: &int): unit = {`;
+    const node = (name: string, next: string, color: string, own: string): string => `var ${name} = Node { name = *${color}, mark = *${color}, w = &${own}, next = ${next} };`;
+    const main = [
+        "};", "var x = 1;", "var y = 2;", "var z = 3;", "var o1 = 1;", "var o2 = 2;", "var o3 = 3;", "var o4 = 4;", "var o5 = 5;", "var o6 = 6;",
+        node("third", "Next.End(0)", "y", "o3"), node("second", "Next.More(&third)", "y", "o2"), node("first", "Next.More(&second)", "z", "o1"), node("side", "Next.End(0)", "y", "o4"),
+        ...(isWrap ? ["var wrap = Wrap { node = &first, name = *z, look = *side };"] : []),
+    ];
+    const call = (): string => `change(&${isWrap ? "wrap" : pick(["first", "first", "second"])}, *x, &${pick(["o5", "o6"])});`;
+    let body: string[] = [];
+    let after: string[] = [call()];
+    const change = (nextBody: string[], nextAfter: string[]): void => {
+        if (isKept([...types, header, ...nextBody, ...main, ...nextAfter].join("\n"))) {
+            body = nextBody;
+            after = nextAfter;
+        }
+    };
+    for (let count = 2 + roll(6); count > 0; count -= 1) {
+        const n = createName();
+        const value = (at: string): string => pick(["b", "b", `${at}.name`, `${at}.mark`, `${root}.name`]);
+        const store = (at: string): string => pick([`${at}.name = ${value(at)};`, `${at}.mark = ${value(at)};`, `${at}.w = &c.*;`, `${at}.next = Next.End(1);`, `${at}.w.* = 4;`]);
+        const recursive = isWrap ? store(`${n}m.*.*`) : `change(&${n}m.*.*, ${pick(["b", "b", "a.*.name"])}, &c.*);`;
+        const statement = pick([
+            store(root),
+            `match &${root}.next { End(${n}) => { } More(${n}m) => { ${pick([store(`${n}m.*.*`), store(`${n}m.*.*`), recursive])} } }`,
+            `match &${root}.next { End(${n}) => { } More(${n}m) => { ${pick([store(`${n}m.*.*`), recursive])} } }`,
+            `match &${root}.next { End(${n}) => { } More(${n}m) => { match &${n}m.*.*.next { End(${n}e) => { } More(${n}q) => { ${store(`${n}q.*.*`)} } } } }`,
+            ...(isWrap ? ["a.*.name = b;", `a.*.name = ${root}.name;`] : []),
+        ]);
+        const line = roll(3) === 0 ? `if ? { ${statement} }` : statement;
+        change(roll(3) === 0 ? [line, ...body] : [...body, line], after);
+    }
+    for (let count = 4 + roll(5); count > 0; count -= 1) {
+        const n = createName();
+        const reader = pick(["first", "second", "third", "third", "second", ...(isWrap ? ["wrap", "wrap.node.*"] : [])]);
+        const field = reader === "wrap" ? "name" : pick(["name", "mark"]);
+        change(body, [
+            ...after,
+            ...pick([
+                [`val ${n} = ${reader}.${field};`, `${pick(["x", "y", "z"])} = 4;`, `val ${n}v = ${n}.*;`],
+                [`val ${n} = ${reader}.${field};`, `${pick(["x", "y", "z"])} = 4;`, `val ${n}v = ${n}.*;`],
+                [`${pick(["first", "second", "third"])}.w.* = 7;`, `${pick(["o1", "o2", "o5", "o6", "z"])} = 8;`, `${pick(["second", "third"])}.w.* = 9;`],
+                [call()],
+            ]),
+        ]);
+    }
+
+    return [...types, header, ...body, ...main, ...after].join("\n");
+}
+
 function createAnySource([kind = 0, ...numbers]: number[], isKept: StatementFilter): string {
-    switch (kind % 11) {
+    switch (kind % 12) {
         case 1:
             return createChainSource(numbers, isKept);
         case 2:
@@ -1608,6 +1681,8 @@ function createAnySource([kind = 0, ...numbers]: number[], isKept: StatementFilt
             return createSignatureSource(numbers, isKept);
         case 8:
             return createTreeSource(numbers, isKept);
+        case 9:
+            return createDeepSource(numbers, isKept);
         default:
             return createSource(numbers, isKept);
     }

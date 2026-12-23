@@ -106,6 +106,31 @@ val held = countOf(&depot);      // like `val held = &depot.count;`
 4. An arrow on a parameter stores such a borrow behind the argument. The old reference may stay there, because the body may store on some paths only.
 5. If an arrow names a larger place than the result type, the result may be each part of the place that has the type.
 
+**An arrow without a field covers everything that the function can change behind the parameter, at any depth.** The type of a reference decides whether it can point at the place that the arrow names.
+
+```matcha
+item set(house: &House -> value.*, value: *int): unit = {
+    house.*.room.*.data = value;
+};
+```
+
+1. The function can change what it reaches through write references. So the arrow does not cover what is behind a read reference.
+2. The caller counts on a change of each `*int` that it covers. The signature does not say which one.
+
+**An arrow with a field is the precise form.** It covers this field of the parameter, and the same field of every value of the same type further on. It covers nothing behind the field.
+
+```matcha
+item annotate(node: &Node { type -> known.* }, known: *Type): unit = {
+    node.*.type = known;
+    match &node.*.form {
+        Leaf(leaf) => { }
+        Add(pair) => { annotate(&pair.*.left.*, known); annotate(&pair.*.right.*, known); }
+    }
+};
+```
+
+So a recursive function can say what it does to a whole tree, and the caller knows that no other field changed.
+
 A function body is checked once:
 
 1. At the start, each reference that a parameter reaches points at its own unknown place in the caller.
@@ -256,6 +281,6 @@ The caller does not see what a normal function stored in its new places:
 
 ## 14. Open
 
-1. A signature cannot describe a reference that is stored behind another reference. See `deep-references.md`.
+1. A structure that is passed by value cannot have arrows, also if it holds a write reference. See `deep-references.md`.
 2. The soundness is argued and tested, not proven.
 3. The checker is not built for speed. One expression with dozens of nested calls took 21 seconds, because the number of names grows with each level.

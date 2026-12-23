@@ -1,6 +1,18 @@
 # Open question: references deep inside a structure
 
-Date: 2026-12-23. Status: open. Stages 1 to 3 of `compiler-plan.md` do not need an answer. Stage 4 (functions with arrows) does.
+Date: 2026-12-23. Status: solved for changes behind write references, see "The decision". The rest of the document is the way there.
+
+## The decision (2026-12-23)
+
+The rule is in section 6 of `path-model.md`. It needs no new notation.
+
+1. **An arrow without a field covers everything that the function can change behind the parameter.** The type decides which references it can mean. This is candidate A below.
+2. **An arrow with a field covers this field of every value of the same type.** So `annotate(node: &Node { type -> known.* }, …)` holds for each node of the tree. This idea came up while testing A. It solves the main weakness of A: with several fields of the same type, the plain arrow means all of them.
+
+No old example got a worse verdict. Two things stay open:
+
+1. **A structure that is passed by value** and holds a write reference, such as `^house: House`, cannot have arrows. Pass `&House` instead.
+2. **An old target stays possible.** After `set(&house, *x)`, the caller still counts on the old target of `data`, because the function may store on some paths only. This holds for all arrows.
 
 ## The problem
 
@@ -29,7 +41,7 @@ room.*.data = *x;
 
 ## The candidates
 
-None of them is tested in the prototype.
+Only A is tested in the prototype.
 
 ### A. A plain arrow covers everything behind it
 
@@ -91,16 +103,12 @@ The programs are in `experiments/reference-checker/examples/programs/`. They hav
 | JSON parser, the texts point into the input | accepted, with one arrow that claims too much (point 1) |
 | Small compiler with a syntax tree in an arena, and names that point into the source | accepted since the change in point 2 |
 | Recursive function that sets the type of each node, the nodes own their children | accepted |
-| The same function, but the nodes refer to each other, as in an arena | **rejected, and no signature helps** (point 4) |
+| The same function, but the nodes refer to each other, as in an arena | accepted since the decision above. Before, no signature helped (point 4) |
 
 1. **A signature cannot say "points nowhere".** `parseNumber` returns a `Json` without any text. The type can hold a reference, so an arrow is required, and it must name something.
 2. **An arrow on a `*Arena` parameter was not allowed.** So no function could make a node that keeps a reference to the source text. This is solved: a read reference to the owner of new places may have arrows, see section 12 of `path-model.md`.
 3. **A signature cannot name what the elements of a list point to.** Only `-> scope.*.*` works, and it covers every reference in `scope`.
-4. **Changing linked nodes in a recursive function** is the problem of this document. It needs one of the candidates.
-
-## How to decide
-
-A real program needs it now: a compiler that adds types to a linked tree. Build A first, because it is the simplest. Count the safe programs that it rejects. If there are many, compare them with B and C.
+4. **Changing linked nodes in a recursive function** is the problem of this document. The decision above solves it.
 
 ## Settled on the way
 

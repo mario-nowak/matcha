@@ -57,6 +57,8 @@ const bugs = [
     ["call: an overwritten reference takes the places behind it along", "checker", "if (isInside(key, cell) && !leavesValue(parsePath(key.slice(cell.length + 1)))) {", "if (isInside(key, cell)) {"],
     ["call: a field named `own` counts as a value in a closure", "checker", 'cell.replace(/\\.\\^own$/, "")', 'cell.replace(/\\.\\^?own$/, "")'],
     ["call: an arrow also covers the places above it", "checker", "return isInside(target, place) && !leavesValue(parsePath(target.slice(place.length + 1)));", "return target === place || isInside(place, target);"],
+    ["deep: the caller does not hear about changes behind references", "operations", "stores: references.filter(({ isResult }) => !isResult),", 'stores: references.filter(({ isResult, into }) => !isResult && !leavesValue(into.slice(2))),'],
+    ["deep: a field arrow counts only for the first node at the call", "operations", "stores: references.filter(({ isResult }) => !isResult),", 'stores: references.filter(({ isResult, into }) => !isResult && !into.some((step) => step.startsWith("~*"))),'],
 ].filter(([name]) => name.includes(namePart));
 
 const folder = mkdtempSync(join(tmpdir(), "planted-"));

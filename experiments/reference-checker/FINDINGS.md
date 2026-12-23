@@ -645,3 +645,11 @@ trusted item create<T>(arena: *Arena, value: T): *T -> new arena.*;
 3. **Nothing changed for the old programs.** All 150 examples have the same verdict, for the same rule, on the same line. So do the 178 examples of `reference-rules.md`.
 4. **One restriction is gone.** An arrow on a read reference to an owner is allowed. Without it, helper functions could not build a syntax tree whose names point into the source text.
 5. **A generic function can stand after its first call.** The type pass used to need it before.
+
+## Arrows reach behind references (2026-12-23)
+
+A function that changed a reference behind another reference could not say so. So a recursive function could not add types to a linked syntax tree. Now an arrow without a field covers everything that the function can change, and an arrow with a field covers this field of every value of the same type (section 6 of `path-model.md`).
+
+1. **One old verdict changed.** `stash(writers: &List<&*int> -> other.*, other: *int)` is an honest signature now. The program is still rejected, but in the caller.
+2. **The plain arrow alone was too coarse.** With several fields of the same type, all of them counted as changed (`examples/verdicts/deep-plain-arrow-is-coarse.mt`). The arrow with a field solves this.
+3. `createDeepSource` in `src/growing-generator.ts` builds functions that change a chain at any depth, with arrows that are sometimes wrong. It finds both planted bugs within 200 programs.

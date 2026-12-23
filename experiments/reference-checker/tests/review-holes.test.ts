@@ -142,7 +142,7 @@ describe("stores through write references that a parameter's value reaches (R22)
         expectRejection(result, "L6 honest signature", 6, /may point into 'other\.\*'/);
     });
 
-    it("rejects with L6 when checking a store through a list element of a write reference parameter and an arrow on the parameter", () => {
+    it("rejects with L2 at the caller when checking a store through a list element of a write reference parameter and an arrow on the parameter", () => {
         const result = checkSource([
             "item stash(writers: &List<&*int> -> other.*, other: *int): unit = {",
             "    val slice = mutableItems(writers.*);",
@@ -157,7 +157,7 @@ describe("stores through write references that a parameter's value reaches (R22)
             "val v = slot.*;",
         ]);
 
-        expectRejection(result, "L6 honest signature", 4, /may point into 'other\.\*'/);
+        expectRejection(result, "L2 stable reader", 10);
     });
 
     it("accepts a store of the old target through a write reference inside a ^ structure parameter", () => {

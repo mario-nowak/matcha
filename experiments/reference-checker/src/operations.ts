@@ -110,12 +110,35 @@ const selectArrows = (arrows: Arrow[], relative: Path): Arrow[] => arrows.filter
 type SignatureReference = { parameter: string | null; relative: Path; type: PointerType; arrows: Arrow[] };
 
 function listSignatureReferences(declaration: FunctionDeclaration, paths: PathTools): SignatureReference[] {
-    const list = (parameter: string | null, type: Type, arrows: Arrow[]): SignatureReference[] =>
-        paths.listInnerReferences(type).map((inner) => ({ parameter, relative: inner.path, type: inner.type as PointerType, arrows: selectArrows(arrows, inner.path) }));
+    // The references behind a write reference parameter that the function can change, at any depth.
+    const listBehind = (parameter: FunctionDeclaration["parameters"][number]): SignatureReference[] => {
+        const target = getPointedType(parameter.type as PointerType);
+        // `{ name -> text.* }` on a `&Node` covers the `name` of every `Node` further on, but nothing behind it.
+        const isField = (relative: Path, field: string): boolean =>
+            relative.some((step, index) => step === field && !leavesValue(relative.slice(index)) && isSameType(paths.getTypeAt(target, relative.slice(0, index)), target));
+        const found = new Map<string, SignatureReference>();
+        const visit = (path: Path, type: Type): void => {
+            for (const inner of paths.listInnerReferences(type)) {
+                const pointer = inner.type as PointerType;
+                const holder = paths.foldSteps(parameter.type, [...path, ...inner.path]);
+                if (found.has(formatPath(holder))) {
+                    continue;
+                }
+                const relative = holder.slice(1);
+                found.set(formatPath(holder), { parameter: parameter.name, relative, type: pointer, arrows: parameter.arrows.filter(({ field }) => field === null || isField(relative, field)) });
+                if (!isOpaque(pointer) && getAccess(pointer) === "write") {
+                    visit([...holder, getFollowingStep(pointer)], getPointedType(pointer));
+                }
+            }
+        };
+        visit(["*"], target);
+
+        return [...found.values()].filter(({ arrows }) => arrows.length > 0);
+    };
 
     return [
-        ...list(null, declaration.resultType, declaration.resultArrows),
-        ...declaration.parameters.flatMap((parameter) => (parameter.type.kind === "reference" && parameter.type.access === "write" && parameter.arrows.length > 0 ? list(parameter.name, parameter.type.target, parameter.arrows) : [])),
+        ...paths.listInnerReferences(declaration.resultType).map((inner) => ({ parameter: null, relative: inner.path, type: inner.type as PointerType, arrows: selectArrows(declaration.resultArrows, inner.path) })),
+        ...declaration.parameters.flatMap((parameter) => (parameter.type.kind === "reference" && parameter.type.access === "write" && parameter.arrows.length > 0 ? listBehind(parameter) : [])),
     ];
 }
 

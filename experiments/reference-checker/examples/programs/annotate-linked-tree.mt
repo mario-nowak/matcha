@@ -1,4 +1,4 @@
-// Rejected, and no signature helps. The nodes refer to each other, so the types of the deeper nodes are behind references.
+// Accepted: the arrow holds for the `type` of every node, also behind references.
 item Type = structure { id: int; };
 item Node = moving structure { type: *Type; form: Form; };
 item Form = moving union { Leaf: int, Add: Pair };
