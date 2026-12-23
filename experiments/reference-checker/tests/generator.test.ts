@@ -100,7 +100,7 @@ describe("generator", () => {
         const sources = fc.sample(createProgramArbitrary({ arenas: true, slices: 16 }), { numRuns: 1000, seed: 1 }).map(({ source }) => source);
         const patterns = [
             // A chain in an arena, built from the end to the head.
-            /= create\((v\d+), Node \{ value = \d, next = Link\.End\(\d\) \}\);\n\s*(?:var|val) v\d+ = create(?:Mutable)?\(\1, Node \{ value = \d, next = Link\.Next\(v\d+\) \}\);/,
+            /= create\(\*(v\d+), Node \{ value = \d, next = Link\.End\(\d\) \}\);\n\s*(?:var|val) v\d+ = create(?:Mutable)?\(\*\1, Node \{ value = \d, next = Link\.Next\(v\d+\) \}\);/,
             // A chain in local names.
             /var (v\d+) = Node \{ value = \d, next = Link\.End\(\d\) \};\n\s*var v\d+ = Node \{ value = \d, next = Link\.Next\(\*\1\) \};/,
             // A walk with `while ?` and `match`.
@@ -108,7 +108,7 @@ describe("generator", () => {
             // A write to a node, then a read through a reference to a node that was taken before.
             /val (v\d+) = \*v\d+(?:\.\*)?;\n\s*v\d+(?:\.\*)?\.value = \d;\n\s*val v\d+ = \1\.\*\.value;/,
             // A read of a node after its arena was freed.
-            /create\((v\d+), Node[\s\S]*?\n\s*free\(\1\);\n\s*val v\d+ = v\d+\.\*\.value;/,
+            /create\(\*(v\d+), Node[\s\S]*?\n\s*free\(\1\);\n\s*val v\d+ = v\d+\.\*\.value;/,
             // `last` and a function that walks a chain.
             /= n0\(/,
             /= n3\(/,
@@ -136,7 +136,7 @@ describe("generator", () => {
             // A tree whose leaves point at points.
             /= RefTree\.Branch\(Box\(RefFork \{ left = RefTree\.(?:Spot\(\*v\d+(?:\.\*)?\)|Branch)/,
             // A leaf that points at a cell of an arena.
-            /val (v\d+) = createMutable\(v\d+, Point [^\n]*\n[\s\S]*?RefTree\.Spot\(\*\1\.\*\)/,
+            /val (v\d+) = createMutable\(\*v\d+, Point [^\n]*\n[\s\S]*?RefTree\.Spot\(\*\1\.\*\)/,
             // A store into a subtree of the first fork, then a write to a target, then a read of a leaf.
             /Branch\((v\d+)\) => \{\n\s*\1\.\*\.\*\.(?:left|right) = RefTree\.[^\n]*\n\s*v\d+(?:\.\*)?\.x = \d;\n\s*match \1\.\*\.\*\./,
             // A store one fork deeper, through a second `match &`.

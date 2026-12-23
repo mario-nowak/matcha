@@ -128,7 +128,7 @@ The language is a small model of the draft, not real Matcha. `RULES.md` lists it
 
 1. `?` is a condition with an unknown value. There are no real conditions, no `match` and no `try`.
 2. Functions are declared with `item`, as in the draft, but structures need a capitalized name.
-3. `Box(value)`, `List(value)`, `append`, `items` and `mutableItems` are built in. A box is read with `.*`, not `get()`.
+3. `Box(value)`, `List(value)`, `append`, `items` and `mutableItems` are built in. An arena is not: `src/library.ts` declares it with trusted functions, and each program that uses one contains these lines. A box is read with `.*`, not `get()`.
 4. A value of a list is read through a slice: `val view = items(list); val x = view[0];`. `items(list)[0]` does not parse.
 
 ## Changing the rules
@@ -147,6 +147,7 @@ The language is a small model of the draft, not real Matcha. `RULES.md` lists it
 | `src/types.ts` | The type pass, including `Copyable` and arrow syntax |
 | `src/operations.ts` | Translates each function body into a graph of basic operations |
 | `src/paths.ts` | Paths to places, and the folds of recursive types |
+| `src/library.ts` | The arena, written in the language itself |
 | `src/checker.ts` | Applies the general rules to the operations |
 | `src/interpreter.ts` | The run-time model of memory, written without the rules |
 | `src/generator.ts` | Whole random programs for `npm run fuzz` |

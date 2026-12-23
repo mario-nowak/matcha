@@ -1,5 +1,6 @@
 // Extracts every ```matcha block whose first line is a verdict comment, writes it to a file, and prints a manifest.
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { arenaLibrary } from "../../src/library.ts";
 const [spec, outDir] = process.argv.slice(2);
 const text = readFileSync(spec, "utf8");
 rmSync(outDir, { recursive: true, force: true });
@@ -20,7 +21,7 @@ for (const block of blocks) {
     }
     count += 1;
     const name = String(count).padStart(3, "0") + ".mt";
-    writeFileSync(`${outDir}/${name}`, block);
+    writeFileSync(`${outDir}/${name}`, /\bArena\b/.test(block) ? `${block}${arenaLibrary.join("\n")}\n` : block);
     manifest.push({ name, first, expected });
 }
 writeFileSync(`${outDir}/manifest.json`, JSON.stringify(manifest, null, 2));

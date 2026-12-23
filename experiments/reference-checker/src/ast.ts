@@ -17,8 +17,9 @@ export type Type =
     | { kind: "parameter"; name: string; copyable: boolean }
     // A resource: `open()` creates one, and `close(name)` must consume it on every path.
     | { kind: "file" }
-    // An arena owns every value created in it. `free(arena)` frees all of them at once.
-    | { kind: "arena" };
+    // Memory that a value owns, but that its type does not show, as in an arena. A structure gets a field `^hidden` of this
+    // type if a trusted function makes new places in it. No program can write the name of the field.
+    | { kind: "hidden" };
 
 // `slice[index]` names one element. The checker cannot tell indexes apart, so every element is the same place.
 export type Place = { kind: "name"; name: string } | { kind: "dereference"; of: Place } | { kind: "field"; of: Place; field: string } | { kind: "index"; of: Place; index: Expression };
@@ -30,7 +31,7 @@ export type Expression =
     | { kind: "borrow"; access: Access; place: Place }
     | { kind: "structure"; typeName: string; fields: { name: string; value: Expression }[] }
     // The type pass fills in `typeArguments` for a call of a generic function.
-    // `id` is unique per call. The checker names a new place in an arena after it, for a result with a `new` arrow.
+    // `id` is unique per call. The checker names a new place after it.
     | { kind: "call"; callee: string; arguments: Argument[]; typeArguments?: Map<string, Type>; id: number }
     | { kind: "box"; value: Expression }
     | { kind: "list"; elements: Expression[] }
@@ -43,10 +44,9 @@ export type Expression =
     | { kind: "size"; place: Place }
     // `replace(&place, value)` writes `value` into `place` and gives back the old value.
     | { kind: "replace"; place: Place; value: Expression }
-    | { kind: "arena" }
-    // `create(arena, value)` moves a value into a new place in the arena and gives a `*T` to it. `createMutable` gives a `&T`.
-    // `id` is unique per site. The checker names the new place after it.
-    | { kind: "create"; access: Access; arena: Place; value: Expression; id: number }
+    | { kind: "hidden" }
+    // The body of a trusted function: moves the value into a new hidden place of the owner, and gives a reference to it.
+    | { kind: "create"; access: Access; owner: Place; value: Expression; id: number }
     // `Shape.Circle(value)` builds a union value of the case `Circle`.
     | { kind: "variant"; typeName: string; caseName: string; value: Expression }
     // `try call(...)`: if the called function fails, the caller fails at this point too.
@@ -87,7 +87,7 @@ export type Statement =
 export type MatchArm = { caseName: string; binding: string; body: Statement[]; line: number; endLine: number };
 
 // An arrow says where a reference may point after the function: `-> point.*.x`. `field` limits it to one field.
-// `-> new arena.*` says that the result points at a new place in the arena, which no other reference reaches.
+// `-> new owner.*` says that the result points at a new hidden place of the owner, which no other reference reaches.
 export type Arrow = { field: string | null; path: string; fresh: boolean };
 
 export type Parameter = { name: string; owned: boolean; type: Type; arrows: Arrow[] };
@@ -96,6 +96,8 @@ export type TypeParameter = { name: string; copyable: boolean };
 
 export type FunctionDeclaration = {
     name: string;
+    // `trusted item create<T>(owner: *Arena, value: T): *T -> new owner.*;` has no written body. The parser adds one for the interpreter.
+    trusted: boolean;
     typeParameters: TypeParameter[];
     parameters: Parameter[];
     resultType: Type;
@@ -120,7 +122,7 @@ export type Program = { explicitFrees: boolean; structures: StructureDeclaration
 export const intType: Type = { kind: "int" };
 
 export function isSameType(left: Type, right: Type): boolean {
-    if (left.kind === "int" || right.kind === "int" || left.kind === "unit" || right.kind === "unit" || left.kind === "file" || right.kind === "file" || left.kind === "arena" || right.kind === "arena") {
+    if (left.kind === "int" || right.kind === "int" || left.kind === "unit" || right.kind === "unit" || left.kind === "file" || right.kind === "file" || left.kind === "hidden" || right.kind === "hidden") {
         return left.kind === right.kind;
     }
     if (left.kind === "structure" || right.kind === "structure") {
@@ -155,8 +157,8 @@ export function formatType(type: Type): string {
     if (type.kind === "int" || type.kind === "unit") {
         return type.kind;
     }
-    if (type.kind === "file" || type.kind === "arena") {
-        return type.kind === "file" ? "File" : "Arena";
+    if (type.kind === "file" || type.kind === "hidden") {
+        return type.kind === "file" ? "File" : "hidden places";
     }
     if (type.kind === "structure") {
         return type.name;

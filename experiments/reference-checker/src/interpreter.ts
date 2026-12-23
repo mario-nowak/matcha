@@ -1,4 +1,5 @@
 import type { Access, Expression, FunctionDeclaration, Place, Program, Statement } from "./ast.ts";
+import { hiddenField } from "./parser.ts";
 import { findCapturedPlaces, formatCapturedPath, writesCaptures } from "./captures.ts";
 import type { CaptureMode } from "./types.ts";
 
@@ -27,7 +28,7 @@ type Tag = { id: number; kind: "shared" | "unique"; cell: Cell; parent: Tag | nu
 // A slice remembers the buffer and its element cells from when it was created. Its tag is on the buffer.
 // A closure keeps its captures from when it was created. Like a box heap, a cell it owns has no container.
 // A file owns a handle cell. Closing the file frees the handle.
-// An arena owns a region cell. The region's sub-cells are the values created in it, so freeing the region frees them all.
+// Hidden places are the sub-cells of a region cell. Its owner frees the region, and with it all of them.
 type ScalarValue =
     | { kind: "int"; value: number }
     | { kind: "unit" }
@@ -37,7 +38,7 @@ type ScalarValue =
     | { kind: "slice"; buffer: Cell; elements: Cell[]; tag: Tag }
     | { kind: "closure"; code: ClosureExpression; captures: Capture[]; writes: boolean }
     | { kind: "file"; handle: Cell }
-    | { kind: "arena"; region: Cell };
+    | { kind: "hidden"; region: Cell };
 
 type ClosureExpression = Extract<Expression, { kind: "closure" }>;
 
@@ -101,7 +102,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     let nextBoxNumber = 1;
     let nextBufferNumber = 1;
     let nextFileNumber = 1;
-    let nextArenaNumber = 1;
+    let nextRegionNumber = 1;
     let callDepth = 0;
     // In explicit mode, memory that loses its owner leaks. In automatic mode, it is freed.
     const freesAutomatically = !program.explicitFrees;
@@ -215,7 +216,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         violations.push({ kind: "leak", line, step, message: `line ${line}: ${message}` });
     };
 
-    // Releases every box, list, owning closure, arena and file in the cell that was not moved out.
+    // Releases every box, list, owning closure, hidden place and file in the cell that was not moved out.
     // `freesMemory`: owned memory is freed, recursively. Otherwise it leaks. An open file is never closed here, so it leaks.
     const releaseOwnedCells = (cell: Cell, step: number, line: number, reason: string, freesMemory: boolean): void => {
         if (cell.content instanceof Map) {
@@ -244,7 +245,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             if (owned.freedStep !== null) {
                 stopWithViolation("double-free", line, `drops the ${content.kind} in '${cell.path}', but '${owned.path}' was already freed ${owned.freedReason}`);
             }
-            markFreed(owned, step, `with the ${content.kind} in '${cell.path}' ${reason}`);
+            markFreed(owned, step, `with the ${content.kind === "hidden" ? "hidden places" : content.kind} in '${cell.path}' ${reason}`);
             releaseOwnedCells(owned, step, line, reason, true);
         }
     };
@@ -382,23 +383,23 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
     };
 
     // Each new cell is its own sub-cell of the region, so references to two cells never overlap. No access touches the region itself.
-    const createInArena = (expression: Extract<Expression, { kind: "create" }>, line: number): Value => {
+    const createHiddenPlace = (expression: Extract<Expression, { kind: "create" }>, line: number): Value => {
         const value = evaluate(expression.value, line);
-        const holder = releaseOnError([value], line, () => resolvePlace(expression.arena, "read", line));
+        const holder = releaseOnError([value], line, () => resolvePlace(expression.owner, "read", line));
         recordAccess(holder, "read", line);
-        const arena = readCellValue(holder.cell);
-        if (arena.kind !== "arena") {
-            throw new Error(`line ${line}: '${holder.cell.path}' holds no arena`);
+        const owner = readCellValue(holder.cell);
+        if (owner.kind !== "hidden") {
+            throw new Error(`line ${line}: '${holder.cell.path}' has no hidden places`);
         }
         if (holder.cell.movedOutLine !== null) {
-            stopWithViolation("use-after-move", line, `creates in the arena in '${holder.cell.path}', which was moved out on line ${holder.cell.movedOutLine}`);
+            stopWithViolation("use-after-move", line, `makes a new place in '${holder.cell.path}', which was moved out on line ${holder.cell.movedOutLine}`);
         }
-        if (arena.region.freedStep !== null) {
-            stopWithViolation("use-after-free", line, `creates in the arena in '${holder.cell.path}', but '${arena.region.path}' was freed ${arena.region.freedReason}`);
+        if (owner.region.freedStep !== null) {
+            stopWithViolation("use-after-free", line, `makes a new place in '${holder.cell.path}', but '${owner.region.path}' was freed ${owner.region.freedReason}`);
         }
-        const region = arena.region.content as Map<string, Cell>;
+        const region = owner.region.content as Map<string, Cell>;
         const index = region.size;
-        const cell = createCell(`${arena.region.path}[${index}]`, arena.region, value);
+        const cell = createCell(`${owner.region.path}[${index}]`, owner.region, value);
         region.set(String(index), cell);
         const created: ResolvedPlace = { cell, via: null };
         recordAccess(created, expression.access, line);
@@ -611,7 +612,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                 const declaration = functionsByName.get(expression.callee);
                 const argumentValues = evaluateInOrder(expression.arguments.map((argument) => argument.value), line);
 
-                return callAt(line, () => (declaration ? callFunction(declaration, argumentValues) : callClosure(expression.callee, argumentValues, line)));
+                return callAt(line, () => (declaration ? callFunction(declaration, argumentValues, line) : callClosure(expression.callee, argumentValues, line)));
             }
             case "try":
                 return evaluate(expression.call, line);
@@ -628,10 +629,10 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
             }
             case "replace":
                 return replaceValue(expression, line);
-            case "arena":
-                return { kind: "arena", region: createCell(`arena ${nextArenaNumber++} from line ${line}`, null, { kind: "structure", fields: new Map() }) };
+            case "hidden":
+                return { kind: "hidden", region: createCell(`region ${nextRegionNumber++} from line ${line}`, null, { kind: "structure", fields: new Map() }) };
             case "create":
-                return createInArena(expression, line);
+                return createHiddenPlace(expression, line);
         }
     };
 
@@ -714,7 +715,8 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
         }
     };
 
-    const callFunction = (declaration: FunctionDeclaration, argumentValues: Value[]): Value => {
+    // `line`: the line of the call. A trusted function has no lines of its own, so its errors count there.
+    const callFunction = (declaration: FunctionDeclaration, argumentValues: Value[], line: number): Value => {
         if (callDepth >= maxCallDepth) {
             throw new RecursionLimit();
         }
@@ -731,7 +733,7 @@ export function interpret(program: Program, choices: boolean[] = []): RunResult 
                 runScope(parameterCells, declaration.endLine, `at the end of the block on line ${declaration.endLine}`, (): Value => {
                     execute(declaration.body);
 
-                    return declaration.result ? evaluate(declaration.result, declaration.resultLine) : unitValue;
+                    return declaration.result ? evaluate(declaration.result, declaration.trusted ? line : declaration.resultLine) : unitValue;
                 }),
             );
         } finally {
@@ -1009,7 +1011,7 @@ function createCell(path: string, container: Cell | null, value: Value): Cell {
         (cell.content as Map<string, Cell>).set(value.caseName, createCell(`${path}.${value.caseName}`, cell, value.payload));
     } else if (value.kind === "structure") {
         for (const [field, fieldValue] of value.fields) {
-            (cell.content as Map<string, Cell>).set(field, createCell(`${path}.${field}`, cell, fieldValue));
+            (cell.content as Map<string, Cell>).set(field, createCell(field === hiddenField ? path : `${path}.${field}`, cell, fieldValue));
         }
     } else {
         cell.content = value;
@@ -1045,7 +1047,7 @@ function getOwnedCells(content: ScalarValue): Cell[] {
     if (content.kind === "file") {
         return [content.handle];
     }
-    if (content.kind === "arena") {
+    if (content.kind === "hidden") {
         return [content.region];
     }
 

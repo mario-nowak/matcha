@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { interpret, type Violation } from "../src/interpreter.ts";
+import { arenaLibrary } from "../src/library.ts";
 import { parseProgram } from "../src/parser.ts";
 import { checkTypes } from "../src/types.ts";
 
 function runLines(lines: string[], choices?: boolean[]) {
-    return interpret(parseProgram(lines.join("\n")), choices);
+    return interpret(parseProgram([...lines, ...arenaLibrary].join("\n")), choices);
 }
 
 // The type pass fills in the type arguments of generic calls.
 function runCheckedLines(lines: string[], choices?: boolean[]) {
-    const program = parseProgram(lines.join("\n"));
+    const program = parseProgram([...lines, ...arenaLibrary].join("\n"));
     const typeResult = checkTypes(program);
     if (!typeResult.ok) {
         throw new Error(typeResult.message);
@@ -1124,7 +1125,7 @@ describe("interpreter", () => {
 
     describe("arenas", () => {
         it("reports no violations when two write references to different arena cells are used at the same time", () => {
-            const lines = ["val a = Arena();", "val p = createMutable(a, 1);", "val q = createMutable(a, 2);", "p.* = 3;", "q.* = 4;", "p.* = p.* + q.*;", "val x = p.*;"];
+            const lines = ["val a = Arena { used = 0 };", "val p = createMutable(*a, 1);", "val q = createMutable(*a, 2);", "p.* = 3;", "q.* = 4;", "p.* = p.* + q.*;", "val x = p.*;"];
 
             const result = runLines(lines);
 
@@ -1133,7 +1134,7 @@ describe("interpreter", () => {
         });
 
         it("reports a shared write when an arena cell is written through its write reference while a read reborrow of it is still used", () => {
-            const lines = ["val a = Arena();", "val p = createMutable(a, 1);", "val r = *p.*;", "val y = r.*;", "p.* = 2;", "val z = r.*;"];
+            const lines = ["val a = Arena { used = 0 };", "val p = createMutable(*a, 1);", "val r = *p.*;", "val y = r.*;", "p.* = 2;", "val z = r.*;"];
 
             const result = runLines(lines);
 
@@ -1141,7 +1142,7 @@ describe("interpreter", () => {
         });
 
         it("reports no violations when a reference into an arena cell is followed after the arena was moved", () => {
-            const lines = ["val a = Arena();", "val r = create(a, 5);", "val b = a;", "val c = r.*;"];
+            const lines = ["val a = Arena { used = 0 };", "val r = create(*a, 5);", "val b = a;", "val c = r.*;"];
 
             const result = runLines(lines);
 
@@ -1150,7 +1151,7 @@ describe("interpreter", () => {
         });
 
         it("reports no violations when a function creates a cell through a read reference to the arena", () => {
-            const lines = ["item make(a: *Arena): *int -> new a.* = {", "    return create(a.*, 7);", "};", "val arena = Arena();", "val r = make(*arena);", "val c = r.*;"];
+            const lines = ["item make(a: *Arena): *int -> new a.* = {", "    return create(*a.*, 7);", "};", "val arena = Arena { used = 0 };", "val r = make(*arena);", "val c = r.*;"];
 
             const result = runLines(lines);
 
@@ -1159,17 +1160,17 @@ describe("interpreter", () => {
         });
 
         it("reports a use after free when a reference into an arena cell is followed after the arena was freed", () => {
-            const lines = ["explicit frees;", "val a = Arena();", "val r = create(a, 5);", "free(a);", "val c = r.*;"];
+            const lines = ["explicit frees;", "val a = Arena { used = 0 };", "val r = create(*a, 5);", "free(a);", "val c = r.*;"];
 
             const result = runLines(lines);
 
             expect(result.violations).toEqual([
-                { kind: "use-after-free", line: 5, message: "line 5: follows a reference to 'arena 1 from line 2[0]', which was freed with the arena in 'a' when 'a' was freed on line 4" },
+                { kind: "use-after-free", line: 5, message: "line 5: follows a reference to 'region 1 from line 2[0]', which was freed with the hidden places in 'a' when 'a' was freed on line 4" },
             ]);
         });
 
         it("reports a use after free when a reference into an arena cell is followed after the block of the arena ends in automatic mode", () => {
-            const lines = ["var x = 0;", "var r = *x;", "{", "    val a = Arena();", "    r = create(a, 5);", "}", "val c = r.*;"];
+            const lines = ["var x = 0;", "var r = *x;", "{", "    val a = Arena { used = 0 };", "    r = create(*a, 5);", "}", "val c = r.*;"];
 
             const result = runLines(lines);
 
@@ -1177,7 +1178,7 @@ describe("interpreter", () => {
         });
 
         it("reports a use after free when a reference into a box in an arena cell is followed after the arena was freed", () => {
-            const lines = ["explicit frees;", "val a = Arena();", "val cell = create(a, Box(1));", "val inner = *cell.*.*;", "free(a);", "val c = inner.*;"];
+            const lines = ["explicit frees;", "val a = Arena { used = 0 };", "val cell = create(*a, Box(1));", "val inner = *cell.*.*;", "free(a);", "val c = inner.*;"];
 
             const result = runLines(lines);
 
@@ -1185,15 +1186,15 @@ describe("interpreter", () => {
         });
 
         it("reports a leak at the end of the program when an arena is not freed in explicit mode", () => {
-            const lines = ["explicit frees;", "val a = Arena();", "val r = create(a, 5);"];
+            const lines = ["explicit frees;", "val a = Arena { used = 0 };", "val r = create(*a, 5);"];
 
             const result = runLines(lines);
 
-            expect(result.violations).toEqual([{ kind: "leak", line: 3, message: "line 3: 'a' still owns 'arena 1 from line 2' at the end of the program on line 3" }]);
+            expect(result.violations).toEqual([{ kind: "leak", line: 3, message: "line 3: 'a' still owns 'region 1 from line 2' at the end of the program on line 3" }]);
         });
 
         it("reports a use after move when creating in an arena after it was freed", () => {
-            const lines = ["explicit frees;", "val a = Arena();", "free(a);", "val r = create(a, 5);"];
+            const lines = ["explicit frees;", "val a = Arena { used = 0 };", "free(a);", "val r = create(*a, 5);"];
 
             const result = runLines(lines);
 
@@ -1495,12 +1496,12 @@ describe("interpreter", () => {
             const lines = [
                 "item build(n: int, a: *Arena): *int -> new a.* = {",
                 "    if ? {",
-                "        return create(a.*, n);",
+                "        return create(*a.*, n);",
                 "    }",
                 "    val inner = build(n + 1, a);",
-                "    return create(a.*, inner.* + 1);",
+                "    return create(*a.*, inner.* + 1);",
                 "};",
-                "val arena = Arena();",
+                "val arena = Arena { used = 0 };",
                 "val r = build(0, *arena);",
                 "val c = r.*;",
             ];
@@ -1553,10 +1554,10 @@ describe("interpreter", () => {
         it("reports no violations and sums the values when a chain of nodes in an arena is walked with while and match", () => {
             const lines = [
                 ...chainTypes,
-                "var pool = Arena();",
-                "val tail = create(pool, Node { value = 3, next = Link.End(0) });",
-                "val middle = create(pool, Node { value = 2, next = Link.Next(tail) });",
-                "val head = create(pool, Node { value = 1, next = Link.Next(middle) });",
+                "var pool = Arena { used = 0 };",
+                "val tail = create(*pool, Node { value = 3, next = Link.End(0) });",
+                "val middle = create(*pool, Node { value = 2, next = Link.Next(tail) });",
+                "val head = create(*pool, Node { value = 1, next = Link.Next(middle) });",
                 "var total = 0;",
                 "var current = head;",
                 "while ? {",
@@ -1580,9 +1581,9 @@ describe("interpreter", () => {
         it("reports a shared write when a node is written while a read reference to it from the previous node is still used", () => {
             const lines = [
                 ...chainTypes,
-                "var pool = Arena();",
-                "val tail = createMutable(pool, Node { value = 2, next = Link.End(0) });",
-                "val head = create(pool, Node { value = 1, next = Link.Next(*tail.*) });",
+                "var pool = Arena { used = 0 };",
+                "val tail = createMutable(*pool, Node { value = 2, next = Link.End(0) });",
+                "val head = create(*pool, Node { value = 1, next = Link.Next(*tail.*) });",
                 "match head.*.next {",
                 "    End(end) => {",
                 "    }",
@@ -1603,9 +1604,9 @@ describe("interpreter", () => {
             const lines = [
                 "explicit frees;",
                 ...chainTypes,
-                "val pool = Arena();",
-                "val tail = create(pool, Node { value = 2, next = Link.End(0) });",
-                "val head = create(pool, Node { value = 1, next = Link.Next(tail) });",
+                "val pool = Arena { used = 0 };",
+                "val tail = create(*pool, Node { value = 2, next = Link.End(0) });",
+                "val head = create(*pool, Node { value = 1, next = Link.Next(tail) });",
                 "free(pool);",
                 "val first = head.*.value;",
             ];
@@ -1613,7 +1614,7 @@ describe("interpreter", () => {
             const result = runLines(lines);
 
             expect(result.violations).toEqual([
-                { kind: "use-after-free", line: 8, message: "line 8: follows a reference to 'arena 1 from line 4[1]', which was freed with the arena in 'pool' when 'pool' was freed on line 7" },
+                { kind: "use-after-free", line: 8, message: "line 8: follows a reference to 'region 1 from line 4[1]', which was freed with the hidden places in 'pool' when 'pool' was freed on line 7" },
             ]);
         });
 

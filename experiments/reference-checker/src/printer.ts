@@ -1,4 +1,5 @@
 import { formatType, type Arrow, type Expression, type FunctionDeclaration, type Place, type Program, type Statement } from "./ast.ts";
+import { hiddenField } from "./parser.ts";
 
 export function formatPlace(place: Place): string {
     switch (place.kind) {
@@ -24,7 +25,7 @@ export function formatExpression(expression: Expression): string {
         case "borrow":
             return (expression.access === "read" ? "*" : "&") + formatPlace(expression.place);
         case "structure":
-            return `${expression.typeName} { ${expression.fields.map((field) => `${field.name} = ${formatExpression(field.value)}`).join(", ")} }`;
+            return `${expression.typeName} { ${expression.fields.filter(({ name }) => name !== hiddenField).map((field) => `${field.name} = ${formatExpression(field.value)}`).join(", ")} }`;
         case "box":
             return `Box(${formatExpression(expression.value)})`;
         case "list":
@@ -41,10 +42,11 @@ export function formatExpression(expression: Expression): string {
             return `size(${formatPlace(expression.place)})`;
         case "replace":
             return `replace(&${formatPlace(expression.place)}, ${formatExpression(expression.value)})`;
-        case "arena":
-            return "Arena()";
+        // These two stand only in places that the parser adds. The generator uses `create` for a call of the library function.
+        case "hidden":
+            return "";
         case "create":
-            return `${expression.access === "read" ? "create" : "createMutable"}(${formatPlace(expression.arena)}, ${formatExpression(expression.value)})`;
+            return `${expression.access === "read" ? "create" : "createMutable"}(*${formatPlace(expression.owner)}, ${formatExpression(expression.value)})`;
         case "variant":
             return `${expression.typeName}.${expression.caseName}(${formatExpression(expression.value)})`;
         case "try":
@@ -145,9 +147,12 @@ export function formatArrows(arrows: Arrow[]): string {
 }
 
 function formatFunction(declaration: FunctionDeclaration, lines: string[]): void {
-    const parameters = declaration.parameters.map((parameter) => `${parameter.owned ? "^" : ""}${parameter.name}: ${formatType(parameter.type)}${formatArrows(parameter.arrows)}`);
-    const typeParameters = declaration.typeParameters.length === 0 ? "" : `<${declaration.typeParameters.map((parameter) => (parameter.copyable ? `${parameter.name}: Copyable` : parameter.name)).join(", ")}>`;
-    lines.push(`item ${declaration.name}${typeParameters}(${parameters.join(", ")}): ${formatType(declaration.resultType)}${formatArrows(declaration.resultArrows)}${declaration.fallible ? " !" : ""} = {`);
+    if (declaration.trusted) {
+        lines.push(`trusted item ${formatSignature(declaration)};`);
+
+        return;
+    }
+    lines.push(`item ${formatSignature(declaration)} = {`);
     formatStatements(declaration.body, "    ", lines);
     if (declaration.result) {
         lines.push(`    return ${formatExpression(declaration.result)};`);
@@ -155,10 +160,18 @@ function formatFunction(declaration: FunctionDeclaration, lines: string[]): void
     lines.push("};");
 }
 
+function formatSignature(declaration: FunctionDeclaration): string {
+    const parameters = declaration.parameters.map((parameter) => `${parameter.owned ? "^" : ""}${parameter.name}: ${formatType(parameter.type)}${formatArrows(parameter.arrows)}`);
+    const typeParameters = declaration.typeParameters.length === 0 ? "" : `<${declaration.typeParameters.map((parameter) => (parameter.copyable ? `${parameter.name}: Copyable` : parameter.name)).join(", ")}>`;
+
+    return `${declaration.name}${typeParameters}(${parameters.join(", ")}): ${formatType(declaration.resultType)}${formatArrows(declaration.resultArrows)}${declaration.fallible ? " !" : ""}`;
+}
+
 export function formatProgram(program: Program): string {
     const lines: string[] = program.explicitFrees ? ["explicit frees;"] : [];
     for (const structure of program.structures) {
-        const fields = structure.union ? structure.fields.map((field) => `${field.name}: ${formatType(field.type)}`).join(", ") : structure.fields.map((field) => `${field.name}: ${formatType(field.type)};`).join(" ");
+        const shown = structure.fields.filter(({ name }) => name !== hiddenField);
+        const fields = structure.union ? shown.map((field) => `${field.name}: ${formatType(field.type)}`).join(", ") : shown.map((field) => `${field.name}: ${formatType(field.type)};`).join(" ");
         lines.push(`item ${structure.name} = ${structure.moving ? "moving " : ""}${structure.union ? "union" : "structure"} { ${fields} };`);
     }
     for (const declaration of program.functions) {

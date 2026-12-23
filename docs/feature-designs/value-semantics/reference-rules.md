@@ -32,10 +32,18 @@ The examples use the prototype's syntax. It differs a little from the draft in `
 1. A function is declared with `item name(...): Type = { ... };`, and its body ends with `return`. The draft also allows expression bodies.
 2. `?` is an unknown condition, as in `if ? { }` and `while ? { }`. Values never matter to the reference rules, so the checker treats every path as possible.
 3. `explicit frees;` as the first line turns on explicit mode. Without it, memory is freed automatically. Files must be closed in both modes.
-4. Library calls are written as functions: `items(l)`, `mutableItems(l)`, `append(l, v)`, `create(a, v)`, `createMutable(a, v)`, `replace(&p, v)`, `open()`, `close(f)`, `size(f)`, `free(x)`, `drain(l)`.
+4. Library calls are written as functions: `items(l)`, `mutableItems(l)`, `append(l, v)`, `create(*a, v)`, `createMutable(*a, v)`, `replace(&p, v)`, `open()`, `close(f)`, `size(f)`, `free(x)`, `drain(l)`.
 5. `!` marks a function that can fail. It names no error type.
 6. Every name must be unique in the whole program, also across functions and parameters.
 7. There is no `+=`, no `.{ }` literal and no allocator.
+
+An example that uses an arena leaves out its declaration. These lines belong to it, and the script below adds them:
+
+```
+item Arena = moving structure { used: int; };
+trusted item create<T>(arena: *Arena, value: T): *T -> new arena.*;
+trusted item createMutable<T>(arena: *Arena, value: T): &T -> new arena.*;
+```
 
 Each example starts with a comment that states the verdict of the prototype:
 
@@ -75,7 +83,7 @@ The code names a place with a name and a few steps:
 | `boxed.*` on a `Box` | the value that the box owns |
 | `slice[0]` | an element of the list behind the slice |
 | a `match` binding | the payload of a union case |
-| the result of `create(arena, v)` | a cell of the arena |
+| the result of `create(*arena, v)` | a cell of the arena |
 
 ### Reference
 
@@ -177,7 +185,7 @@ The checker follows the order in which a statement evaluates its parts. A read l
 2. The fields of a structure literal are evaluated in the written order. So are the elements of a list literal.
 3. A binding and an assignment evaluate the value first, then the target.
 4. `replace(&place, value)` evaluates the value first, then the place.
-5. `create(arena, value)` evaluates the value first, then the arena.
+5. `create(*arena, value)` evaluates the value first, then the arena.
 6. `append(list, value)` evaluates the value first, then the list.
 7. Creating a closure borrows its captured places one after the other.
 
@@ -2137,7 +2145,7 @@ free(boxed);
 
 #### AR1. A value from an arena is a borrow [R43]
 
-1. `create(a, v)` moves `v` into a new cell of the arena and gives a `*T` to it. `createMutable(a, v)` gives a `&T`.
+1. `create(*a, v)` moves `v` into a new cell of the arena and gives a `*T` to it. `createMutable(*a, v)` gives a `&T`.
 2. All values that one `create` call makes count as one place, in every run of the call (a summary place). So stores into it are weak (PL3).
 3. `v` must own nothing (type rule).
 4. `create` reads only the arena's allocation state. So it does not conflict with references into the arena's cells.
@@ -2150,9 +2158,9 @@ item Point = structure {
     x: int;
     y: int;
 };
-val arena = Arena();
-val first = createMutable(arena, Point { x = 1, y = 2 });
-val second = createMutable(arena, Point { x = 3, y = 4 });
+val arena = Arena { used = 0 };
+val first = createMutable(*arena, Point { x = 1, y = 2 });
+val second = createMutable(*arena, Point { x = 3, y = 4 });
 first.*.x = second.*.x;
 ```
 
@@ -2162,16 +2170,16 @@ item Point = structure {
     x: int;
     y: int;
 };
-val arena = Arena();
-val first = createMutable(arena, Point { x = 1, y = 2 });
+val arena = Arena { used = 0 };
+val first = createMutable(*arena, Point { x = 1, y = 2 });
 val moved = arena;
 first.*.x = 5;
 ```
 
 ```matcha
 // Rejected on line 3: AR1 (checker type R43).
-val arena = Arena();
-val cell = create(arena, Box(1));
+val arena = Arena { used = 0 };
+val cell = create(*arena, Box(1));
 ```
 
 #### AR2. A `new` arrow gives each call a new cell [R44, R51]
@@ -2189,9 +2197,9 @@ item Point = structure {
     y: int;
 };
 item make(cells: *Arena): *Point -> new cells.* = {
-    return create(cells.*, Point { x = 1, y = 2 });
+    return create(*cells.*, Point { x = 1, y = 2 });
 };
-val arena = Arena();
+val arena = Arena { used = 0 };
 val first = make(*arena);
 val second = make(*arena);
 val v = first.*.x + second.*.x;
@@ -2224,9 +2232,9 @@ item Link = structure {
     target: *int;
 };
 item remember(cells: &Arena -> value.*, value: *int): *Link -> new cells.* = {
-    return create(cells.*, Link { target = value });
+    return create(*cells.*, Link { target = value });
 };
-var arena = Arena();
+var arena = Arena { used = 0 };
 var a = 1;
 val link = remember(&arena, *a);
 val v = link.*.target.*;
@@ -2238,7 +2246,7 @@ item Link = structure {
     target: *int;
 };
 item remember(cells: &Arena, value: *int): *Link -> new cells.* = {
-    return create(cells.*, Link { target = value });
+    return create(*cells.*, Link { target = value });
 };
 ```
 
@@ -2596,7 +2604,7 @@ val nothing = bump(&count);
 
 #### ST2. Only a call can stand alone [slice 4 language 5, slice 9 language 7]
 
-1. An expression can stand alone as a statement only if it is a call, a `try`, `replace`, `create`, `createMutable`, `open()`, `Arena()` or `size` (type rule).
+1. An expression can stand alone as a statement only if it is a call, a `try`, `replace`, `create`, `createMutable`, `open()`, `Arena { used = 0 }` or `size` (type rule).
 2. A statement that stands alone cannot drop an owner (OW1).
 
 ```matcha
@@ -2631,7 +2639,7 @@ Some rules are checked by the type pass, before the reference checker runs. They
 | UN2 | One arm per case. The binding is visible in its arm only. |
 | RC1 | A type cannot contain itself inline. |
 | ST1 | A unit value cannot be bound. |
-| ST2 | Only a call, `try`, `replace`, `create`, `createMutable`, `open()`, `Arena()` or `size` can stand alone. |
+| ST2 | Only a call, `try`, `replace`, `create`, `createMutable`, `open()`, `Arena { used = 0 }` or `size` can stand alone. |
 
 ## 5. How the checker works
 
@@ -2650,7 +2658,7 @@ A path starts at a name and adds one segment per step:
 | `box` | enters the value that a box owns | `boxed.*` on a `Box` |
 | `_` | all elements of a list, as one place | `slice[0]` |
 | `Case` | the payload of a union case | only through `match` or an arrow |
-| `#3` | the cell that the `create` site with id 3 makes | `create(arena, v)` |
+| `#3` | the cell that the `create` site with id 3 makes | `create(*arena, v)` |
 | `#c7` | the cell that the call with id 7 makes under a `new` arrow | `make(*arena)` |
 | `#alloc` | the allocation state of an arena | none |
 | `#refs` | the hidden holder for references that callees stored into an arena | none |
@@ -2751,9 +2759,9 @@ item Point = structure {
     y: int;
 };
 item make(cells: *Arena): &Point -> new cells.* = {
-    return createMutable(cells.*, Point { x = 1, y = 2 });
+    return createMutable(*cells.*, Point { x = 1, y = 2 });
 };
-val arena = Arena();
+val arena = Arena { used = 0 };
 val first = make(*arena);
 val second = make(*arena);
 first.*.x = second.*.x;
@@ -2841,11 +2849,11 @@ All values that one `create` call makes in different iterations count as one pla
 
 ```matcha
 // Accepted. The old checker rejected it on line 7 (AR1).
-val arena = Arena();
+val arena = Arena { used = 0 };
 var zero = 0;
 var previous = &zero;
 while ? {
-    val current = createMutable(arena, 1);
+    val current = createMutable(*arena, 1);
     previous.* = current.*;
     previous = current;
 }
@@ -2890,9 +2898,9 @@ item Link = structure {
     target: *int;
 };
 item remember(cells: &Arena -> value.*, value: *int): *Link -> new cells.* = {
-    return create(cells.*, Link { target = value });
+    return create(*cells.*, Link { target = value });
 };
-var arena = Arena();
+var arena = Arena { used = 0 };
 var a = 1;
 val link = remember(&arena, *a);
 val copy = a;

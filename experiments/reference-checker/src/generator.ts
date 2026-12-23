@@ -1,5 +1,6 @@
 import fc from "fast-check";
-import { getRootName, intType, isSameType, substituteType, type Access, type Argument, type Arrow, type Expression, type FunctionDeclaration, type MatchArm, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
+import { formatType, getRootName, intType, isSameType, substituteType, type Access, type Argument, type Arrow, type Expression, type FunctionDeclaration, type MatchArm, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
+import { arenaLibrary } from "./library.ts";
 import { parseProgram } from "./parser.ts";
 import { checkTypes, findCaptures, type CaptureMode } from "./types.ts";
 import { findCapturedPlaces } from "./captures.ts";
@@ -82,7 +83,9 @@ const forkType: Type = { kind: "structure", name: "Fork" };
 const refTreeType: Type = { kind: "structure", name: "RefTree" };
 const refForkType: Type = { kind: "structure", name: "RefFork" };
 const fileType: Type = { kind: "file" };
-const arenaType: Type = { kind: "arena" };
+// The generator treats an arena as a value of its own kind. The printed program declares the library type `Arena`.
+const arenaType: Type = { kind: "hidden" };
+const newArena: Expression = { kind: "structure", typeName: "Arena", fields: [{ name: "used", value: { kind: "literal", value: 0 } }] };
 const boxOf = (target: Type): Type => ({ kind: "box", target });
 const listOf = (element: Type): Type => ({ kind: "list", element });
 const sliceOf = (access: "read" | "write", element: Type): Type => ({ kind: "slice", access, element });
@@ -158,12 +161,12 @@ const brokenGenerics = new Set(["g6", "g7"]);
 
 // Functions with an arena parameter. `an6` and `an7` wrongly return an existing value under a `new` arrow, to test R44.
 const arenaSource = [
-    "item an0(an0a: *Arena, an0b: int): *Point -> new an0a.* = { return create(an0a.*, Point { x = an0b, y = 1 }); };",
-    "item an1(an1a: &Arena): &Point -> new an1a.* = { return createMutable(an1a.*, Point { x = 0, y = 0 }); };",
-    "item an2(an2a: &Arena -> an2b.*, an2c.*, an2b: *Point, an2c: *Point): *Pair -> new an2a.* = { return create(an2a.*, Pair { start = an2b, end = an2c }); };",
-    "item an3(an3a: *Arena, an3b: int): *int -> an3a.* = { val an3c = create(an3a.*, an3b); return an3c; };",
-    "item an4<T: Copyable>(an4a: &Arena -> an4b.*, an4b: T): *T -> new an4a.* = { return create(an4a.*, an4b); };",
-    "item an5<T: Copyable>(an5a: &Arena -> an5b.*, an5b: T): &T -> an5a.* = { return createMutable(an5a.*, an5b); };",
+    "item an0(an0a: *Arena, an0b: int): *Point -> new an0a.* = { return create(*an0a.*, Point { x = an0b, y = 1 }); };",
+    "item an1(an1a: &Arena): &Point -> new an1a.* = { return createMutable(*an1a.*, Point { x = 0, y = 0 }); };",
+    "item an2(an2a: &Arena -> an2b.*, an2c.*, an2b: *Point, an2c: *Point): *Pair -> new an2a.* = { return create(*an2a.*, Pair { start = an2b, end = an2c }); };",
+    "item an3(an3a: *Arena, an3b: int): *int -> an3a.* = { val an3c = create(*an3a.*, an3b); return an3c; };",
+    "item an4<T: Copyable>(an4a: &Arena -> an4b.*, an4b: T): *T -> new an4a.* = { return create(*an4a.*, an4b); };",
+    "item an5<T: Copyable>(an5a: &Arena -> an5b.*, an5b: T): &T -> an5a.* = { return createMutable(*an5a.*, an5b); };",
     "item an6(an6a: *Arena, an6b: *Point): *Point -> new an6a.* = { return an6b; };",
     "item an7(an7a: &Arena, an7b: &Point): &Point -> new an7a.* = { return an7b; };",
 ].join("\n");
@@ -173,13 +176,13 @@ const brokenArenaFunctions = new Set(["an6", "an7"]);
 // `r0`, `r1` and `r6` build a chain in an arena. `r2` to `r6` take and free a box. `r5` frees its box twice when its recursive call fails,
 // because its `errdefer` still runs after the box was moved into the call, to test R46 and R48.
 const recursiveSource = [
-    "item r0(r0a: *Arena, r0b: int): *Point -> new r0a.* = { if ? { return create(r0a.*, Point { x = r0b, y = 0 }); } if ? { val r0c = r0(r0a, r0b + 1); return create(r0a.*, Point { x = r0c.*.x, y = r0b }); } return create(r0a.*, Point { x = 0, y = r0b }); };",
-    "item r1(r1a: *Arena): *Pair -> new r1a.* = { val r1b = create(r1a.*, Point { x = 1, y = 2 }); if ? { return create(r1a.*, Pair { start = r1b, end = r1b }); } if ? { val r1c = r1(r1a); return create(r1a.*, Pair { start = r1c.*.end, end = r1b }); } return create(r1a.*, Pair { start = r1b, end = r1b }); };",
+    "item r0(r0a: *Arena, r0b: int): *Point -> new r0a.* = { if ? { return create(*r0a.*, Point { x = r0b, y = 0 }); } if ? { val r0c = r0(r0a, r0b + 1); return create(*r0a.*, Point { x = r0c.*.x, y = r0b }); } return create(*r0a.*, Point { x = 0, y = r0b }); };",
+    "item r1(r1a: *Arena): *Pair -> new r1a.* = { val r1b = create(*r1a.*, Point { x = 1, y = 2 }); if ? { return create(*r1a.*, Pair { start = r1b, end = r1b }); } if ? { val r1c = r1(r1a); return create(*r1a.*, Pair { start = r1c.*.end, end = r1b }); } return create(*r1a.*, Pair { start = r1b, end = r1b }); };",
     "item r2(^r2a: Box<int>, r2b: int): int ! = { if ? { free(r2a); fail; } if ? { val r2c = r2a.* + r2b; free(r2a); return r2c; } if ? { return try r2(^r2a, r2b + 1); } free(r2a); return r2b; };",
     "item r3(^r3a: Box<int>, r3b: int): int ! = { errdefer free(r3a); if ? { fail; } val r3c = r3a.*; if ? { free(r3a); return r3c; } if ? { val r3d = Box(r3c + 1); val r3e = try r3(^r3d, r3b); free(r3a); return r3e; } free(r3a); return r3b; };",
     "item r4(^r4a: Box<int>, r4b: int): int = { if ? { val r4c = r4a.* + r4b; free(r4a); return r4c; } if ? { return r4(^r4a, r4b + 1); } free(r4a); return r4b; };",
     "item r5(^r5a: Box<int>): int ! = { errdefer free(r5a); if ? { fail; } if ? { val r5b = r5a.*; free(r5a); return r5b; } if ? { return try r5(^r5a); } free(r5a); return 0; };",
-    "item r6(^r6a: Box<int>, r6b: *Arena): *Point -> new r6b.* ! = { if ? { free(r6a); fail; } val r6c = r6a.*; if ? { free(r6a); return create(r6b.*, Point { x = r6c, y = 2 }); } if ? { val r6d = try r6(^r6a, r6b); return create(r6b.*, Point { x = r6d.*.x, y = r6c }); } free(r6a); return create(r6b.*, Point { x = r6c, y = 0 }); };",
+    "item r6(^r6a: Box<int>, r6b: *Arena): *Point -> new r6b.* ! = { if ? { free(r6a); fail; } val r6c = r6a.*; if ? { free(r6a); return create(*r6b.*, Point { x = r6c, y = 2 }); } if ? { val r6d = try r6(^r6a, r6b); return create(*r6b.*, Point { x = r6d.*.x, y = r6c }); } free(r6a); return create(*r6b.*, Point { x = r6c, y = 0 }); };",
 ].join("\n");
 const brokenRecursiveFunctions = new Set(["r5"]);
 
@@ -282,14 +285,14 @@ function getTypeVerdicts(): TypeVerdicts {
     return typeVerdicts;
 }
 
-// The type parameter `T` of each template, as the type pass would resolve it.
+// The type parameter `T` of each template, as the type pass would resolve it. Also turns `Arena` into the kind that the generator uses.
 function resolveGeneric(declaration: FunctionDeclaration): FunctionDeclaration {
     const parameter = declaration.typeParameters[0];
-    if (!parameter) {
-        return declaration;
-    }
     const resolve = (type: Type): Type => {
-        if (type.kind === "structure" && type.name === parameter.name) {
+        if (type.kind === "structure" && type.name === "Arena") {
+            return arenaType;
+        }
+        if (type.kind === "structure" && parameter && type.name === parameter.name) {
             return { kind: "parameter", name: parameter.name, copyable: parameter.copyable };
         }
         switch (type.kind) {
@@ -326,7 +329,7 @@ function listArenaTemplates(): FunctionDeclaration[] {
 }
 
 function listRecursiveTemplates(): FunctionDeclaration[] {
-    recursiveTemplates ??= parseProgram(recursiveSource).functions;
+    recursiveTemplates ??= parseProgram(recursiveSource).functions.map(resolveGeneric);
 
     return recursiveTemplates;
 }
@@ -338,7 +341,7 @@ function listFieldResultTemplates(): FunctionDeclaration[] {
 }
 
 function listRecursiveTypeTemplates(): FunctionDeclaration[] {
-    recursiveTypeTemplates ??= parseProgram(recursiveTypeSource).functions;
+    recursiveTypeTemplates ??= parseProgram(recursiveTypeSource).functions.map(resolveGeneric);
 
     return recursiveTypeTemplates;
 }
@@ -354,7 +357,7 @@ function listCarrierTemplates(): FunctionDeclaration[] {
 }
 
 function mentionsArena(declaration: FunctionDeclaration): boolean {
-    return declaration.parameters.some((parameter) => parameter.type.kind === "reference" && parameter.type.target.kind === "arena");
+    return declaration.parameters.some((parameter) => parameter.type.kind === "reference" && parameter.type.target.kind === "hidden");
 }
 
 function listRootNames(expression: Expression): string[] {
@@ -442,7 +445,7 @@ function isMoving(type: Type): boolean {
         type.kind === "box" ||
         type.kind === "list" ||
         type.kind === "file" ||
-        type.kind === "arena" ||
+        type.kind === "hidden" ||
         (type.kind === "structure" && findStructure(type.name).moving)
     );
 }
@@ -475,7 +478,7 @@ function isOwner(type: Type, explicitFrees: boolean, seen: ReadonlySet<string> =
     switch (type.kind) {
         case "box":
         case "list":
-        case "arena":
+        case "hidden":
             return true;
         case "function":
             return type.owns;
@@ -767,8 +770,8 @@ function buildStatements(
 
             return values;
         }
-        if (type.kind === "arena") {
-            values.push({ kind: "arena" });
+        if (type.kind === "hidden") {
+            values.push(newArena);
 
             return values;
         }
@@ -1145,7 +1148,7 @@ function buildStatements(
                 const target = request.type.target;
                 const value = target.kind === "structure" ? buildLiteral(target.name, seed, 0) : pick(listValuesOfType(target, seed), seed);
 
-                return value ? { kind: "create", access: request.type.access, arena: request.arena, value, id: 0 } : undefined;
+                return value ? { kind: "create", access: request.type.access, owner: request.arena, value, id: 0 } : undefined;
             }
             // A moving value can be moved out of a name only (R3, R18).
             const candidates = listResultCandidates(request.type, listPlaces(), canMove).filter(
@@ -1284,13 +1287,13 @@ function buildStatements(
 
     const findOrDeclareArena = (operation: Operation): TypedPlace => {
         const arena = pick(
-            listPlaces().filter((typed) => typed.type.kind === "arena"),
+            listPlaces().filter((typed) => typed.type.kind === "hidden"),
             operation.second,
         );
         if (arena) {
             return arena;
         }
-        const binding = declare(true, { kind: "arena" }, arenaType);
+        const binding = declare(true, newArena, arenaType);
 
         return { place: nameOf(binding.name), type: arenaType, writable: true };
     };
@@ -1306,7 +1309,7 @@ function buildStatements(
             if (!value) {
                 continue;
             }
-            const leaf = declare(mutable, { kind: "create", access, arena: arena.place, value, id: 0 }, { kind: "reference", access, target: isInt ? intType : pointType }, arenaPath);
+            const leaf = declare(mutable, { kind: "create", access, owner: arena.place, value, id: 0 }, { kind: "reference", access, target: isInt ? intType : pointType }, arenaPath);
             if (!isInt) {
                 leaves.push(access === "read" ? { kind: "place", place: nameOf(leaf.name) } : { kind: "borrow", access: "read", place: { kind: "dereference", of: nameOf(leaf.name) } });
             }
@@ -1316,21 +1319,21 @@ function buildStatements(
             return;
         }
         const pairs = listPlaces().filter((typed) => typed.place.kind === "name" && isSameType(typed.type, readOf(pairType)) && findBinding(typed.place.name)?.arena === arenaPath);
-        const pair = declare(false, { kind: "create", access: "read", arena: arena.place, value: { kind: "structure", typeName: "Pair", fields: [{ name: "start", value: start }, { name: "end", value: end }] }, id: 0 }, readOf(pairType), arenaPath);
+        const pair = declare(false, { kind: "create", access: "read", owner: arena.place, value: { kind: "structure", typeName: "Pair", fields: [{ name: "start", value: start }, { name: "end", value: end }] }, id: 0 }, readOf(pairType), arenaPath);
         const other = pick(pairs, operation.third)?.place ?? nameOf(pair.name);
         if (operation.third % 2 === 0) {
             const fields = [
                 { name: "left", value: { kind: "place", place: other } as Expression },
                 { name: "right", value: { kind: "place", place: nameOf(pair.name) } as Expression },
             ];
-            declare(false, { kind: "create", access: operation.second % 4 === 0 ? "write" : "read", arena: arena.place, value: { kind: "structure", typeName: "Quad", fields }, id: 0 }, operation.second % 4 === 0 ? writeOf(quadType) : readOf(quadType), arenaPath);
+            declare(false, { kind: "create", access: operation.second % 4 === 0 ? "write" : "read", owner: arena.place, value: { kind: "structure", typeName: "Quad", fields }, id: 0 }, operation.second % 4 === 0 ? writeOf(quadType) : readOf(quadType), arenaPath);
         }
     };
     const applyArenaOperation = (operation: Operation, mutable: boolean): void => {
-        const arenaBindings = (): Binding[] => listBindings().filter((binding) => binding.type.kind === "arena" && canConsume(binding));
+        const arenaBindings = (): Binding[] => listBindings().filter((binding) => binding.type.kind === "hidden" && canConsume(binding));
         switch (operation.extra % 6) {
             case 0:
-                declare(mutable, { kind: "arena" }, arenaType);
+                declare(mutable, newArena, arenaType);
                 break;
             case 1:
                 buildArenaTree(operation, mutable);
@@ -1769,11 +1772,11 @@ function buildStatements(
     // An arena that was moved away is skipped.
     const findChainArena = (operation: Operation): TypedPlace => {
         const arena = pick(
-            listPlaces().filter((typed) => typed.type.kind === "arena" && !findBinding(getRootName(typed.place))?.consumed),
+            listPlaces().filter((typed) => typed.type.kind === "hidden" && !findBinding(getRootName(typed.place))?.consumed),
             operation.second,
         );
 
-        return arena ?? { place: nameOf(declare(true, { kind: "arena" }, arenaType).name), type: arenaType, writable: true };
+        return arena ?? { place: nameOf(declare(true, newArena, arenaType).name), type: arenaType, writable: true };
     };
     const buildChain = (operation: Operation, mutable: boolean, writableHead: boolean, arena?: TypedPlace): TypedPlace | undefined => {
         const pool = arena ?? (features.chainsInArenas ? findChainArena(operation) : undefined);
@@ -1786,7 +1789,7 @@ function buildStatements(
             const value: Expression = { kind: "structure", typeName: "Node", fields: [{ name: "value", value: { kind: "literal", value: (operation.second + index) % 10 } }, { name: "next", value: next }] };
             if (pool) {
                 const access: Access = index === length - 1 && writableHead ? "write" : "read";
-                const node = declare(mutable, { kind: "create", access, arena: pool.place, value, id: 0 }, { kind: "reference", access, target: nodeType }, arenaPath);
+                const node = declare(mutable, { kind: "create", access, owner: pool.place, value, id: 0 }, { kind: "reference", access, target: nodeType }, arenaPath);
                 head = { place: derefOf(nameOf(node.name)), type: nodeType, writable: access === "write" };
                 next = linkOf("Next", access === "read" ? valueOf(nameOf(node.name)) : borrowOf(head.place));
             } else {
@@ -1883,11 +1886,11 @@ function buildStatements(
         }
         const isNodeCell = (binding: Binding, arenaName: string): boolean => binding.arena === arenaName && !binding.hidden && isSameType(binding.type, readOf(nodeType));
         let arena = pick(
-            listBindings().filter((binding) => binding.type.kind === "arena" && canConsume(binding) && listBindings().some((cell) => isNodeCell(cell, binding.name))),
+            listBindings().filter((binding) => binding.type.kind === "hidden" && canConsume(binding) && listBindings().some((cell) => isNodeCell(cell, binding.name))),
             operation.second,
         );
         if (!arena) {
-            arena = declare(true, { kind: "arena" }, arenaType, undefined, false);
+            arena = declare(true, newArena, arenaType, undefined, false);
             buildChain(operation, mutable, false, { place: nameOf(arena.name), type: arenaType, writable: true });
             if (roll(50)) {
                 walkChain(operation, mutable);
@@ -2095,7 +2098,7 @@ function buildStatements(
             }
             if (features.arenas && roll(25)) {
                 const pool = findChainArena(operation);
-                const cell = declare(false, { kind: "create", access: "write", arena: pool.place, value: pointOf(seed), id: 0 }, writeOf(pointType), formatPlace(pool.place));
+                const cell = declare(false, { kind: "create", access: "write", owner: pool.place, value: pointOf(seed), id: 0 }, writeOf(pointType), formatPlace(pool.place));
                 targets.push({ leaf: borrowOf(derefOf(nameOf(cell.name))), written: derefOf(nameOf(cell.name)) });
                 continue;
             }
@@ -3230,7 +3233,7 @@ function buildStatements(
         if (chosen) {
             result = { kind: "place", place: nameOf(chosen.name) };
         } else if (value) {
-            result = { kind: "create", access: resultRequest.type.access, arena: resultRequest.arena, value, id: 0 };
+            result = { kind: "create", access: resultRequest.type.access, owner: resultRequest.arena, value, id: 0 };
         }
     } else if (resultRequest) {
         result = pick(listResultCandidates(resultRequest.type, listPlacesOfBindings(root.bindings).filter(isLive), canMove), resultRequest.seed) ?? null;
@@ -3307,7 +3310,7 @@ function buildFunction(plan: FunctionPlan, index: number, context: Context): Fun
         resultRequest = null;
     }
     const name = `f${index}`;
-    const self: FunctionDeclaration | null = isRecursive ? { name, typeParameters: [], parameters, resultType, resultArrows, body: [], result: null, fallible, line: 0, resultLine: 0, endLine: 0 } : null;
+    const self: FunctionDeclaration | null = isRecursive ? { name, trusted: false, typeParameters: [], parameters, resultType, resultArrows, body: [], result: null, fallible, line: 0, resultLine: 0, endLine: 0 } : null;
     const unownedParameters = new Set(parameters.filter((parameter) => !parameter.owned).map((parameter) => parameter.name));
     const built = buildStatements(plan.operations, bindings, context, plan.seed, 0, resultRequest, { kind: "function", fallible, self, parameters: unownedParameters });
     // Early returns already give the result type. If no final result was found, the value of one of them can stand at the end too.
@@ -3323,7 +3326,7 @@ function buildFunction(plan: FunctionPlan, index: number, context: Context): Fun
         }
     }
 
-    return { name, typeParameters: [], parameters, resultType, resultArrows, body: built.statements, result: built.result, fallible, line: 0, resultLine: 0, endLine: 0 };
+    return { name, trusted: false, typeParameters: [], parameters, resultType, resultArrows, body: built.statements, result: built.result, fallible, line: 0, resultLine: 0, endLine: 0 };
 }
 
 type ProgramOptions = { arenas: boolean; slices: number };
@@ -3375,7 +3378,7 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
         self: null,
         parameters: new Set(),
     });
-    const source = formatProgram({
+    const source = declareArena(formatProgram({
         explicitFrees: features.explicitFrees,
         structures: [
             ...literalStructures,
@@ -3394,7 +3397,7 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
             ...functions.slice(generics.length),
         ],
         body: built.statements,
-    });
+    }));
 
     // Parsing the printed text gives every statement its real line number and every call its id.
     try {
@@ -3402,6 +3405,20 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
     } catch (error) {
         throw new Error(`${String(error)}\n${source}`);
     }
+}
+
+// Puts the library arena into a printed program that uses it, where the printer puts structures and functions.
+function declareArena(source: string): string {
+    const printed = source.replaceAll(formatType(arenaType), "Arena");
+    if (!/\bArena\b/.test(printed)) {
+        return printed;
+    }
+    const lines = printed.split("\n");
+    const start = lines[0] === "explicit frees;" ? 1 : 0;
+    const functionStart = lines.length - [...lines].reverse().findIndex((line) => /^item \w+ = /.test(line));
+    const [structure, ...functions] = arenaLibrary;
+
+    return [...lines.slice(0, start), structure as string, ...lines.slice(start, Math.max(functionStart, start)), ...functions, ...lines.slice(Math.max(functionStart, start))].join("\n");
 }
 
 // Without `noBias`, fast-check prefers 0 and 1, which open scopes and leave them empty.

@@ -40,7 +40,7 @@ The checker translates each statement into these operations:
 | `end` | ends the names of a block |
 | `bundle` | puts several references into one closure |
 | `call` | gives new references to a result, and to places behind the arguments |
-| `create` | puts a value into a new cell of an arena, and makes a reference to the cell |
+| `create` | a call of a trusted function: puts a value into a new place of an owner, and makes a reference to the place |
 | `make` | finishes a new value that may own memory or a file |
 | `release` | frees or closes a value |
 | `attempt` | the call before may have failed, and then the function leaves through an error |
@@ -219,19 +219,28 @@ The first box is only in a temporary. The error ends the temporary, so L7 reject
 
 A `drain` loop frees the list itself. The elements that it did not reach are still a debt, so an exit out of the loop needs elements that own nothing.
 
-## 12. Arenas
+## 12. New places
 
-A cell is an inner part of its arena, like a field: `arena.#3` stands for all cells that one `create` made. So a reference to a cell locks the arena against a free, a move and a write.
+Some values own memory that their type does not show. An arena is the best-known example. The model has no rule for arenas. It has a rule for **functions that make new places**.
 
-**An arena offers no way to reach its cells.** Only the reference from `create` leads to a cell. Two things follow:
+```matcha
+item Arena = moving structure { size: int; };
+trusted item create<T>(arena: *Arena, value: T): *T -> new arena.*;
+```
 
-1. A read of the arena touches no cell. So `create(arena, …)` and `*arena` are allowed while other cells are in use.
-2. A function that gets only the arena can only return cells that it made itself. So the caller knows that the cell is new, and `-> new arena.*` means the same as `-> arena.*`.
+`-> new arena.*` says two things about the result:
 
-The caller does not see what a function stored in its new cells:
+1. **The place belongs to `arena`.** It is an inner part of `arena`, like a field. So a reference to it locks `arena` against a free, a move and a write.
+2. **The place is new, and nobody else can reach it.** No path leads from `arena` to it. So a read of `arena` does not touch it, and two calls never give the same place.
 
-1. The arrows of the arena parameter say where these references may point, for example `cells: &Arena -> value.*`.
-2. They may also point into the same arena. This needs no arrow, because the function may have linked its cells. The caller counts on it.
+**The checker cannot prove the second point.** The function that hands out the memory has to promise it. That is the meaning of `trusted`. A trusted function has no body that the checker sees. It takes the owner and one value, and it gives back a reference to the new place that holds this value. The value must own nothing, because the owner frees its memory without looking inside.
+
+A normal function can also have a `new` arrow. The checker checks it like every other arrow: the result must come from a call with a `new` arrow for the same owner. It is not possible to give back an older place, because no path leads to one.
+
+The caller does not see what a normal function stored in its new places:
+
+1. The arrows of the owner say where these references may point, for example `arena: *Arena -> value.*`. A read reference to the owner is enough, because the function changes only places that it made itself.
+2. They may also point at other new places of the same owner. This needs no arrow, because the function may have linked them. The caller counts on it.
 
 ## 13. Known strictness
 
@@ -247,5 +256,6 @@ The caller does not see what a function stored in its new cells:
 
 ## 14. Open
 
-1. The soundness is argued and tested, not proven.
-2. The checker is not built for speed. One expression with dozens of nested calls took 21 seconds, because the number of names grows with each level.
+1. A signature cannot describe a reference that is stored behind another reference. See `deep-references.md`.
+2. The soundness is argued and tested, not proven.
+3. The checker is not built for speed. One expression with dozens of nested calls took 21 seconds, because the number of names grows with each level.

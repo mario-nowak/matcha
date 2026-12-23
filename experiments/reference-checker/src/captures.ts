@@ -33,7 +33,7 @@ export function findCapturedPlaces(closure: Extract<Expression, { kind: "closure
         switch (expression.kind) {
             case "literal":
             case "open":
-            case "arena":
+            case "hidden":
                 return;
             case "add":
                 visitExpression(expression.left);
@@ -72,7 +72,7 @@ export function findCapturedPlaces(closure: Extract<Expression, { kind: "closure
                 return;
             case "create":
                 visitExpression(expression.value);
-                visitPlace(expression.arena, "read");
+                visitPlace(expression.owner, "read");
                 return;
             case "try":
                 visitExpression(expression.call);

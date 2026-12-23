@@ -2,14 +2,18 @@
 item Num = structure { n: int; next: Next; };
 item Next = union { End: int, More: *Num };
 item relink(node: &Num { next -> cells.* }, cells: *Arena): unit = {
-    node.*.next = Next.More(create(cells.*, Num { n = 3, next = Next.End(0) }));
+    node.*.next = Next.More(create(*cells.*, Num { n = 3, next = Next.End(0) }));
 };
 var first = Num { n = 0, next = Next.End(0) };
 {
-    val arena = Arena();
+    val arena = Arena { used = 0 };
     relink(&first, *arena);
 }
 match first.next {
     End(stop) => { }
     More(more) => { val v = more.*.*.n; }
 }
+
+// The arena. It is ordinary code, and the checker only sees the `new` arrow.
+item Arena = moving structure { used: int; };
+trusted item create<T>(arena: *Arena, value: T): *T -> new arena.*;

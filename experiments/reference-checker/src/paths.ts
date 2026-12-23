@@ -11,7 +11,7 @@ import { getFieldType, type NameInfo, type Structures } from "./types.ts";
 // - `?` stands for any place that a closure captured, and `^own` for the values that were moved into it. In a generic
 //   function, `?` also stands for any place that a value of `T` points at. The type does not say what is there, so a path
 //   has no further steps behind them.
-// - `#3:Point` stands for the cells that one `create` made in an arena, and `#any:Point` for the cells that functions made.
+// - `#3:Point` stands for the new places that one call of a trusted function made, and `#any:Point` for those that normal functions made.
 export type Path = string[];
 
 // A closure counts as a pointer: it holds references to the places it captured. So does a value of a type parameter,
@@ -26,7 +26,7 @@ export const isUnknown = (type: Type): boolean => type.kind === "unit";
 // The memory of the caller that a function body can reach. `@caller.p.*` is what the parameter `p` pointed at first.
 export const callerRoot = "@caller";
 
-// A cell of an arena. The arena itself offers no way to reach its cells: only the reference from `create` leads there.
+// A hidden place. No path of a program leads to it: only the reference from a trusted function does.
 export const isCellStep = (step: string): boolean => step.startsWith("#");
 
 const isFold = (step: string): boolean => step.startsWith("~");
@@ -83,7 +83,7 @@ export type PathTools = ReturnType<typeof createPathTools>;
 // `names` gives the types of the names. Temporaries can be added later.
 // `captured`: the names that a closure body captured. They stand for places of the caller.
 export function createPathTools(names: Map<string, NameInfo>, structures: Structures, captured: Set<string> = new Set()) {
-    // The step to the cells of an arena that hold a value of the type. `site` is the id of a `create`, or "any".
+    // The step to the hidden places that hold a value of the type. `site` is the id of a call, or "any".
     const typeByCell = new Map<string, Type>();
     const getCellStep = (site: string, type: Type): string => {
         const step = `#${site}:${formatType(type)}`;
@@ -123,7 +123,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         if (type.kind === "function" && step === "^own") {
             return unknownType;
         }
-        if (type.kind === "arena" && isCellStep(step)) {
+        if (type.kind === "hidden" && isCellStep(step)) {
             return typeByCell.get(step) as Type;
         }
         if (isPointer(type) && step === getFollowingStep(type)) {
@@ -164,7 +164,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         };
         const visitParts = (type: Type): void => {
             listInnerSteps(type).forEach((step) => visit(stepInto(type, step)));
-            if (scope === "all" && (isOpaque(type) || type.kind === "arena")) {
+            if (scope === "all" && (isOpaque(type) || type.kind === "hidden")) {
                 reached.add("?");
             } else if (scope === "all" && isPointer(type)) {
                 visit(getPointedType(type));
@@ -191,7 +191,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
             return wanted.kind !== "structure" && names.some((name) => listPartTypes(name).some((part) => part.kind !== "structure" && leadsTo(part, wanted)));
         }
 
-        if (isOpaque(type) || type.kind === "arena") {
+        if (isOpaque(type) || type.kind === "hidden") {
             return true;
         }
 
@@ -261,7 +261,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         }
         const isPossible = step.startsWith("~*")
             ? listInnerPlaces(type, isPointer).some((inner) => leadsTo(getPointedType(inner.type as PointerType), stepInto(type, step)))
-            : isFold(step) || (isPointer(type) && step === getFollowingStep(type)) || (type.kind === "function" && step === "^own") || (type.kind === "arena" && isCellStep(step)) || listInnerSteps(type).includes(step);
+            : isFold(step) || (isPointer(type) && step === getFollowingStep(type)) || (type.kind === "function" && step === "^own") || (type.kind === "hidden" && isCellStep(step)) || listInnerSteps(type).includes(step);
 
         return isPossible && hasPath(stepInto(type, step), rest);
     };
@@ -300,7 +300,7 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         captured,
         getReachStep,
         getCellStep,
-        listInnerArenas: (type: Type): Path[] => listInnerPlaces(type, (inner) => inner.kind === "arena").map(({ path }) => path),
+        listHiddenPlaces: (type: Type): Path[] => listInnerPlaces(type, (inner) => inner.kind === "hidden").map(({ path }) => path),
         // Every type that a value of the type leads to, itself included.
         listReachedTypes: (type: Type): Type[] => {
             const found = new Map<string, Type>();
@@ -332,11 +332,11 @@ export function createPathTools(names: Map<string, NameInfo>, structures: Struct
         // The places of recursive types inside a value of the type.
         listInnerNodes: (type: Type): TypedPath[] => listInnerPlaces(type, (inner) => isSameCycle(inner, inner, "all")),
         // Where a reference to the wanted type may point inside a value of the type. A closure in the value may own values
-        // that its type does not show. For an arena, it is a cell that a function made.
+        // that its type does not show. A value may also own a new place that a function made.
         listInnerPlacesOfType: (type: Type, wanted: Type): Path[] => [
             ...listInnerPlaces(type, (inner) => isSameType(inner, wanted)).map(({ path }) => path),
             ...listInnerPlaces(type, (inner) => inner.kind === "function" && inner.owns).map(({ path }) => [...path, "^own"]),
-            ...listInnerPlaces(type, (inner) => inner.kind === "arena").map(({ path }) => [...path, getCellStep("any", wanted)]),
+            ...listInnerPlaces(type, (inner) => inner.kind === "hidden").map(({ path }) => [...path, getCellStep("any", wanted)]),
         ],
     };
 }

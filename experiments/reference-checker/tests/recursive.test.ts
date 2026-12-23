@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkProgram, type Law, type Verdict } from "../src/checker.ts";
+import { arenaLibrary } from "../src/library.ts";
 import { parseProgram } from "../src/parser.ts";
 
 const structures = [
@@ -11,20 +12,20 @@ const structures = [
 
 // Line numbers in the tests count from the first line after the structures, and after the mode line.
 function checkAutomatic(lines: string[]): Verdict {
-    const result = checkProgram(parseProgram([...structures, ...lines].join("\n")));
+    const result = checkProgram(parseProgram([...structures, ...lines, ...arenaLibrary].join("\n")));
 
     return result.accepted ? result : { ...result, line: result.line - structures.length };
 }
 
 function checkExplicit(lines: string[]): Verdict {
-    const result = checkProgram(parseProgram(["explicit frees;", ...structures, ...lines].join("\n")));
+    const result = checkProgram(parseProgram(["explicit frees;", ...structures, ...lines, ...arenaLibrary].join("\n")));
 
     return result.accepted ? result : { ...result, line: result.line - structures.length - 1 };
 }
 
 // Line numbers count from the first declaration.
 function checkDeclarations(declarations: string[]): Verdict {
-    return checkProgram(parseProgram(declarations.join("\n")));
+    return checkProgram(parseProgram([...declarations, ...arenaLibrary].join("\n")));
 }
 
 function expectRejection(result: Verdict, law: Law, line: number): void {
@@ -50,15 +51,15 @@ const last = [
 
 // Lines 14 to 18: a chain of any length in an arena.
 const chain = [
-    "var pool = Arena();",
-    "var head = create(pool, Node { value = 0, next = Link.End(0) });",
+    "var pool = Arena { used = 0 };",
+    "var head = create(*pool, Node { value = 0, next = Link.End(0) });",
     "while ? {",
-    "    head = create(pool, Node { value = 1, next = Link.Next(head) });",
+    "    head = create(*pool, Node { value = 1, next = Link.Next(head) });",
     "}",
 ];
 
 // Lines 14 to 16: a chain of two nodes. The first node can be written through `first`.
-const writableChain = ["var pool = Arena();", "val first = createMutable(pool, Node { value = 0, next = Link.End(0) });", "val head = create(pool, Node { value = 1, next = Link.Next(*first.*) });"];
+const writableChain = ["var pool = Arena { used = 0 };", "val first = createMutable(*pool, Node { value = 0, next = Link.End(0) });", "val head = create(*pool, Node { value = 1, next = Link.Next(*first.*) });"];
 
 // Lines 1 to 11.
 const leftmost = [
@@ -118,7 +119,7 @@ describe("recursive structures", () => {
     });
 
     it("accepts the example programs when checking a chain and a tree of the slice", () => {
-        const chainProgram = ["var pool = Arena();", "val tail = create(pool, Node { value = 2, next = Link.End(0) });", "val head = create(pool, Node { value = 1, next = Link.Next(tail) });", "val total = head.*.value;"];
+        const chainProgram = ["var pool = Arena { used = 0 };", "val tail = create(*pool, Node { value = 2, next = Link.End(0) });", "val head = create(*pool, Node { value = 1, next = Link.Next(tail) });", "val total = head.*.value;"];
         const treeProgram = ["var tree = Tree.Branch(Box(Fork { left = Tree.Leaf(1), right = Tree.Leaf(2) }));", "match tree {", "    Leaf(leafValue) => {", "        val copied = leafValue.*;", "    }", "    Branch(fork) => {", "        val forkRef = fork;", "    }", "}"];
 
         expect(checkAutomatic(chainProgram)).toEqual({ accepted: true });
@@ -456,9 +457,9 @@ describe("recursive structures", () => {
             "var tree = Tree.Branch(Box(Fork { left = Tree.Leaf(1), right = Tree.Leaf(2) }));",
             "var moved = pass(^tree);",
             "free(moved);",
-            "var pool = Arena();",
-            "val tail = create(pool, Node { value = 2, next = Link.End(0) });",
-            "val head = create(pool, Node { value = 1, next = Link.Next(tail) });",
+            "var pool = Arena { used = 0 };",
+            "val tail = create(*pool, Node { value = 2, next = Link.End(0) });",
+            "val head = create(*pool, Node { value = 1, next = Link.Next(tail) });",
             "val chosen = pick(head, tail);",
             "val seen = chosen.*.value;",
             "free(pool);",
@@ -472,9 +473,9 @@ describe("recursive structures", () => {
             "item pick<T: Copyable>(first: T, second: T): T -> first.*, second.* = {",
             "    return first;",
             "};",
-            "var pool = Arena();",
-            "val tail = create(pool, Node { value = 2, next = Link.End(0) });",
-            "val head = create(pool, Node { value = 1, next = Link.Next(tail) });",
+            "var pool = Arena { used = 0 };",
+            "val tail = create(*pool, Node { value = 2, next = Link.End(0) });",
+            "val head = create(*pool, Node { value = 1, next = Link.Next(tail) });",
             "val chosen = pick(head, tail);",
             "free(pool);",
             "val seen = chosen.*.value;",
@@ -508,7 +509,7 @@ describe("recursive structures", () => {
     });
 
     it("accepts the chain when checking a structure that refers to itself through a read reference and is not moving", () => {
-        const result = checkAutomatic(["var pool = Arena();", "val tail = create(pool, Node { value = 2, next = Link.End(0) });", "val copy = tail.*;"]);
+        const result = checkAutomatic(["var pool = Arena { used = 0 };", "val tail = create(*pool, Node { value = 2, next = Link.End(0) });", "val copy = tail.*;"]);
 
         expect(result).toEqual({ accepted: true });
     });

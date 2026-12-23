@@ -18,8 +18,8 @@ export type Operation =
     // - "assign": the old value is dropped.
     // - "add": the old values stay next to the new one, as in a list.
     | { kind: "store"; place: Path; from: Path; mode: "fill" | "assign" | "add" }
-    // The value in the temporary `from` goes into a new cell of the arena, and `into` gets a reference to the cell.
-    | { kind: "create"; into: Path; access: Access; arena: Path; cell: string; from: Path }
+    // The value in the temporary `from` goes into a new hidden place of the owner, and `into` gets a reference to it.
+    | { kind: "create"; into: Path; access: Access; owner: Path; cell: string; from: Path }
     // `into` now holds a complete new value that may own memory or a file.
     | { kind: "make"; into: Path }
     // The value in the temporary is freed or closed.
@@ -47,8 +47,8 @@ export type Operation =
 export type CallReference = { into: Path; names: Path[]; access: Access; sources: Path[]; copied: Path[] };
 // What a signature allows: the reference in `holder` may point into the places. `isNew`: no old target is allowed.
 // `isFromCaptures`: it may also point at everything that the captured names reach.
-// `isArena`: `holder` is an arena, and the promise counts for the references in its cells.
-export type SignaturePromise = { holder: Path; allowed: Path[]; isNew: boolean; isFromCaptures: boolean; isArena: boolean };
+// `isForNewPlaces`: `holder` owns hidden places, and the promise counts for the references in the new ones.
+export type SignaturePromise = { holder: Path; allowed: Path[]; isNew: boolean; isFromCaptures: boolean; isForNewPlaces: boolean };
 
 export type Step = { operation: Operation; line: number; successors: number[] };
 type ClosureExpression = Extract<Expression, { kind: "closure" }>;
@@ -82,6 +82,12 @@ function expandArrow(arrow: Arrow, declaration: FunctionDeclaration, paths: Path
             }
         }
     };
+    // A new place is always a hidden one. The fields of the owner are old places.
+    if (arrow.fresh) {
+        const owner = paths.getTypeAt(parameter.type, steps);
+
+        return paths.listHiddenPlaces(owner).map((hidden) => ({ path: [root, ...steps, ...hidden], type: paths.getTypeAt(owner, hidden), holder: parameter.type }));
+    }
     let current: ArrowTarget = { path: [], type: parameter.type, holder: parameter.type };
     for (const step of steps) {
         const { path, type } = current;
@@ -109,7 +115,7 @@ function listSignatureReferences(declaration: FunctionDeclaration, paths: PathTo
 
     return [
         ...list(null, declaration.resultType, declaration.resultArrows),
-        ...declaration.parameters.flatMap((parameter) => (parameter.type.kind === "reference" && parameter.arrows.length > 0 ? list(parameter.name, parameter.type.target, parameter.arrows) : [])),
+        ...declaration.parameters.flatMap((parameter) => (parameter.type.kind === "reference" && parameter.type.access === "write" && parameter.arrows.length > 0 ? list(parameter.name, parameter.type.target, parameter.arrows) : [])),
     ];
 }
 
@@ -237,6 +243,9 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
         if (!callee) {
             return listClosureCallOperations(expression, into);
         }
+        if (callee.trusted) {
+            return listTrustedCallOperations(expression, callee, into);
+        }
         const typeArguments = expression.typeArguments ?? new Map<string, Type>();
         const getActualType = (type: Type): Type => substituteType(type, typeArguments);
         const temporaries = new Map(callee.parameters.map((parameter) => [parameter.name, createTemporary(getActualType(parameter.type))]));
@@ -250,17 +259,17 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             }),
         );
         const toArgument = ([root, ...steps]: Path): Path => [getTemporary(root as string), ...steps];
-        // What the function may have stored in cells that it made. The caller can reach such a cell through the result or
+        // What the function may have stored in new places. The caller can reach such a place through the result or
         // through a stored reference, so only the types that these lead to matter.
         const reachedTypes = [callee.resultType, ...callee.parameters.map((parameter) => parameter.type)].flatMap(paths.listReachedTypes);
-        const inCells = callee.parameters.flatMap((parameter) =>
+        const inNewPlaces = callee.parameters.flatMap((parameter) =>
             parameter.type.kind !== "reference" || parameter.arrows.length === 0
                 ? []
-                : paths.listInnerArenas(parameter.type.target).flatMap((arena) =>
-                      reachedTypes.flatMap((type) => paths.listInnerReferences(type).map((inner) => ({ parameter: parameter.name, relative: [...arena, paths.getCellStep("any", getActualType(type)), ...inner.path], type: inner.type as PointerType, arrows: selectArrows(parameter.arrows, arena) }))),
+                : paths.listHiddenPlaces(parameter.type.target).flatMap((owner) =>
+                      reachedTypes.flatMap((type) => paths.listInnerReferences(type).map((inner) => ({ parameter: parameter.name, relative: [...owner, paths.getCellStep("any", getActualType(type)), ...inner.path], type: inner.type as PointerType, arrows: selectArrows(parameter.arrows, owner) }))),
                   ),
         );
-        const references = [...listSignatureReferences(callee, paths), ...inCells].flatMap(({ parameter, relative, type: declaredType, arrows }) => {
+        const references = [...listSignatureReferences(callee, paths), ...inNewPlaces].flatMap(({ parameter, relative, type: declaredType, arrows }) => {
             const targets = arrows.flatMap((arrow) => expandArrow(arrow, callee, paths));
 
             // A value of `T` can hold several references, as the type shows that this call gives `T`.
@@ -292,6 +301,20 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                 mixed: callee.parameters.flatMap((parameter) => listMixedPlaces(parameter, paths).map((path) => [getTemporary(parameter.name), ...path])),
                 canFail: callee.fallible,
             },
+        ];
+    };
+
+    // The checker knows what a trusted function does: it puts its value into a new hidden place of the owner.
+    const listTrustedCallOperations = (expression: Extract<Expression, { kind: "call" }>, callee: FunctionDeclaration, into: Path): Operation[] => {
+        const temporaries = callee.parameters.map((parameter) => createTemporary(substituteType(parameter.type, expression.typeArguments ?? new Map())));
+        const ownerIndex = callee.parameters.findIndex(({ name }) => callee.resultArrows[0]?.path === `${name}.*`);
+        const owner = [temporaries[ownerIndex] as string, "*"];
+        const from = [temporaries[1 - ownerIndex] as string];
+        const access = getAccess(callee.resultType as PointerType);
+
+        return [
+            ...expression.arguments.flatMap((argument, index) => listOperations(argument.value, [temporaries[index] as string])),
+            ...paths.listHiddenPlaces(paths.getPathType(owner)).map((hidden): Operation => ({ kind: "create", into, access, owner: [...owner, ...hidden], cell: paths.getCellStep(String(expression.id), paths.getPathType(from)), from })),
         ];
     };
 
@@ -407,14 +430,10 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             case "try":
                 return [...listCallOperations(expression.call, into), { kind: "attempt" }, { kind: "make", into }];
             case "open":
-            case "arena":
+            case "hidden":
                 return [{ kind: "make", into }];
-            case "create": {
-                const type = (paths.getPathType(into) as PointerType & { kind: "reference" }).target;
-                const from = [createTemporary(type)];
-
-                return [...listOperations(expression.value, from), ...listIndexOperations(expression.arena), { kind: "create", into, access: expression.access, arena: toPath(expression.arena), cell: paths.getCellStep(String(expression.id), type), from }];
-            }
+            case "create":
+                throw new Error("internal: a new place outside a trusted function");
             case "size": {
                 const place = toPath(expression.place);
 
@@ -486,13 +505,13 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                 allowed: listAllowed(arrows),
                 isNew: parameter === null,
                 isFromCaptures: parameter === null && captured !== undefined,
-                isArena: false,
+                isForNewPlaces: false,
             }));
-        const arenas = signature.parameters.flatMap((parameter) =>
-            parameter.type.kind === "reference" ? paths.listInnerArenas(parameter.type.target).map((arena) => ({ holder: [parameter.name, "*", ...arena], allowed: listAllowed(selectArrows(parameter.arrows, arena)), isNew: false, isFromCaptures: false, isArena: true })) : [],
+        const newPlaces = signature.parameters.flatMap((parameter) =>
+            parameter.type.kind === "reference" ? paths.listHiddenPlaces(parameter.type.target).map((owner) => ({ holder: [parameter.name, "*", ...owner], allowed: listAllowed(selectArrows(parameter.arrows, owner)), isNew: false, isFromCaptures: false, isForNewPlaces: true })) : [],
         );
 
-        return [...references, ...arenas];
+        return [...references, ...newPlaces];
     };
 
     // `outer`: the blocks around this one. `first`: names that the block has before its first statement.

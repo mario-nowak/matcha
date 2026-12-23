@@ -88,8 +88,8 @@ const isTemporary = ([root]: Path): boolean => (root as string).startsWith("%");
 
 const isCurrent = (state: State, lock: Lock): boolean => lock.isPermanent === true || state.current.has(lock);
 
-// The reference that a place holds. In a cell that a function made, a reference may also point into the same arena,
-// because the function may have linked its cells. The signature does not say so, but the caller must count on it.
+// The reference that a place holds. In a new place that a function made, a reference may also point at another one of the same owner,
+// because the function may have linked them. The signature does not say so, but the caller must count on it.
 function getReference(state: State, cell: string, paths: PathTools): Reference | undefined {
     const stored = state.references.get(toHolder(cell));
     const path = parsePath(cell);
@@ -98,8 +98,8 @@ function getReference(state: State, cell: string, paths: PathTools): Reference |
     if (type === null || !isPointer(type)) {
         return stored;
     }
-    const arena = path.slice(0, position);
-    const target = isOpaque(type) ? arena : [...arena, paths.getCellStep("any", getPointedType(type))];
+    const owner = path.slice(0, position);
+    const target = isOpaque(type) ? owner : [...owner, paths.getCellStep("any", getPointedType(type))];
     const lock: Lock = linkLocks.get(`${getAccess(type)} ${formatPath(target)}`) ?? { access: getAccess(type), place: target, step: entryStep, isPermanent: true };
     linkLocks.set(`${getAccess(type)} ${formatPath(target)}`, lock);
     const link: Reference = { targets: new Set([formatPath(target)]), locks: new Set([lock]) };
@@ -386,7 +386,7 @@ function applyOperation(before: State, operation: Operation, step: number, table
             break;
         case "create": {
             const source = formatPath(operation.from);
-            const place = [...operation.arena, operation.cell];
+            const place = [...operation.owner, operation.cell];
             const value = readReferences(state, [source], paths.getPathType(operation.from), paths);
             removeReferences(state, source);
             writeReferences(state, resolvePath(state, place, paths).cells, value, paths);
@@ -527,9 +527,9 @@ function listUses(operation: Operation, paths: PathTools): string[] {
         return [formatPath(operation.from)];
     }
     if (operation.kind === "create") {
-        const arenaHolder = getHolder(operation.arena, paths);
+        const ownerHolder = getHolder(operation.owner, paths);
 
-        return [formatPath(operation.from), ...(arenaHolder === null ? [] : [arenaHolder])];
+        return [formatPath(operation.from), ...(ownerHolder === null ? [] : [ownerHolder])];
     }
     if (operation.kind === "call") {
         return operation.arguments;
@@ -644,19 +644,19 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
             promisedByHolder.set(holder, new Set());
         }
     }
-    // A reference in a cell may always point into the same arena.
-    const promisedByArena = new Map<string, Set<string>>();
-    const getArena = (holder: string): string | null => {
+    // A reference in a new place may always point at another new place of the same owner.
+    const promisedByOwner = new Map<string, Set<string>>();
+    const getOwner = (holder: string): string | null => {
         const position = parsePath(holder).findIndex(isCellStep);
 
         return position < 0 ? null : formatPath(parsePath(holder).slice(0, position));
     };
     const capturedPlaces = [...paths.captured].map((name) => paths.toCell([name]));
     const fromCaptures = new Set<string>();
-    for (const { holder, allowed, isNew, isFromCaptures, isArena } of operation.promises) {
-        if (isArena) {
-            for (const arena of resolvePath(entryState, holder, paths).cells) {
-                promisedByArena.set(arena, new Set([...(promisedByArena.get(arena) ?? []), ...allowed.flatMap((path) => [...resolvePath(entryState, path, paths).cells])]));
+    for (const { holder, allowed, isNew, isFromCaptures, isForNewPlaces } of operation.promises) {
+        if (isForNewPlaces) {
+            for (const owner of resolvePath(entryState, holder, paths).cells) {
+                promisedByOwner.set(owner, new Set([...(promisedByOwner.get(owner) ?? []), ...allowed.flatMap((path) => [...resolvePath(entryState, path, paths).cells])]));
             }
             continue;
         }
@@ -669,9 +669,9 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
         }
     }
     for (const holder of state.references.keys()) {
-        const arena = isInside(holder, callerRoot) ? getArena(holder) : null;
-        if (arena !== null) {
-            promisedByHolder.set(holder, new Set([arena, ...(promisedByArena.get(arena) ?? [])]));
+        const owner = isInside(holder, callerRoot) ? getOwner(holder) : null;
+        if (owner !== null) {
+            promisedByHolder.set(holder, new Set([owner, ...(promisedByOwner.get(owner) ?? [])]));
         }
     }
     const reject = (place: string, problem: string): never => {
@@ -738,10 +738,10 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
     // L1 and L2. `reach`: "place" covers only the memory of the place. "behind" also covers everything behind its references.
     const checkAccess = (place: Path, access: Access, reach: "place" | "behind"): void => {
         for (const lock of active) {
-            // A read of an arena reaches none of its cells.
-            const isInCell = lock.place.slice(place.length).some(isCellStep) && !place.some(isCellStep);
+            // No path leads from an owner to its hidden places. So a read of the owner does not reach them.
+            const isHiddenPlace = lock.place.slice(place.length).some(isCellStep) && !place.some(isCellStep);
             const canOnlyRead = access === "read" || isBehindReader(place, lock.place, graph.paths);
-            if (!mayTouch(lock.place, place, reach) || (canOnlyRead && (lock.access === "read" || isInCell))) {
+            if (!mayTouch(lock.place, place, reach) || (canOnlyRead && (lock.access === "read" || isHiddenPlace))) {
                 continue;
             }
             const law: Law = lock.access === "write" ? "L1 exclusive writer" : "L2 stable reader";
@@ -770,10 +770,10 @@ function checkOperation({ operation, line }: Step, state: State, entryState: Sta
         return;
     }
     if (operation.kind === "create") {
-        if (state.moved.has(operation.arena[0] as string)) {
-            throw new Rejection("L5 one owner", line, `'${operation.arena[0]}' may have been moved and is used again`);
+        if (state.moved.has(operation.owner[0] as string)) {
+            throw new Rejection("L5 one owner", line, `'${operation.owner[0]}' may have been moved and is used again`);
         }
-        checkAccess(operation.arena, "read", "place");
+        checkAccess(operation.owner, "read", "place");
 
         return;
     }
@@ -835,6 +835,7 @@ function checkBody(graph: Graph, entryState: State, mustRelease: MustRelease): V
 function declareClosure({ expression, resultType }: ClosureBody): FunctionDeclaration {
     return {
         name: `the closure on line ${expression.line}`,
+        trusted: false,
         typeParameters: [],
         parameters: expression.parameters.map((parameter) => ({ ...parameter, owned: true, arrows: [] })),
         resultType,
@@ -870,7 +871,7 @@ export function checkProgram(program: Program): Verdict {
 
         return verdict;
     };
-    for (const declaration of [...program.functions, null]) {
+    for (const declaration of [...program.functions.filter(({ trusted }) => !trusted), null]) {
         const verdict = checkWithClosures(declaration?.body ?? program.body, declaration);
         if (!verdict.accepted) {
             return verdict;

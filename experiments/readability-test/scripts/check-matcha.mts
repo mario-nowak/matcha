@@ -5,9 +5,14 @@
 import { readFileSync } from "node:fs";
 import { checkProgram } from "../../reference-checker/src/checker.ts";
 import { interpret } from "../../reference-checker/src/interpreter.ts";
+import { arenaLibrary } from "../../reference-checker/src/library.ts";
 import { parseProgram } from "../../reference-checker/src/parser.ts";
 
 const choiceCount = 10;
+
+// The test programs were written when `Arena` was built in, with `create(arena, value)`. Now it is a library type.
+const declareArena = (source: string): string =>
+    /\bArena\(\)/.test(source) ? [source.replaceAll("Arena()", "Arena { used = 0 }").replace(/\b(create|createMutable)\((?=[a-z])/g, "$1(*"), ...arenaLibrary].join("\n") : source;
 
 const path = process.argv[2];
 if (!path) {
@@ -17,7 +22,7 @@ if (!path) {
 
 let program;
 try {
-    program = parseProgram(readFileSync(path, "utf8"));
+    program = parseProgram(declareArena(readFileSync(path, "utf8")));
 } catch (error) {
     console.log(`checker: rejected by the parser: ${(error as Error).message}`);
     process.exit(1);

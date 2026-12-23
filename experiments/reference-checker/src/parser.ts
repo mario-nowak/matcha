@@ -1,4 +1,4 @@
-import type { Argument, Arrow, Expression, FunctionDeclaration, MatchArm, Parameter, Place, Program, Statement, StructureDeclaration, Type, TypeParameter } from "./ast.ts";
+import { isSameType, type Argument, type Arrow, type Expression, type FunctionDeclaration, type MatchArm, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type, type TypeParameter } from "./ast.ts";
 
 type Token = { text: string; kind: "identifier" | "number" | "symbol" | "end"; line: number };
 
@@ -47,11 +47,49 @@ function tokenize(source: string): Token[] {
     return tokens;
 }
 
+type StructureLiteral = Extract<Expression, { kind: "structure" }>;
+
+// The field for the memory that a structure owns, but that its type does not show. No program can write this name.
+export const hiddenField = "^hidden";
+
+// The owner of the new places that a trusted function makes: `arena` in `-> new arena.*`.
+function findOwner(parameters: Parameter[], arrows: Arrow[]): { parameter: string; type: string } | null {
+    const [arrow] = arrows;
+    const parameter = parameters.find(({ name }) => arrow?.path === `${name}.*`);
+
+    return arrows.length === 1 && arrow?.fresh && arrow.field === null && parameter?.type.kind === "reference" && parameter.type.target.kind === "structure" ? { parameter: parameter.name, type: parameter.type.target.name } : null;
+}
+
+// The body of a trusted function, for the interpreter: it puts the value into a new hidden place of the owner.
+function createTrustedResult(name: string, parameters: Parameter[], resultType: Type, arrows: Arrow[], id: number, line: number): Expression {
+    const owner = findOwner(parameters, arrows);
+    const value = parameters.find((parameter) => parameter.name !== owner?.parameter);
+    if (!owner || !value || parameters.length !== 2 || resultType.kind !== "reference" || !isSameType(resultType.target, value.type)) {
+        throw new Error(`line ${line}: a trusted function such as '${name}' needs the form 'trusted item ${name}<T>(owner: *Owner, value: T): *T -> new owner.*;'`);
+    }
+
+    return {
+        kind: "create",
+        access: resultType.access,
+        owner: { kind: "field", of: { kind: "dereference", of: { kind: "name", name: owner.parameter } }, field: hiddenField },
+        value: { kind: "place", place: { kind: "name", name: value.name } },
+        id,
+    };
+}
+
+// Gives each structure the hidden field if a trusted function makes new places in it.
+function addHiddenPlaces(functions: FunctionDeclaration[], structures: StructureDeclaration[], literals: StructureLiteral[]): void {
+    const owners = new Set(functions.filter(({ trusted }) => trusted).map(({ parameters, resultArrows }) => findOwner(parameters, resultArrows)?.type));
+    structures.filter(({ name, union }) => owners.has(name) && !union).forEach(({ fields }) => fields.push({ name: hiddenField, type: { kind: "hidden" } }));
+    literals.filter(({ typeName }) => owners.has(typeName)).forEach(({ fields }) => fields.push({ name: hiddenField, value: { kind: "hidden" } }));
+}
+
 export function parseProgram(source: string): Program {
     const tokens = tokenize(source);
     let position = 0;
     let loopCount = 0;
     let siteCount = 0;
+    const literals: StructureLiteral[] = [];
 
     const peek = (): Token => tokens[position] as Token;
     const peekAfter = (): Token => (tokens[position + 1] ?? tokens[tokens.length - 1]) as Token;
@@ -168,12 +206,12 @@ export function parseProgram(source: string): Program {
 
             return { kind: "variant", typeName, caseName, value };
         }
-        if (token.kind === "identifier" && (token.text === "open" || token.text === "Arena") && peekAfter().kind === "symbol" && peekAfter().text === "(") {
+        if (token.kind === "identifier" && token.text === "open" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
             next();
             expectSymbol("(");
             expectSymbol(")");
 
-            return token.text === "open" ? { kind: "open" } : { kind: "arena" };
+            return { kind: "open" };
         }
         if (token.kind === "identifier" && token.text === "size" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
             next();
@@ -193,17 +231,6 @@ export function parseProgram(source: string): Program {
             expectSymbol(")");
 
             return { kind: "replace", place, value };
-        }
-        if (token.kind === "identifier" && (token.text === "create" || token.text === "createMutable") && peekAfter().kind === "symbol" && peekAfter().text === "(") {
-            next();
-            expectSymbol("(");
-            const arena = parsePlace();
-            expectSymbol(",");
-            const value = parseExpression();
-            expectSymbol(")");
-            siteCount += 1;
-
-            return { kind: "create", access: token.text === "create" ? "read" : "write", arena, value, id: siteCount };
         }
         if (token.kind === "identifier" && peekAfter().kind === "symbol" && peekAfter().text === "(") {
             const callee = expectIdentifier().text;
@@ -240,7 +267,10 @@ export function parseProgram(source: string): Program {
             }
             expectSymbol("}");
 
-            return { kind: "structure", typeName, fields };
+            const literal: StructureLiteral = { kind: "structure", typeName, fields };
+            literals.push(literal);
+
+            return literal;
         }
 
         return { kind: "place", place: parsePlace() };
@@ -515,8 +545,8 @@ export function parseProgram(source: string): Program {
         if (name === "int" || name === "unit") {
             return { kind: name };
         }
-        if (name === "File" || name === "Arena") {
-            return name === "File" ? { kind: "file" } : { kind: "arena" };
+        if (name === "File") {
+            return { kind: "file" };
         }
         if (name === "Box" || name === "List") {
             expectSymbol("<");
@@ -612,7 +642,7 @@ export function parseProgram(source: string): Program {
         return arrows;
     };
 
-    const parseFunctionDeclaration = (start: Token, name: string): FunctionDeclaration => {
+    const parseFunctionDeclaration = (start: Token, name: string, trusted: boolean): FunctionDeclaration => {
         // `<T, U: Copyable>`. The type pass turns uses of `T` in the signature and body into type parameters.
         const typeParameters: TypeParameter[] = [];
         if (isSymbol("<")) {
@@ -657,6 +687,13 @@ export function parseProgram(source: string): Program {
         if (fallible) {
             next();
         }
+        if (trusted) {
+            const end = expectSymbol(";");
+            siteCount += 1;
+            const result = createTrustedResult(name, parameters, resultType, resultArrows, siteCount, start.line);
+
+            return { name, trusted, typeParameters, parameters, resultType, resultArrows, body: [], result, fallible, line: start.line, resultLine: start.line, endLine: end.line };
+        }
         expectSymbol("=");
         expectSymbol("{");
         const parsed = parseFunctionBody();
@@ -666,7 +703,7 @@ export function parseProgram(source: string): Program {
         const end = expectSymbol("}");
         expectSymbol(";");
 
-        return { name, typeParameters, parameters, resultType, resultArrows, body, result, fallible, line: start.line, resultLine, endLine: end.line };
+        return { name, trusted, typeParameters, parameters, resultType, resultArrows, body, result, fallible, line: start.line, resultLine, endLine: end.line };
     };
 
     const structures: StructureDeclaration[] = [];
@@ -681,13 +718,19 @@ export function parseProgram(source: string): Program {
     while (peek().kind !== "end") {
         if (isKeyword("item") && (tokens[position + 2]?.text === "(" || tokens[position + 2]?.text === "<")) {
             const start = next();
-            functions.push(parseFunctionDeclaration(start, expectIdentifier().text));
+            functions.push(parseFunctionDeclaration(start, expectIdentifier().text, false));
+        } else if (peek().text === "trusted" && tokens[position + 1]?.text === "item") {
+            const start = next();
+            next();
+            functions.push(parseFunctionDeclaration(start, expectIdentifier().text, true));
         } else if (isKeyword("item")) {
             structures.push(parseStructureDeclaration());
         } else {
             body.push(parseStatement());
         }
     }
+
+    addHiddenPlaces(functions, structures, literals);
 
     return { explicitFrees, structures, functions, body };
 }

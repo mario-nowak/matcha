@@ -1,4 +1,5 @@
 import fc from "fast-check";
+import { arenaLibrary } from "./library.ts";
 
 // Random programs for the model: numbers, structures, references, branches, loops, blocks, functions, boxes,
 // lists, unions, trees and chains of nodes.
@@ -1202,20 +1203,29 @@ function createArenaSource(numbers: number[], isKept: StatementFilter): string {
     const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
     const createName = (): string => `n${(nameCount += 1)}`;
     const functions = [
+        ...arenaLibrary,
         "item Node = structure { data: *int; next: Next; };",
         "item Next = union { End: int, More: *Node };",
         "item Hold = moving structure { w: &int; };",
-        "item make(make1: *Arena): &int -> new make1.* = { return createMutable(make1.*, 1); };",
-        "item node(node1: &Arena -> node2.*, node2: *int): &Node -> new node1.* = { return createMutable(node1.*, Node { data = node2, next = Next.End(0) }); };",
-        "item push(push1: &Arena -> push2.*, push2.*.*, push3.*, push2: *Node, push3: *int): *Node -> new push1.* = { return create(push1.*, Node { data = push3, next = Next.More(push2) }); };",
-        "item build(build1: &Arena -> build2.*, build2: *int): *Node -> new build1.* = { if ? { return create(build1.*, Node { data = build2, next = Next.End(0) }); } val build3 = build(&build1.*, build2); return create(build1.*, Node { data = build2, next = Next.More(build3) }); };",
-        "item hold(hold1: &Arena -> hold2.*, hold2: &int): &Hold -> new hold1.* = { return createMutable(hold1.*, Hold { w = hold2 }); };",
+        "item Pool = moving structure { inner: Arena; count: int; seen: *int; };",
+        "item make(make1: *Arena): &int -> new make1.* = { return createMutable(*make1.*, 1); };",
+        "item node(node1: *Arena -> node2.*, node2: *int): &Node -> new node1.* = { return createMutable(*node1.*, Node { data = node2, next = Next.End(0) }); };",
+        "item push(push1: *Arena -> push2.*, push2.*.*, push3.*, push2: *Node, push3: *int): *Node -> new push1.* = { return create(*push1.*, Node { data = push3, next = Next.More(push2) }); };",
+        "item build(build1: *Arena -> build2.*, build2: *int): *Node -> new build1.* = { if ? { return create(*build1.*, Node { data = build2, next = Next.End(0) }); } val build3 = build(build1, build2); return create(*build1.*, Node { data = build2, next = Next.More(build3) }); };",
+        "item hold(hold1: *Arena -> hold2.*, hold2: &int): &Hold -> new hold1.* = { return createMutable(*hold1.*, Hold { w = hold2 }); };",
         "item link(link1: &Node { next -> link2.*, data -> link1.*.data.* }, link2: *Node): unit = { if ? { link1.*.next = Next.More(link2); } };",
-        "item grow(grow1: &Node { next -> grow2.*, data -> grow1.*.data.* }, grow2: &Arena -> grow3.*, grow3: *int): unit = { grow1.*.next = Next.More(create(grow2.*, Node { data = grow3, next = Next.End(0) })); };",
+        "item grow(grow1: &Node { next -> grow2.*, data -> grow1.*.data.* }, grow2: *Arena -> grow3.*, grow3: *int): unit = { grow1.*.next = Next.More(create(*grow2.*, Node { data = grow3, next = Next.End(0) })); };",
         "item last(last1: *Node): *Node -> last1.*, last1.*.* = { match last1.*.next { End(last2) => { } More(last3) => { return last(last3.*); } } return last1; };",
-        "item keep<T: Copyable>(keep1: &Arena -> keep2.*, keep2: T): *T -> new keep1.* = { return create(keep1.*, keep2); };",
+        "item keep<T: Copyable>(keep1: *Arena -> keep2.*, keep2: T): *T -> new keep1.* = { return create(*keep1.*, keep2); };",
     ];
-    let lines = [...functions, "var x = 1;", "var y = 2;", "var z = 3;", "var a = Arena();", "var b = Arena();"];
+    // Some functions lose an arrow. An honest checker rejects them, and then the program does without them.
+    const honest = functions.reduce((kept: string[], line) => {
+        const [first, ...others] = line.match(/(?<=\*Arena -> |, )\w+(?:\.\*)+(?=[,)])/g) ?? [];
+        const changed = first && roll(4) === 0 ? line.replace(others.length > 0 ? `, ${pick(others)}` : ` -> ${first},`, others.length > 0 ? "" : ",") : line;
+
+        return changed === line || isKept([...kept, changed].join("\n")) ? [...kept, changed] : kept;
+    }, []);
+    let lines = [...honest, "var x = 1;", "var y = 2;", "var z = 3;", "var a = Arena { used = 0 };", "var b = Arena { used = 0 };", "var p = Pool { inner = Arena { used = 0 }, count = 0, seen = *z };"];
     const add = (...added: string[]): boolean => {
         const extended = [...lines, ...added];
         const isAccepted = isKept(extended.join("\n"));
@@ -1229,7 +1239,7 @@ function createArenaSource(numbers: number[], isKept: StatementFilter): string {
     const writeNodes: string[] = [];
     const number = (): string => pick(["x", "y", "z"]);
     const anyOf = (items: string[]): string => (items.length > 0 ? pick(items) : "none");
-    const arena = (): string => pick(["a", "a", "b"]);
+    const arena = (): string => pick(["a", "a", "b", "p.inner", "p.inner"]);
     const nodeReference = (): string => (writeNodes.length > 0 && roll(2) === 0 ? `*${pick(writeNodes)}.*` : anyOf(readNodes));
     const declare = (list: string[], value: string): void => {
         const name = createName();
@@ -1242,24 +1252,24 @@ function createArenaSource(numbers: number[], isKept: StatementFilter): string {
         const node = (): string => anyOf([...readNodes, ...writeNodes]);
         switch (roll(18)) {
             case 0:
-                declare(writers, pick([`createMutable(${arena()}, 4)`, `make(*${arena()})`]));
+                declare(writers, pick([`createMutable(*${arena()}, 4)`, `make(*${arena()})`]));
                 break;
             case 1:
-                declare(readers, pick([`create(${arena()}, 5)`, `*${anyOf(writers)}.*`, `${node()}.*.data`, `*${number()}`]));
+                declare(readers, pick([`create(*${arena()}, 5)`, `*${anyOf(writers)}.*`, `${node()}.*.data`, `*${number()}`]));
                 break;
             case 2:
             case 3:
-                declare(writeNodes, pick([`node(&${arena()}, *${number()})`, `createMutable(${arena()}, Node { data = *${number()}, next = Next.End(0) })`, `createMutable(${arena()}, Node { data = ${anyOf(readers)}, next = Next.More(${nodeReference()}) })`]));
+                declare(writeNodes, pick([`node(*${arena()}, *${number()})`, `createMutable(*${arena()}, Node { data = *${number()}, next = Next.End(0) })`, `createMutable(*${arena()}, Node { data = ${anyOf(readers)}, next = Next.More(${nodeReference()}) })`]));
                 break;
             case 4:
             case 5:
-                declare(readNodes, pick([`push(&${arena()}, ${nodeReference()}, *${number()})`, `build(&${arena()}, *${number()})`, `create(${arena()}, Node { data = *${number()}, next = Next.More(${nodeReference()}) })`, `last(${nodeReference()})`]));
+                declare(readNodes, pick([`push(*${arena()}, ${nodeReference()}, *${number()})`, `build(*${arena()}, *${number()})`, `create(*${arena()}, Node { data = *${number()}, next = Next.More(${nodeReference()}) })`, `last(${nodeReference()})`]));
                 break;
             case 6:
                 add(`link(&${anyOf(writeNodes)}.*, ${nodeReference()});`);
                 break;
             case 7:
-                add(`grow(&${anyOf(writeNodes)}.*, &${arena()}, *${number()});`);
+                add(`grow(&${anyOf(writeNodes)}.*, *${arena()}, *${number()});`);
                 break;
             case 8:
                 add(`match ${node()}.*.next { End(${name}) => { } More(${name}m) => { ${pick([`${anyOf(readNodes)} = ${name}m.*;`, `${anyOf(readers)} = ${name}m.*.*.data;`, `${number()} = ${name}m.*.*.data.*;`])} } }`);
@@ -1268,21 +1278,21 @@ function createArenaSource(numbers: number[], isKept: StatementFilter): string {
                 add(`${anyOf(writeNodes)}.*.${pick([`data = *${number()}`, `data = ${anyOf(readers)}`, `next = Next.More(${nodeReference()})`, "next = Next.End(1)"])};`);
                 break;
             case 10:
-                add(pick([`${arena()} = Arena();`, `{ val ${name} = Arena(); ${anyOf(readers)} = create(${name}, 6); }`, `{ var ${name} = Arena(); ${anyOf(readNodes)} = build(&${name}, *x); }`, `{ var ${name} = Arena(); grow(&${anyOf(writeNodes)}.*, &${name}, *x); }`]));
+                add(pick([`${arena()} = Arena { used = 0 };`, "p.count = 2;", "val whole = *p; x = whole.*.count;", "p.seen = *y;", "p = Pool { inner = Arena { used = 0 }, count = 0, seen = *x };", `{ val ${name} = Arena { used = 0 }; ${anyOf(readers)} = create(*${name}, 6); }`, `{ var ${name} = Arena { used = 0 }; ${anyOf(readNodes)} = build(&${name}, *x); }`, `{ var ${name} = Arena { used = 0 }; grow(&${anyOf(writeNodes)}.*, &${name}, *x); }`]));
                 break;
             case 11:
-                if (add(`val ${name} = hold(&${arena()}, &${number()});`)) {
+                if (add(`val ${name} = hold(*${arena()}, &${number()});`)) {
                     add(`${name}.*.w.* = 7;`);
                     writers.push(`${name}.*.w`);
                 }
                 break;
             case 12:
-                if (add(`val ${name} = keep(&${arena()}, *${number()});`)) {
+                if (add(`val ${name} = keep(*${arena()}, *${number()});`)) {
                     readers.push(`${name}.*`);
                 }
                 break;
             case 13:
-                add("while ? {", `    ${pick([`${anyOf(writeNodes)} = node(&${arena()}, *${number()});`, `${anyOf(readNodes)} = push(&${arena()}, ${anyOf(readNodes)}, *${number()});`, `${anyOf(writers)} = createMutable(${arena()}, 8);`, `match ${anyOf(readNodes)}.*.next { End(${name}) => { } More(${name}m) => { ${anyOf(readNodes)} = ${name}m.*; } }`])}`, "}");
+                add("while ? {", `    ${pick([`${anyOf(writeNodes)} = node(*${arena()}, *${number()});`, `${anyOf(readNodes)} = push(*${arena()}, ${anyOf(readNodes)}, *${number()});`, `${anyOf(writers)} = createMutable(*${arena()}, 8);`, `match ${anyOf(readNodes)}.*.next { End(${name}) => { } More(${name}m) => { ${anyOf(readNodes)} = ${name}m.*; } }`])}`, "}");
                 break;
             default:
                 add(`${number()} = 1;`, pick([`${number()} = ${anyOf(readers)}.*;`, `${anyOf(writers)}.* = 2;`, `${number()} = ${node()}.*.data.*;`, `match ${node()}.*.next { End(${name}) => { } More(${name}m) => { ${number()} = ${name}m.*.*.data.*; } }`]));

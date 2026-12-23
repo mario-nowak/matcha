@@ -7,8 +7,7 @@ export type Structures = Map<string, StructureDeclaration>;
 export type Functions = Map<string, FunctionDeclaration>;
 
 export type TypeResult =
-    // `arenaSites`: the type of the new place in an arena for each `create` site (`#<id>`) and each call with a `new` arrow (`#c<id>`).
-    | { ok: true; names: Map<string, NameInfo>; structures: Structures; functions: Functions; arenaSites: Map<string, Type> }
+    | { ok: true; names: Map<string, NameInfo>; structures: Structures; functions: Functions }
     | { ok: false; line: number; message: string };
 
 // R3, R18: a type moves instead of copying if it is a write reference or a `moving structure`.
@@ -29,7 +28,7 @@ export function isMovingType(type: Type, structures: Structures): boolean {
         return !type.copyable;
     }
 
-    return type.kind === "box" || type.kind === "list" || type.kind === "file" || type.kind === "arena" || (type.kind === "slice" && type.access === "write");
+    return type.kind === "box" || type.kind === "list" || type.kind === "file" || type.kind === "hidden" || (type.kind === "slice" && type.access === "write");
 }
 
 // R40: a file sits only in a local, a parameter, a result or a list. References to it do not contain it.
@@ -59,7 +58,7 @@ function ownsMemory(type: Type, structures: Structures, visited = new Set<string
     switch (type.kind) {
         case "box":
         case "list":
-        case "arena":
+        case "hidden":
             return true;
         case "function":
             return type.owns;
@@ -151,7 +150,7 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
                 }
                 return;
             case "open":
-            case "arena":
+            case "hidden":
                 return;
             case "size":
                 visitPlace(expression.place, "read");
@@ -162,7 +161,7 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
                 return;
             case "create":
                 visitExpression(expression.value);
-                visitPlace(expression.arena, "read");
+                visitPlace(expression.owner, "read");
                 return;
             case "variant":
                 visitExpression(expression.value);
@@ -238,14 +237,10 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
 }
 
 // The type one path segment further: `*` follows a reference, `box` enters the value a box owns, anything else is a field.
-// In an arena, `#<id>` and `#c<id>` are new places (R43, R44). Any other segment in an arena is a cell the checker cannot name.
 // R54: a summary segment such as `**` or `box**` has the type of the step it repeats.
-function stepType(type: Type, segment: string, structures: Structures, arenaSites?: Map<string, Type>): Type {
+function stepType(type: Type, segment: string, structures: Structures): Type {
     if (segment.endsWith("**")) {
-        return stepType(type, segment === "**" ? "*" : segment.slice(0, -2), structures, arenaSites);
-    }
-    if (type.kind === "arena") {
-        return arenaSites?.get(segment) ?? { kind: "unit" };
+        return stepType(type, segment === "**" ? "*" : segment.slice(0, -2), structures);
     }
     if (segment === "*" && type.kind === "reference") {
         return type.target;
@@ -345,7 +340,7 @@ function isInlineRecursive(type: Type, structures: Structures): boolean {
 //    A value of such a type can move anywhere, so its summary must not depend on how deep the value sits.
 // 3. A step that enters the type of a summary earlier on the path ends in that summary: the deeper part is the summary
 //    itself. An inline summary only takes steps that stay in its own memory, without a reference step in between.
-export function normalizeSegments(root: Type, segments: string[], structures: Structures, arenaSites?: Map<string, Type>): string[] {
+export function normalizeSegments(root: Type, segments: string[], structures: Structures): string[] {
     const output: string[] = [];
     // `types[i]` is the type of the place that the first `i` output segments name.
     const types: Type[] = [root];
@@ -354,10 +349,10 @@ export function normalizeSegments(root: Type, segments: string[], structures: St
         const kind = getIndirectionKind(current, segment);
         if (kind === null) {
             output.push(segment);
-            types.push(stepType(current, segment, structures, arenaSites));
+            types.push(stepType(current, segment, structures));
             continue;
         }
-        const entered = stepType(current, kind, structures, arenaSites);
+        const entered = stepType(current, kind, structures);
         const summary = getSummarySegment(kind);
         let absorbedAt = -1;
         for (let index = output.length - 1; index >= 0; index -= 1) {
@@ -481,7 +476,6 @@ export function checkTypes(program: Program): TypeResult {
     const names = new Map<string, NameInfo>();
     const structures: Structures = new Map();
     const functions: Functions = new Map();
-    const arenaSites = new Map<string, Type>();
     const scopes: Set<string>[] = [new Set()];
     const bodies: Body[] = [{ kind: "program", name: "the program", fallible: true, returns: [] }];
     // R47: the calls that stand directly under a `try`.
@@ -679,17 +673,16 @@ export function checkTypes(program: Program): TypeResult {
                     }
                     checkArgumentFits(parameter.type, getExpressionType(argument.value, line), index, calleeName, line);
                 }
-
-                if (declared) {
-                    noteFreshCallSite(expression, declared, declared.resultType);
+                if (declared?.trusted) {
+                    checkOwnsNothing(declared, (declared.resultType as Extract<Type, { kind: "reference" }>).target, line);
                 }
 
                 return declared ? declared.resultType : (calleeType as Extract<Type, { kind: "function" }>).result;
             }
             case "open":
                 return { kind: "file" };
-            case "arena":
-                return { kind: "arena" };
+            case "hidden":
+                return { kind: "hidden" };
             case "size": {
                 const fileType = getPlaceType(expression.place, line);
                 if (fileType.kind !== "file") {
@@ -707,19 +700,9 @@ export function checkTypes(program: Program): TypeResult {
 
                 return placeType;
             }
-            case "create": {
-                const arenaType = getPlaceType(expression.arena, line);
-                if (arenaType.kind !== "arena") {
-                    throw new TypeError(line, `${expression.access === "read" ? "create" : "createMutable"}() needs an Arena, found ${formatType(arenaType)}`);
-                }
-                const valueType = getExpressionType(expression.value, line);
-                if (ownsMemory(valueType, structures) || containsFile(valueType, structures)) {
-                    throw new TypeError(line, `R43: a value in an arena must own nothing, but ${formatType(valueType)} does`);
-                }
-                arenaSites.set(`#${expression.id}`, valueType);
-
-                return { kind: "reference", access: expression.access, target: valueType };
-            }
+            // Only the body of a trusted function has this, and nobody checks that body.
+            case "create":
+                throw new Error("internal: a new place outside a trusted function");
             case "variant": {
                 const declaration = structures.get(expression.typeName);
                 if (!declaration?.union) {
@@ -782,10 +765,10 @@ export function checkTypes(program: Program): TypeResult {
         }
     };
 
-    // R44: a call whose result has a `new` arrow creates a new place in the arena. It has the type of the result's target.
-    const noteFreshCallSite = (expression: Extract<Expression, { kind: "call" }>, declared: FunctionDeclaration, resultType: Type): void => {
-        if (resultType.kind === "reference" && declared.resultArrows.some((arrow) => arrow.fresh)) {
-            arenaSites.set(`#c${expression.id}`, resultType.target);
+    // R43: an owner frees its hidden places without looking inside.
+    const checkOwnsNothing = (declared: FunctionDeclaration, type: Type, line: number): void => {
+        if (ownsMemory(type, structures) || containsFile(type, structures)) {
+            throw new TypeError(line, `R43: '${declared.name}' needs a value that owns nothing, but ${formatType(type)} does`);
         }
     };
 
@@ -855,7 +838,9 @@ export function checkTypes(program: Program): TypeResult {
         }
         expression.typeArguments = typeArguments;
         const resultType = substituteType(declared.resultType, typeArguments);
-        noteFreshCallSite(expression, declared, resultType);
+        if (declared.trusted) {
+            checkOwnsNothing(declared, (resultType as Extract<Type, { kind: "reference" }>).target, line);
+        }
 
         return resultType;
     };
@@ -958,7 +943,7 @@ export function checkTypes(program: Program): TypeResult {
         for (const arrow of declaration.resultArrows) {
             checkArrowPath(arrow.path, declaration.parameters, declaration.line);
             if (arrow.fresh) {
-                checkFreshArrow(declaration, arrow.path, arrow.field);
+                checkFreshArrow(declaration, arrow.path);
             }
             if (arrow.field !== null && !getFieldType(declaration.resultType, arrow.field, structures)) {
                 throw new TypeError(declaration.line, `the result has no field '${arrow.field}'`);
@@ -972,16 +957,23 @@ export function checkTypes(program: Program): TypeResult {
         }
     };
 
-    // R44: `-> new a.*` needs an arena parameter behind a reference, and a result that is one reference.
-    const checkFreshArrow = (declaration: FunctionDeclaration, path: string, field: string | null): void => {
-        const [root, ...segments] = path.split(".");
-        const parameterType = declaration.parameters.find((candidate) => candidate.name === root)?.type;
-        const isArenaReference = parameterType?.kind === "reference" && parameterType.target.kind === "arena";
-        if (field !== null || segments.length !== 1 || segments[0] !== "*" || !isArenaReference) {
-            throw new TypeError(declaration.line, `R44: 'new ${path}' needs the form 'new arena.*', where 'arena' is a *Arena or &Arena parameter`);
+    // Whether a value of the type owns hidden places, itself or in a field.
+    const hasHiddenPlaces = (type: Type | undefined, visited = new Set<string>()): boolean => {
+        if (type?.kind !== "structure" || visited.has(type.name)) {
+            return type?.kind === "hidden";
         }
-        if (declaration.resultType.kind !== "reference") {
-            throw new TypeError(declaration.line, `R44: a 'new' arrow needs a result that is one reference, not ${formatType(declaration.resultType)}`);
+        visited.add(type.name);
+
+        return (structures.get(type.name)?.fields ?? []).some((field) => hasHiddenPlaces(field.type, visited));
+    };
+
+    // R44: `-> new owner.*` needs a parameter that refers to an owner of hidden places.
+    const checkFreshArrow = (declaration: FunctionDeclaration, path: string): void => {
+        const [root, first, ...fields] = path.split(".");
+        const type = declaration.parameters.find((candidate) => candidate.name === root)?.type;
+        const owner = first === "*" && type?.kind === "reference" ? fields.reduce((part: Type | undefined, field) => part && getFieldType(part, field, structures), type.target) : undefined;
+        if (!hasHiddenPlaces(owner)) {
+            throw new TypeError(declaration.line, `R44: 'new ${path}' needs the form 'new owner.*' or 'new owner.*.field', for a value in which a trusted function makes new places`);
         }
     };
 
@@ -991,7 +983,9 @@ export function checkTypes(program: Program): TypeResult {
             return;
         }
         const type = parameter.type;
-        if (type.kind !== "reference" || type.access !== "write") {
+        // New places of an owner may keep references. That needs no write reference to the owner.
+        const isForNewPlaces = type.kind === "reference" && parameter.arrows.every(({ field }) => hasHiddenPlaces(field === null ? type.target : getFieldType(type.target, field, structures)));
+        if (type.kind !== "reference" || (type.access !== "write" && !isForNewPlaces)) {
             throw new TypeError(declaration.line, `R22: only a write reference parameter can have arrows, not '${parameter.name}'`);
         }
         for (const arrow of parameter.arrows) {
@@ -1010,21 +1004,28 @@ export function checkTypes(program: Program): TypeResult {
             if (functions.has(declaration.name)) {
                 throw new TypeError(declaration.line, `function '${declaration.name}' is declared twice`);
             }
+            // A call can stand before the declaration of its function.
+            resolveTypeParameters(declaration);
             functions.set(declaration.name, declaration);
         }
         for (const declaration of program.functions) {
-            resolveTypeParameters(declaration);
             checkTypeExists(declaration.resultType, declaration.line);
             scopes.push(new Set());
             for (const parameter of declaration.parameters) {
                 checkTypeExists(parameter.type, declaration.line);
-                if (!parameter.owned && parameter.type.kind !== "reference" && parameter.type.kind !== "slice" && isMovingType(parameter.type, structures)) {
+                if (!declaration.trusted && !parameter.owned && parameter.type.kind !== "reference" && parameter.type.kind !== "slice" && isMovingType(parameter.type, structures)) {
                     throw new TypeError(declaration.line, `R3: the moving parameter '${parameter.name}' needs '^'`);
                 }
-                declareName(parameter.name, { type: parameter.type, mutable: false, line: declaration.line });
+                if (!declaration.trusted) {
+                    declareName(parameter.name, { type: parameter.type, mutable: false, line: declaration.line });
+                }
                 checkParameterArrows(declaration, parameter);
             }
             checkResultArrows(declaration);
+            if (declaration.trusted) {
+                scopes.pop();
+                continue;
+            }
             const body: Body = { kind: "function", name: declaration.name, fallible: declaration.fallible, returns: [] };
             bodies.push(body);
             visit(declaration.body);
@@ -1148,7 +1149,7 @@ export function checkTypes(program: Program): TypeResult {
                     break;
                 }
                 case "expression":
-                    if (!["call", "try", "replace", "create", "open", "arena", "size"].includes(statement.value.kind)) {
+                    if (!["call", "try", "replace", "open", "size"].includes(statement.value.kind)) {
                         throw new TypeError(statement.line, "only a call can stand alone");
                     }
                     statement.valueType = getExpressionType(statement.value, statement.line);
@@ -1253,5 +1254,5 @@ export function checkTypes(program: Program): TypeResult {
         throw error;
     }
 
-    return { ok: true, names, structures, functions, arenaSites };
+    return { ok: true, names, structures, functions };
 }

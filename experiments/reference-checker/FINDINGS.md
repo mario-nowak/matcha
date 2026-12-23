@@ -630,3 +630,18 @@ After `val right = rightOf(*pair);`, the caller could not write `pair.left`. A f
 **The change.** The first step stays exact, and everything behind it is one fold: `pair.right`, and `pair.right.~Tree` for a deeper part. Names and places now use the same fold. Before, there were two kinds.
 
 **A wrong version on the way.** The fold must give the same path if a path is folded in parts, because a function folds its part and the caller folds the rest. The first version did not, for a type with one cycle through a reference and another one inside the value. Its paths could also grow without end. The random programs did not show it. `tests/paths.test.ts` now tests this property with random types.
+
+## The checker no longer knows arenas (2026-12-23)
+
+`Arena` was built into the language of the prototype, and the checker had rules for it. Now it is ordinary code (`src/library.ts`):
+
+```
+item Arena = moving structure { used: int; };
+trusted item create<T>(arena: *Arena, value: T): *T -> new arena.*;
+```
+
+1. **The rules moved from the type to the `new` arrow.** Any structure can own new places, also one that contains an arena. See `examples/verdicts/new-*.mt`.
+2. **A trusted function has no body.** The author promises that the place is new. The checker cannot see that.
+3. **Nothing changed for the old programs.** All 150 examples have the same verdict, for the same rule, on the same line. So do the 178 examples of `reference-rules.md`.
+4. **One restriction is gone.** An arrow on a read reference to an owner is allowed. Without it, helper functions could not build a syntax tree whose names point into the source text.
+5. **A generic function can stand after its first call.** The type pass used to need it before.
