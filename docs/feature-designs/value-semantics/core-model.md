@@ -385,7 +385,7 @@ The last column describes the relationship to the revised model. “Mapped” id
 
 ## 8. Prototype audit
 
-These observations describe `experiments/reference-checker/src/checker.ts` at `f59126f`. Line numbers refer to that snapshot. “Strict” describes a witnessed extra rejection. “Neutral” records an earlier comparison with the original draft and provides no equivalence guarantee. “Risk” requires a separate argument or a change.
+These observations describe `experiments/reference-checker/src/checker.ts` at commit `f59126f` of [pull request 77](https://github.com/mario-nowak/matcha/pull/77). Line numbers refer to that snapshot. “Strict” describes a witnessed extra rejection. “Neutral” records an earlier comparison with the original draft and provides no equivalence guarantee. “Risk” requires a separate argument or a change.
 
 | # | Code | Departure | Effect |
 |---|---|---|---|

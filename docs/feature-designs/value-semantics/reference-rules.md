@@ -8,7 +8,7 @@ Date: 2026-12-21.
 
 1. For references, locks, arrows and frees, `path-model.md` applies. Where this document says something else, it is out of date.
 2. The rules about types and syntax still apply. They are the ones with `checker type` in their examples.
-3. Section 5 describes the old checker. Its last version is `src/checker.ts` at commit `afbfd51`.
+3. Section 5 describes the old checker. Its last version is `src/checker.ts` at commit `afbfd51` of [pull request 77](https://github.com/mario-nowak/matcha/pull/77).
 4. The verdicts of all examples are up to date. Where an example is accepted now, the text around it still explains the old rejection.
 
 This document states Matcha's reference rules as they applied on 2026-12-21. It has two audiences:
@@ -2643,7 +2643,7 @@ Some rules are checked by the type pass, before the reference checker runs. They
 
 ## 5. How the checker works
 
-**Out of date.** This section describes the old checker, `checkProgram()` in `experiments/reference-checker/src/checker.ts` at commit `afbfd51`. The new checker follows [path-model.md](path-model.md).
+**Out of date.** This section describes the old checker, `checkProgram()` in `experiments/reference-checker/src/checker.ts` at commit `afbfd51` of [pull request 77](https://github.com/mario-nowak/matcha/pull/77). The new checker follows [path-model.md](path-model.md).
 
 ### 5.1 Internal names for places
 

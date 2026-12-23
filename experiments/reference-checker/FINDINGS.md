@@ -605,7 +605,7 @@ The new checker rejects these programs. The old checker accepted all four, and e
 
 ## The old checker is replaced (2026-12-22)
 
-The checker for `path-model.md` replaced the old one, which followed the rules in `RULES.md`. The last version of the old checker is `src/checker.ts` at commit `afbfd51`. Slices and rules above this section describe the old one.
+The checker for `path-model.md` replaced the old one, which followed the rules in `RULES.md`. The last version of the old checker is `src/checker.ts` at commit `afbfd51` of [pull request 77](https://github.com/mario-nowak/matcha/pull/77). Slices and rules above this section describe the old one.
 
 1. **The old tests ran through both checkers.** They hold 384 programs. 377 of them got the same verdict.
 2. **Six safe programs are accepted now.** Three of them write to another field, or use a holder, while a borrow through that holder is in use. The other three use cells of an arena.
