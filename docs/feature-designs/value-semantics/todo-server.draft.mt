@@ -1,7 +1,7 @@
 // DRAFT from 2026-12-15. This file does not compile. It is a new program, written to test the model in
-// `learning-matcha-systems.draft.mt` on a server. There is no original to port.
+// `learning-matcha-systems.draft.mt` (now in mario-brain) on a server. There is no original to port.
 // Open point 20.1 was decided for automatic frees of memory on 2026-12-16. This file keeps the explicit frees
-// as a record of the option that was not chosen. The current version is `todo-server.automatic-frees.draft.mt`.
+// as a record of the option that was not chosen. The automatic-frees version, `todo-server.automatic-frees.draft.mt`, moved to mario-brain on 2026-12-21. Since 2026-12-20 explicit frees are decided (open point 20.1 in `open-points.draft.mt`), so this file is current again.
 //
 // A small HTTP server for todos, stored in a database:
 //     GET    /todos                 lists all todos
@@ -36,7 +36,7 @@
 //    would keep every finished task. That is the job of the library, as in Trio or Zig's `Io.Group`.
 // 3. `try` everywhere, as in the other ports. Writing a response has a `try` on almost every line.
 // 4. Explicit frees: each handler frees its query result, and `serveConnection` frees its buffers.
-//    See `todo-server.automatic-frees.draft.mt` for the same program with automatic frees.
+//    The same program with automatic frees is in mario-brain.
 // 5. Routes are matched by hand. A router table would need stored closures that get the request as a parameter.
 
 

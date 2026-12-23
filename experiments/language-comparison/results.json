@@ -1,0 +1,334 @@
+{
+  "01-write-while-reading": {
+    "check.mt": {
+      "accepted": false,
+      "message": "L2 stable reader: 'total' is written, but a read reference to 'total' is still in use"
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "5"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0506]: cannot assign to `total` because it is borrowed",
+      "line": 4,
+      "errorCount": 1
+    }
+  },
+  "02-write-after-reading": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "1 5"
+    },
+    "rust.rs": {
+      "accepted": true,
+      "output": "1 5"
+    }
+  },
+  "03-reference-to-one-field": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "3 5"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0506]: cannot assign to `depot.total` because it is borrowed",
+      "line": 10,
+      "errorCount": 1
+    },
+    "rust-fixed.rs": {
+      "accepted": true,
+      "output": "3 5"
+    }
+  },
+  "04-lending-on": {
+    "check.mt": {
+      "accepted": false,
+      "message": "L1 exclusive writer: 'first.*' is written, but a write reference to 'first.*' is still in use"
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "3"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0506]: cannot assign to `*first` because it is borrowed",
+      "line": 5,
+      "errorCount": 1
+    }
+  },
+  "05-new-target": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "1 2 5"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0506]: cannot assign to `a` because it is borrowed",
+      "line": 9,
+      "errorCount": 1
+    },
+    "rust-fixed.rs": {
+      "accepted": true,
+      "output": "1 2 5"
+    }
+  },
+  "06-one-of-two": {
+    "check.mt": {
+      "accepted": false,
+      "message": "L2 stable reader: 'b' is written, but a read reference to 'b' is still in use"
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "1 5"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0506]: cannot assign to `b` because it is borrowed",
+      "line": 9,
+      "errorCount": 1
+    }
+  },
+  "07-growing-list": {
+    "check.mt": {
+      "accepted": false,
+      "message": "L2 stable reader: 'numbers._' is written, but a read reference to 'numbers._' is still in use"
+    },
+    "mojo.mojo": {
+      "accepted": false,
+      "message": "error: use of invalidated interior reference 'numbers[\"element\"]'",
+      "line": 5
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0502]: cannot borrow `numbers` as mutable because it is also borrowed as immutable",
+      "line": 4,
+      "errorCount": 1
+    }
+  },
+  "08-storing-a-reference": {
+    "check-fixed.mt": {
+      "accepted": true
+    },
+    "check.mt": {
+      "accepted": false,
+      "message": "L6 honest signature: a reference may point into 'value.*' after the call, which the signature does not say"
+    },
+    "mojo-fixed.mojo": {
+      "accepted": true,
+      "output": "2"
+    },
+    "mojo.mojo": {
+      "accepted": false,
+      "message": "error: invalid call to '__init__': lacking evidence to prove correctness",
+      "line": 8
+    },
+    "rust-fixed.rs": {
+      "accepted": true,
+      "output": "2"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error: lifetime may not live long enough",
+      "line": 4,
+      "errorCount": 0
+    }
+  },
+  "09-reader-behind-a-writer": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "5"
+    },
+    "rust.rs": {
+      "accepted": true,
+      "output": "5"
+    }
+  },
+  "10-two-places-in-an-arena": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "2 5"
+    },
+    "rust.rs": {
+      "accepted": true,
+      "output": "2 5"
+    }
+  },
+  "11-freeing-an-arena": {
+    "check.mt": {
+      "accepted": false,
+      "message": "L2 stable reader: 'arena1' is written, but a read reference to 'arena1.^hidden.#1:int' is still in use"
+    },
+    "mojo.mojo": {
+      "accepted": false,
+      "message": "error: use of uninitialized value 'arena'",
+      "line": 10
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0505]: cannot move out of `arena` because it is borrowed",
+      "line": 6,
+      "errorCount": 1
+    }
+  },
+  "12-reference-inside-a-new-place": {
+    "check.mt": {
+      "accepted": false,
+      "message": "L2 stable reader: 'a' is written, but a read reference to 'a' is still in use"
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "5 5"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0506]: cannot assign to `a` because it is borrowed",
+      "line": 13,
+      "errorCount": 1
+    }
+  },
+  "13-every-node-in-a-list": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "1 3"
+    },
+    "rust-fixed.rs": {
+      "accepted": true,
+      "output": "2\n1 3"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0506]: cannot assign to `fresh` because it is borrowed",
+      "line": 17,
+      "errorCount": 1
+    }
+  },
+  "14-only-this-node": {
+    "check.mt": {
+      "accepted": false,
+      "message": "L2 stable reader: 'fresh' is written, but a read reference to 'fresh' is still in use"
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "1 3"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0506]: cannot assign to `fresh` because it is borrowed",
+      "line": 21,
+      "errorCount": 1
+    }
+  },
+  "15-one-side-of-a-tree": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "1"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0506]: cannot assign to `pair.left` because it is borrowed",
+      "line": 18,
+      "errorCount": 1
+    },
+    "rust-fixed.rs": {
+      "accepted": true,
+      "output": "1 1"
+    }
+  },
+  "16-an-error-in-the-middle": {
+    "check-fixed.mt": {
+      "accepted": true
+    },
+    "check.mt": {
+      "accepted": false,
+      "message": "L7 nothing forgotten: the Box<int> in 'box' may still have to be freed or closed, but it ends here"
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "7"
+    },
+    "rust.rs": {
+      "accepted": true,
+      "output": "7"
+    }
+  },
+  "1-json-parser": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "Milk"
+    },
+    "rust.rs": {
+      "accepted": true,
+      "output": "Ok(Some(\"Milk\")) true"
+    }
+  },
+  "2-syntax-tree": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "2 2 1"
+    },
+    "rust.rs": {
+      "accepted": true,
+      "output": "2 2 1 f"
+    }
+  },
+  "3-type-checker": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "int 1 8"
+    },
+    "rust.rs": {
+      "accepted": true,
+      "output": "int 8 1 8"
+    }
+  },
+  "4-cache": {
+    "check.mt": {
+      "accepted": true
+    },
+    "mojo.mojo": {
+      "accepted": true,
+      "output": "2 0"
+    },
+    "rust-fixed.rs": {
+      "accepted": true,
+      "output": "2 1"
+    },
+    "rust.rs": {
+      "accepted": false,
+      "message": "error[E0502]: cannot borrow `self.entries` as immutable because it is also borrowed as mutable",
+      "line": 25,
+      "errorCount": 5
+    }
+  }
+}

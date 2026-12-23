@@ -1,0 +1,11 @@
+explicit frees;
+item Tree = moving union { Leaf: int, Branch: Box<Fork> };
+item Fork = moving structure { left: Tree; right: Tree; };
+item rightOf(fork: *Fork): *Tree -> fork.*.right = { return *fork.*.right; };
+item countLeaves(tree: *Tree): int = { match tree.* { Leaf(l) => { return 1; } Branch(b) => { return countLeaves(*b.*.*.left) + countLeaves(*b.*.*.right); } } return 0; };
+var pair = Fork { left = Tree.Leaf(1), right = Tree.Leaf(2) };
+val right = rightOf(*pair);
+val old = replace(&pair.left, Tree.Leaf(0));
+free(old);
+val count = countLeaves(right);
+free(pair);

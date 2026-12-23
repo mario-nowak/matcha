@@ -5,7 +5,7 @@ llm: claude-opus-5.5
 
 # Value semantics decision record
 
-This record lists the decisions behind [proposal.md](proposal.md), with the alternatives that were considered and the reasons for each choice. Most decisions come from a design discussion on 2026-10-13. Each entry has the decision, the alternatives, and the reasons.
+This record lists the decisions behind `proposal.md`, which now lives in mario-brain (`01-projects/02-software/01-matcha/value-semantics-history/`), with the alternatives that were considered and the reasons for each choice. Most decisions come from a design discussion on 2026-10-13. Each entry has the decision, the alternatives, and the reasons.
 
 ## D1. Value semantics instead of reference semantics
 
@@ -203,6 +203,14 @@ The `pickware-business-platform` server code (NestJS, TypeORM) was checked again
 3. Stale IDs: an index into an array is a reference without memory danger, but it can refer to the wrong element after a removal. Opaque ID types help, and generational IDs need generics.
 4. Changing a type between value and identity changes the meaning of every assignment of that type, and the compiler cannot flag it.
 5. A shorthand receiver `&self` without the type.
+
+## The current rules
+
+The reference rules as they apply now are in `reference-rules.md`.
+
+## Open points of the systems design
+
+The open points 20.1 to 20.23 of the systems design, including the decisions on frees (20.1) and arenas (20.2), are in `open-points.draft.mt`. They were moved there on 2026-12-21 from section 20 of `learning-matcha-systems.draft.mt`, word for word. That draft now lives in mario-brain as history. Some points refer to its sections. The current design is `learning-matcha-systems-draft2.mt`.
 
 ## Sources
 

@@ -1,0 +1,572 @@
+{
+ "01": [
+  [
+   "home",
+   "mt",
+   12,
+   "home = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "home",
+   "rs",
+   13,
+   "home = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "shop",
+   "mt",
+   12,
+   "shop = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 12: 'shop' is written while the read reference 'nearest' into it is still in use"
+  ],
+  [
+   "shop",
+   "rs",
+   13,
+   "shop = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `shop` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/01-shop.rs:13:5"
+  ],
+  [
+   "park",
+   "mt",
+   12,
+   "park = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 12: 'park' is written while the read reference 'nearest' into it is still in use"
+  ],
+  [
+   "park",
+   "rs",
+   13,
+   "park = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `park` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/01-park.rs:13:5"
+  ]
+ ],
+ "02": [
+  [
+   "road",
+   "mt",
+   12,
+   "road = Line { start = Point { x = 1, y = 1 }, end = Point { x = 2, y = 2 } };",
+   "checker: rejected by R8 at line 12: 'road' is written while the read reference 'target' into it is still in use"
+  ],
+  [
+   "road",
+   "rs",
+   12,
+   "road = Line { start: Point { x: 1, y: 1 }, end: Point { x: 2, y: 2 } };",
+   "rustc: error[E0506]: cannot assign to `road` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/02-road.rs:12:5"
+  ],
+  [
+   "road.start",
+   "mt",
+   12,
+   "road.start = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "road.start",
+   "rs",
+   12,
+   "road.start = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `road.start` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/02-road-start.rs:12:5"
+  ],
+  [
+   "road.end",
+   "mt",
+   12,
+   "road.end = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 12: 'road.end' is written while the read reference 'target' into it is still in use"
+  ],
+  [
+   "road.end",
+   "rs",
+   12,
+   "road.end = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `road.end` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/02-road-end.rs:12:5"
+  ],
+  [
+   "origin",
+   "mt",
+   12,
+   "origin = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 12: 'origin' is written while the read reference 'target' into it is still in use"
+  ],
+  [
+   "origin",
+   "rs",
+   12,
+   "origin = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `origin` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/02-origin.rs:12:5"
+  ]
+ ],
+ "03": [
+  [
+   "stops",
+   "mt",
+   13,
+   "append(stops, Point { x = 9, y = 9 });",
+   "checker: rejected by R8 at line 13: 'stops' is written while the read reference 'bounds.first' into it is still in use"
+  ],
+  [
+   "stops",
+   "rs",
+   12,
+   "stops.push(Point { x: 9, y: 9 });",
+   "rustc: error[E0502]: cannot borrow `stops` as mutable because it is also borrowed as immutable --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/03-stops.rs:12:5"
+  ],
+  [
+   "origin",
+   "mt",
+   13,
+   "origin = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "origin",
+   "rs",
+   12,
+   "origin = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `origin` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/03-origin.rs:12:5"
+  ]
+ ],
+ "04": [
+  [
+   "samples",
+   "mt",
+   18,
+   "append(samples, Point { x = 9, y = 9 });",
+   "checker: rejected by R8 at line 18: 'samples' is written while the read reference 'view' into it is still in use"
+  ],
+  [
+   "samples",
+   "rs",
+   17,
+   "samples.push(Point { x: 9, y: 9 });",
+   "rustc: error[E0502]: cannot borrow `samples` as mutable because it is also borrowed as immutable --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/04-samples.rs:17:5"
+  ],
+  [
+   "archive",
+   "mt",
+   18,
+   "append(archive, Point { x = 9, y = 9 });",
+   "checker: accepted"
+  ],
+  [
+   "archive",
+   "rs",
+   17,
+   "archive.push(Point { x: 9, y: 9 });",
+   "rustc: accepted"
+  ]
+ ],
+ "05": [
+  [
+   "ball",
+   "mt",
+   10,
+   "ball = Body { position = Point { x = 1, y = 1 }, velocity = Point { x = 1, y = 1 } };",
+   "checker: rejected by R8 at line 10: 'ball' is written while the read reference 'mover.step' into it is still in use"
+  ],
+  [
+   "ball",
+   "rs",
+   13,
+   "ball = Body { position: Point { x: 1, y: 1 }, velocity: Point { x: 1, y: 1 } };",
+   "rustc: error[E0506]: cannot assign to `ball` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/05-ball.rs:13:5"
+  ],
+  [
+   "ball.position",
+   "mt",
+   10,
+   "ball.position = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "ball.position",
+   "rs",
+   13,
+   "ball.position = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `ball.position` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/05-ball-position.rs:13:5"
+  ],
+  [
+   "ball.velocity",
+   "mt",
+   10,
+   "ball.velocity = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 10: 'ball.velocity' is written while the read reference 'mover.step' into it is still in use"
+  ],
+  [
+   "ball.velocity",
+   "rs",
+   13,
+   "ball.velocity = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `ball.velocity` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/05-ball-velocity.rs:13:5"
+  ]
+ ],
+ "06": [
+  [
+   "ball.position",
+   "mt",
+   11,
+   "ball.position = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "ball.position",
+   "rs",
+   13,
+   "ball.position = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "ball.velocity",
+   "mt",
+   11,
+   "ball.velocity = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 11: 'ball.velocity' is written while the read reference 'mover.step' into it is still in use"
+  ],
+  [
+   "ball.velocity",
+   "rs",
+   13,
+   "ball.velocity = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `ball.velocity` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/06-ball-velocity.rs:13:5"
+  ],
+  [
+   "puck.position",
+   "mt",
+   11,
+   "puck.position = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "puck.position",
+   "rs",
+   13,
+   "puck.position = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `puck.position` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/06-puck-position.rs:13:5"
+  ],
+  [
+   "puck.velocity",
+   "mt",
+   11,
+   "puck.velocity = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 11: 'puck.velocity' is written while the read reference 'mover.step' into it is still in use"
+  ],
+  [
+   "puck.velocity",
+   "rs",
+   13,
+   "puck.velocity = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `puck.velocity` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/06-puck-velocity.rs:13:5"
+  ]
+ ],
+ "07": [
+  [
+   "left",
+   "mt",
+   15,
+   "left = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 15: 'left' is written while the read reference 'picked' into it is still in use"
+  ],
+  [
+   "left",
+   "rs",
+   18,
+   "left = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `left` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/07-left.rs:18:5"
+  ],
+  [
+   "middle",
+   "mt",
+   15,
+   "middle = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 15: 'middle' is written while the read reference 'picked' into it is still in use"
+  ],
+  [
+   "middle",
+   "rs",
+   18,
+   "middle = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `middle` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/07-middle.rs:18:5"
+  ],
+  [
+   "right",
+   "mt",
+   15,
+   "right = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 15: 'right' is written while the read reference 'picked' into it is still in use"
+  ],
+  [
+   "right",
+   "rs",
+   18,
+   "right = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `right` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/07-right.rs:18:5"
+  ],
+  [
+   "chosen",
+   "mt",
+   15,
+   "chosen = Selection { target = *left };",
+   "checker: accepted"
+  ],
+  [
+   "chosen",
+   "rs",
+   18,
+   "chosen = Selection { target: &left };",
+   "rustc: accepted"
+  ]
+ ],
+ "08": [
+  [
+   "home",
+   "mt",
+   15,
+   "home = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 15: 'home' is written while the read reference 'newest' into it is still in use"
+  ],
+  [
+   "home",
+   "rs",
+   17,
+   "home = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `home` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/08-home.rs:17:5"
+  ],
+  [
+   "office",
+   "mt",
+   15,
+   "office = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 15: 'office' is written while the read reference 'newest' into it is still in use"
+  ],
+  [
+   "office",
+   "rs",
+   17,
+   "office = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `office` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/08-office.rs:17:5"
+  ],
+  [
+   "cafe",
+   "mt",
+   15,
+   "cafe = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "cafe",
+   "rs",
+   17,
+   "cafe = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "visited",
+   "mt",
+   15,
+   "append(visited, *home);",
+   "checker: accepted"
+  ],
+  [
+   "visited",
+   "rs",
+   17,
+   "visited.push(&home);",
+   "rustc: accepted"
+  ]
+ ],
+ "09": [
+  [
+   "start",
+   "mt",
+   13,
+   "start = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "start",
+   "rs",
+   21,
+   "start = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "end.* (the cell from the first create)",
+   "mt",
+   13,
+   "end.* = Point { x = 9, y = 9 };",
+   "checker: accepted"
+  ],
+  [
+   "end.* (the cell from the first create)",
+   "rs",
+   21,
+   "*end = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "path",
+   "mt",
+   13,
+   "path = Segment { from = *start, to = *start };",
+   "checker: accepted"
+  ],
+  [
+   "path",
+   "rs",
+   21,
+   "path = Segment { from: &start, to: &start };",
+   "rustc: accepted"
+  ],
+  [
+   "pool",
+   "mt",
+   13,
+   "pool = Arena();",
+   "checker: rejected by R9 at line 13: 'pool' is used while the write reference 'middle' into it is still in use"
+  ],
+  [
+   "pool",
+   "rs",
+   21,
+   "pool = Arena { cells: RefCell::new(Vec::new()) };",
+   "rustc: error[E0506]: cannot assign to `pool` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/09-pool.rs:21:5"
+  ]
+ ],
+ "10": [
+  [
+   "home",
+   "mt",
+   11,
+   "home = Point { x = 9, y = 9 };",
+   "checker: rejected by R9 at line 11: 'home' is used while the write reference 'pool.#refs' into it is still in use"
+  ],
+  [
+   "home",
+   "rs",
+   21,
+   "home = Point { x: 9, y: 9 };",
+   "rustc: accepted"
+  ],
+  [
+   "shop",
+   "mt",
+   11,
+   "shop = Point { x = 9, y = 9 };",
+   "checker: rejected by R9 at line 11: 'shop' is used while the write reference 'pool.#refs' into it is still in use"
+  ],
+  [
+   "shop",
+   "rs",
+   21,
+   "shop = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `shop` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/10-shop.rs:21:5"
+  ],
+  [
+   "pool",
+   "mt",
+   11,
+   "pool = Arena();",
+   "checker: rejected by R8 at line 11: 'pool' is written while the read reference 'second' into it is still in use"
+  ],
+  [
+   "pool",
+   "rs",
+   21,
+   "pool = Arena { cells: RefCell::new(Vec::new()) };",
+   "rustc: error[E0506]: cannot assign to `pool` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/10-pool.rs:21:5"
+  ]
+ ],
+ "11": [
+  [
+   "home",
+   "mt",
+   17,
+   "home = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 17: 'home' is written while the read reference 'anchor' into it is still in use"
+  ],
+  [
+   "home",
+   "rs",
+   16,
+   "home = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `home` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/11-home.rs:16:5"
+  ],
+  [
+   "park",
+   "mt",
+   17,
+   "park = Point { x = 9, y = 9 };",
+   "checker: rejected by R8 at line 17: 'park' is written while the read reference 'anchor' into it is still in use"
+  ],
+  [
+   "park",
+   "rs",
+   16,
+   "park = Point { x: 9, y: 9 };",
+   "rustc: error[E0506]: cannot assign to `park` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/11-park.rs:16:5"
+  ],
+  [
+   "marker",
+   "mt",
+   17,
+   "marker = Shape.Circle(9);",
+   "checker: accepted"
+  ],
+  [
+   "marker",
+   "rs",
+   16,
+   "marker = Shape::Circle(9);",
+   "rustc: accepted"
+  ]
+ ],
+ "12": [
+  [
+   "sensor",
+   "mt",
+   21,
+   "sensor = Reading.Exact(9);",
+   "checker: rejected by R8 at line 21: 'sensor' is written while the read reference 'low' into it is still in use"
+  ],
+  [
+   "sensor",
+   "rs",
+   16,
+   "sensor = Reading::Exact(9);",
+   "rustc: error[E0506]: cannot assign to `sensor` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/12-sensor.rs:16:5"
+  ],
+  [
+   "minimum",
+   "mt",
+   21,
+   "minimum = 9;",
+   "checker: rejected by R8 at line 21: 'minimum' is written while the read reference 'low' into it is still in use"
+  ],
+  [
+   "minimum",
+   "rs",
+   16,
+   "minimum = 9;",
+   "rustc: error[E0506]: cannot assign to `minimum` because it is borrowed --> /private/tmp/claude-501/s/087276385691/scratchpad/readability/probes/12-minimum.rs:16:5"
+  ],
+  [
+   "backup",
+   "mt",
+   21,
+   "backup = 9;",
+   "checker: accepted"
+  ],
+  [
+   "backup",
+   "rs",
+   16,
+   "backup = 9;",
+   "rustc: accepted"
+  ]
+ ]
+}

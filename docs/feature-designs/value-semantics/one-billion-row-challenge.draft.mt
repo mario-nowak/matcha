@@ -1,8 +1,8 @@
 // DRAFT from 2026-12-15. This file does not compile. It is a paper port of
-// `matcha-compiler/examples/one-billion-row-challenge` to the model in `learning-matcha-systems.draft.mt`.
+// `matcha-compiler/examples/one-billion-row-challenge` to the model in `learning-matcha-systems.draft.mt` (now in mario-brain).
 // The modules of the example are sections of this one file. The program does the same work in the same order.
 // Open point 20.1 was decided for automatic frees of memory on 2026-12-16. This file keeps the explicit frees
-// as a record of the option that was not chosen. The current version is `one-billion-row-challenge.automatic-frees.draft.mt`.
+// as a record of the option that was not chosen. The automatic-frees version, `one-billion-row-challenge.automatic-frees.draft.mt`, moved to mario-brain on 2026-12-21. Since 2026-12-20 explicit frees are decided (open point 20.1 in `open-points.draft.mt`), so this file is current again.
 //
 // What the port shows:
 //
