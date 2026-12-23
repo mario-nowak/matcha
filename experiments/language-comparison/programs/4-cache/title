@@ -1,0 +1,1 @@
+A cache that returns a writable entry, and evicts old ones

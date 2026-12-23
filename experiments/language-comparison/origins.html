@@ -1,0 +1,2410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twenty programs with Matcha origins</title>
+<meta name="claude:search" content="A side-by-side comparison of the programming languages Matcha, Rust and Mojo. Matcha appears twice: with arrows, and with a proposed notation called origins. It shows sixteen short snippets and four larger programs about references, arenas and memory, with the notation for memory highlighted and the verdict of each compiler. Readers scan a table of verdicts and open the code. White page with a cobalt title strip and code panels.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#10131f,#e9ecf7);--soft:light-dark(#525a70,#a4adc6);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d5dcf2,#2a3352);--blue:#1240e0;--link:light-dark(#1240e0,#8fa8ff);--mark:light-dark(#ffe27a,#6b5200);--markink:light-dark(#2b2100,#ffeeb0);--good:light-dark(#dfe7ff,#1d2a55);--goodink:light-dark(#0f2fa8,#bccbff);--strict:light-dark(#ffe1cc,#5a2a08);--strictink:light-dark(#8a3500,#ffcfae);--miss:light-dark(#ffd6e0,#5c1230);--missink:light-dark(#98062f,#ffc0d1);--wait:light-dark(#e6e6ea,#33374a);--waitink:light-dark(#41454f,#d3d6e3)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0;text-wrap:balance}
+a{color:var(--link)}
+.band{padding:clamp(26px,4vw,52px) max(4vw,16px)}
+.band>*{max-width:1400px;margin-inline:auto}
+.top{background:var(--blue);color:#fff}
+.top h1{font-size:clamp(30px,4.6vw,48px)}
+.top p{max-width:1400px;margin-top:14px;font-size:17px}
+.top p span{display:block;max-width:68ch}
+.zone{background:var(--zone)}
+h2{font-size:clamp(24px,3vw,34px)}
+.lead{max-width:1400px}.lead span{display:block;max-width:68ch}
+.two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:7px 8px 7px 0;border-bottom:1px solid var(--line);font-weight:400}
+thead th{font-weight:600}
+tbody th a{color:inherit;text-decoration-color:var(--line);text-underline-offset:3px}
+tbody th a:hover{text-decoration-color:currentColor}
+td{width:19%}
+.split th{padding-top:20px;font-weight:600}
+b.good,b.strict,b.miss,b.wait{display:inline-block;padding:2px 8px;border-radius:4px;font:600 13px/1.4 Inter,sans-serif}
+.good{background:var(--good);color:var(--goodink)}.strict{background:var(--strict);color:var(--strictink)}.miss{background:var(--miss);color:var(--missink)}.wait{background:var(--wait);color:var(--waitink)}
+dl{margin:18px 0 0;font-size:15px;display:grid;gap:8px}dl div{display:flex;gap:10px;align-items:baseline}dt{flex:none}dd{margin:0;color:var(--soft)}
+.bars h3{font-size:17px;margin:22px 0 8px}.bars h3 a{color:inherit;text-decoration-color:var(--line)}
+.bars p{display:flex;align-items:center;gap:10px;margin:5px 0;font-size:15px}
+.bars span{width:62px;flex:none}.bars i{height:16px;background:var(--mark);min-width:3px}.bars b{font-weight:600;font-variant-numeric:tabular-nums}
+.find{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,44px);margin-top:26px}
+.find h3{font-size:20px;margin-bottom:8px}.find p{margin:0}
+article{padding:34px 0;border-top:1px solid var(--line)}
+article:first-of-type{margin-top:26px}
+article header{max-width:78ch;margin-bottom:16px}
+article h3{font-size:clamp(20px,2.4vw,26px)}
+article header p{margin:10px 0 0}
+.best{color:var(--soft)}.best strong{color:var(--ink)}
+.codes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.codes section{background:var(--zone);border-radius:6px;overflow:hidden}
+.zone .codes section{background:var(--bg)}
+h4{margin:0;padding:11px 14px;font:600 15px/1.5 Inter,sans-serif;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.planned{font:400 13px/1.4 Inter,sans-serif;color:var(--soft)}
+pre{margin:0;padding:4px 14px 14px;font:13px/1.6 "JetBrains Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre,code{font-variant-ligatures:none}
+.signatures{border:2px solid var(--blue);border-radius:6px;margin-bottom:14px;display:grid;grid-template-columns:88px minmax(0,1fr);padding-bottom:6px}
+.signatures h4{grid-column:1/-1}.signatures p{margin:0;padding:7px 0 7px 14px;font-weight:600;font-size:15px}.signatures pre{padding:8px 14px;font-size:14px}
+mark{-webkit-box-decoration-break:clone;box-decoration-break:clone}
+article code{font-family:"JetBrains Mono",ui-monospace,monospace}
+p code{font-size:.9em;overflow-wrap:anywhere}
+pre i{font-style:normal;color:var(--soft)}
+mark{background:var(--mark);color:var(--markink);border-radius:3px;padding:1px 2px;margin:0 -2px}
+.message{margin:0;padding:10px 14px;border-top:1px solid var(--line);font-size:13.5px;color:var(--soft);overflow-wrap:anywhere}
+:focus-visible{outline:3px solid var(--link);outline-offset:2px}
+@media(max-width:1080px){.codes{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:10px}.codes section{flex:0 0 min(88%,620px);scroll-snap-align:start}}
+@media(max-width:820px){.two,.find{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.signatures{grid-template-columns:minmax(0,1fr)}.signatures p{padding-bottom:0}table{font-size:13px}td{width:21%}b.good,b.strict,b.miss,b.wait{padding:2px 5px;font-size:13px}th,td{padding-right:5px}}
+.band>*,.top p,.lead{max-width:1760px}
+b.predicted{background:none;box-shadow:inset 0 0 0 1.5px currentColor}
+.rules{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start;margin-top:22px}
+.rules ul{margin:0;padding-left:20px;display:grid;gap:10px;max-width:68ch}.rules pre{background:var(--bg);border-radius:6px;padding:14px}
+.rules code{font-family:"JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.codes{grid-template-columns:repeat(4,minmax(0,1fr))}
+td{width:16%}
+@media(max-width:1640px){.codes{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:10px}.codes section{flex:0 0 min(88%,560px);scroll-snap-align:start}}
+@media(max-width:820px){.rules{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){td{width:17%}table{font-size:12.5px}b.good,b.strict,b.miss,b.wait{padding:2px 3px;font-size:12px}}
+</style>
+</head>
+<body>
+<div class="band top">
+<h1>Twenty programs about memory, with a second notation for Matcha</h1>
+<p><span>Twenty examples in three languages. Every Rust and Mojo version went through the real compiler, and Matcha through the prototype checker. The column “Origins” is a proposal that no checker knows yet, so its verdicts are predictions. Yellow marks the notation that is only there for memory.</span></p>
+</div>
+<div class="band">
+<div class="two">
+<div>
+<h2>What each compiler says</h2>
+<table>
+<thead><tr><th>Example</th><th>Matcha</th><th>Origins</th><th>Rust</th><th>Mojo</th></tr></thead>
+<tbody>
+<tr><th scope="row"><a href="#01-write-while-reading">Writing while a reader is still in use</a></th><td><b class="good">Caught</b></td><td><b class="good predicted">Caught</b></td><td><b class="good">Caught</b></td><td><b class="miss">Lets it through</b></td></tr>
+<tr><th scope="row"><a href="#02-write-after-reading">Writing after the last read</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="good">Works</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#03-reference-to-one-field">A function returns a reference to one field</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#04-lending-on">Lending a write reference on</a></th><td><b class="good">Caught</b></td><td><b class="good predicted">Caught</b></td><td><b class="good">Caught</b></td><td><b class="miss">Lets it through</b></td></tr>
+<tr><th scope="row"><a href="#05-new-target">A reference gets a new target</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#06-one-of-two">The result may be one of two arguments</a></th><td><b class="good">Caught</b></td><td><b class="good predicted">Caught</b></td><td><b class="good">Caught</b></td><td><b class="miss">Lets it through</b></td></tr>
+<tr><th scope="row"><a href="#07-growing-list">A list grows while an element is in use</a></th><td><b class="good">Caught</b></td><td><b class="good predicted">Caught</b></td><td><b class="good">Caught</b></td><td><b class="good">Caught</b></td></tr>
+<tr><th scope="row"><a href="#08-storing-a-reference">A function stores a reference and does not say so</a></th><td><b class="good">Caught</b></td><td><b class="good predicted">Caught</b></td><td><b class="good">Caught</b></td><td><b class="good">Caught</b></td></tr>
+<tr><th scope="row"><a href="#09-reader-behind-a-writer">A parser moves on while an earlier token is in use</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="good">Works</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#10-two-places-in-an-arena">Two values in one arena</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="good">Works</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#11-freeing-an-arena">Freeing an arena too early</a></th><td><b class="good">Caught</b></td><td><b class="good predicted">Caught</b></td><td><b class="good">Caught</b></td><td><b class="good">Caught</b></td></tr>
+<tr><th scope="row"><a href="#12-reference-inside-a-new-place">A new place in an arena keeps a reference</a></th><td><b class="good">Caught</b></td><td><b class="good predicted">Caught</b></td><td><b class="good">Caught</b></td><td><b class="miss">Lets it through</b></td></tr>
+<tr><th scope="row"><a href="#13-every-node-in-a-list">A function changes one field of every node</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#14-only-this-node">A function changes only one node</a></th><td><b class="wait">Not yet</b></td><td><b class="strict predicted">Rejected</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#15-one-side-of-a-tree">Changing the left side while the right one is in use</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#16-an-error-in-the-middle">An error after memory was allocated</a></th><td><b class="good">Caught</b></td><td><b class="good predicted">Caught</b></td><td><b class="good">Works</b></td><td><b class="good">Works</b></td></tr>
+<tr class="split"><th colspan="5">Larger programs</th></tr>
+<tr><th scope="row"><a href="#1-json-parser">A JSON parser whose texts point into the input</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="good">Works</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#2-syntax-tree">A syntax tree in an arena, with names that point into the source</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="good">Works</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#3-type-checker">A type checker that writes types into every node</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="good">Works</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#4-cache">A cache that returns a writable entry, and evicts old ones</a></th><td><b class="good">Works</b></td><td><b class="good predicted">Works</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
+</tbody>
+</table>
+<dl>
+<div><dt><b class="good">Works</b> <b class="good">Caught</b></dt><dd>A safe program is accepted, or a mistake is reported.</dd></div>
+<div><dt><b class="strict">Rejected</b></dt><dd>The program is safe, but the compiler refuses it.</dd></div>
+<div><dt><b class="miss">Lets it through</b></dt><dd>A value changes while someone still reads or writes it.</dd></div>
+<div><dt><b class="wait">Not yet</b></dt><dd>Meant to work, but not built.</dd></div>
+<div><dt><b class="good predicted">Works</b></dt><dd>An outline marks a prediction.</dd></div>
+</dl>
+</div>
+<div>
+<h2>How much notation the larger programs need</h2>
+<p>Characters of yellow notation in the version that compiles. Spaces do not count.</p>
+<div class="bars"><h3><a href="#1-json-parser">A JSON parser whose texts point into the input</a></h3><p><span>Matcha</span><i style="width:13.0%"></i><b>102</b></p><p><span>Origins</span><i style="width:29.8%"></i><b>234</b></p><p><span>Rust</span><i style="width:11.7%"></i><b>92</b></p><p><span>Mojo</span><i style="width:40.4%"></i><b>317</b></p></div><div class="bars"><h3><a href="#2-syntax-tree">A syntax tree in an arena, with names that point into the source</a></h3><p><span>Matcha</span><i style="width:33.8%"></i><b>265</b></p><p><span>Origins</span><i style="width:49.2%"></i><b>386</b></p><p><span>Rust</span><i style="width:19.9%"></i><b>156</b></p><p><span>Mojo</span><i style="width:72.0%"></i><b>565</b></p></div><div class="bars"><h3><a href="#3-type-checker">A type checker that writes types into every node</a></h3><p><span>Matcha</span><i style="width:16.7%"></i><b>131</b></p><p><span>Origins</span><i style="width:47.3%"></i><b>371</b></p><p><span>Rust</span><i style="width:19.1%"></i><b>150</b></p><p><span>Mojo</span><i style="width:65.0%"></i><b>510</b></p></div><div class="bars"><h3><a href="#4-cache">A cache that returns a writable entry, and evicts old ones</a></h3><p><span>Matcha</span><i style="width:2.3%"></i><b>18</b></p><p><span>Origins</span><i style="width:2.3%"></i><b>18</b></p><p><span>Rust</span><i style="width:0.0%"></i><b>0</b></p><p><span>Mojo</span><i style="width:3.2%"></i><b>25</b></p></div>
+</div>
+</div>
+</div>
+<div class="band zone">
+<h2>How to read the origins</h2>
+<div class="rules">
+<ul>
+<li><code>[names, types]</code> after a type or a function declares origins. An origin is a name for a set of places outside.</li>
+<li><code>-&gt;</code> says where a reference points: to an origin such as <code>names</code>, or to a place such as <code>stock.*.count</code>.</li>
+<li>The same origin twice means that both references may point to the same places. So <code>declare</code> shows that the scope may keep <code>name</code> and <code>type</code>.</li>
+<li>A signature leaves out the origins that the function does not hand on. A result without an origin refers to nothing outside.</li>
+<li>Inside a function, the places behind an origin can change from line to line. A new value replaces them, and a call that can write may add to them.</li>
+<li>There is no <code>new</code> for arenas. A result that belongs to an arena says <code>-&gt; arena.*</code>.</li>
+</ul>
+<pre><code>item Symbol<mark>[names, types]</mark> = structure {
+    name: text <mark>-&gt; names</mark>;
+    type: *Type <mark>-&gt; types</mark>;
+};
+item Scope<mark>[names, types]</mark> = moving structure {
+    symbols: List&lt;Symbol<mark>[names, types]</mark>&gt;;
+    depth: int;
+};
+
+item declare<mark>[names, types]</mark>(scope: &amp;Scope<mark>[names, types]</mark>, name: text <mark>-&gt; names</mark>, type: *Type <mark>-&gt; types</mark>): unit ! OutOfMemory
+
+item countOf(stock: &amp;Stock): &amp;int <mark>-&gt; stock.*.count</mark></code></pre>
+</div>
+</div>
+<div class="band">
+<h2>Larger programs</h2>
+<p class="lead"><span>Four programs of 40 to 130 lines. The Matcha code is what the language should look like. The checker saw a program with the same structure in the notation of the prototype. For the type checker, it accepts only a coarser signature today.</span></p>
+
+<article id="1-json-parser">
+<header><h3>A JSON parser whose texts point into the input</h3><p>A parser turns a text into a tree of values. The texts in the tree are not copied: they refer to the input. <code>readTitle</code> parses the input, looks up a title, frees the tree and returns the title, which still refers to the input.</p></header>
+<div class="signatures"><h4>One signature in all four</h4><p>Matcha</p><pre><code>item parseObject(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! JsonError</code></pre><p>Origins</p><pre><code>item parseObject<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): Json<mark>[source]</mark> ! JsonError</code></pre><p>Rust</p><pre><code>fn parse_object(&amp;mut self) -&gt; Result&lt;Json<mark>&lt;'t&gt;</mark>, JsonError&gt;</code></pre><p>Mojo</p><pre><code>def parse_object(mut self) raises JsonError -&gt; Json<mark>[Self.origin]</mark></code></pre></div>
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b><span class="planned">new notation</span></h4><pre><code>item Json = moving union {
+    Null,
+    Boolean: boolean,
+    Number: int,
+    Text: text,
+    List: List&lt;Json&gt;,
+    Object: List&lt;Member&gt;,
+};
+item Member = moving structure { key: text; value: Json; };
+item JsonError = error { Unexpected: int, OutOfMemory };
+
+item Parser = structure { input: text; position: int; allocator: Allocator; };
+
+item peek(self: *Parser): byte = match {
+    self.*.position &lt; self.*.input.length =&gt; self.*.input.bytes()[self.*.position],
+    else =&gt; 0,
+};
+
+item skip(self: &amp;Parser): unit = { self.*.position += 1; };
+
+item skipWhitespace(self: &amp;Parser): unit = {
+    while self.*.peek() == <i>' '</i> { self.*.skip(); }
+};
+
+item expect(self: &amp;Parser, character: byte): unit ! JsonError = {
+    if self.*.peek() != character { return .Unexpected(self.*.position); }
+    self.*.skip();
+};
+
+item parseText(self: &amp;Parser): text <mark>-&gt; self.*.input[_]</mark> ! JsonError = {
+    try self.*.expect(<i>'&quot;'</i>);
+    val start = self.*.position;
+    while self.*.peek() != <i>'&quot;'</i> {
+        if self.*.peek() == 0 { return .Unexpected(start); }
+        self.*.skip();
+    }
+    val end = self.*.position;
+    self.*.skip();
+    return self.*.input[start..end];
+};
+
+item parseNumber(self: &amp;Parser): Json ! JsonError = {
+    val start = self.*.position;
+    var number = 0;
+    while self.*.peek() &gt;= <i>'0'</i> and self.*.peek() &lt;= <i>'9'</i> {
+        number = number * 10 + (self.*.peek() - <i>'0'</i>);
+        self.*.skip();
+    }
+    if self.*.position == start { return .Unexpected(start); }
+    return Json.Number(number);
+};
+
+item parseList(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! JsonError = {
+    try self.*.expect(<i>'['</i>);
+    var values = List&lt;Json&gt;.empty(self.*.allocator);
+    errdefer free(^values);
+    while self.*.peek() != <i>']'</i> {
+        val value = try self.*.parseValue();
+        try values.append(^value);
+        self.*.skipWhitespace();
+        if self.*.peek() == <i>','</i> { self.*.skip(); }
+    }
+    self.*.skip();
+    return Json.List(values);
+};
+
+item parseObject(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! JsonError = {
+    try self.*.expect(<i>'{'</i>);
+    var members = List&lt;Member&gt;.empty(self.*.allocator);
+    errdefer free(^members);
+    self.*.skipWhitespace();
+    while self.*.peek() != <i>'}'</i> {
+        val key = try self.*.parseText();
+        self.*.skipWhitespace();
+        try self.*.expect(<i>':'</i>);
+        val value = try self.*.parseValue();
+        try members.append(^Member { key = key, value = value });
+        self.*.skipWhitespace();
+        if self.*.peek() == <i>','</i> { self.*.skip(); self.*.skipWhitespace(); }
+    }
+    self.*.skip();
+    return Json.Object(members);
+};
+
+item parseValue(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! JsonError = {
+    self.*.skipWhitespace();
+    return match self.*.peek() {
+        <i>'{'</i> =&gt; try self.*.parseObject(),
+        <i>'['</i> =&gt; try self.*.parseList(),
+        <i>'&quot;'</i> =&gt; Json.Text(try self.*.parseText()),
+        else =&gt; try self.*.parseNumber(),
+    };
+};
+
+item find(json: *Json, name: text): ?*Json <mark>-&gt; json.*</mark> = {
+    match json.* {
+        Object(members) =&gt; {
+            for member in members.*.items() {
+                if member.*.key == name { return *member.*.value; }
+            }
+        }
+        else =&gt; {}
+    }
+    return null;
+};
+
+<i>// The text points into the input, not into the tree. So it can stay after the tree is freed.</i>
+item getText(json: *Json): ?text <mark>-&gt; json.*.Text[_]</mark> = match json.* {
+    Text(content) =&gt; content.*,
+    else =&gt; null,
+};
+
+item readTitle(input: text, allocator: Allocator): ?text <mark>-&gt; input[_]</mark> ! JsonError = {
+    var parser = Parser { input = input, position = 0, allocator = allocator };
+    val json = try parser.parseValue();
+    defer free(^json);
+    val title = find(*json, <i>&quot;title&quot;</i>) orelse return null;
+    return getText(title);
+};</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b></h4><pre><code>item Json<mark>[source]</mark> = moving union {
+    Null,
+    Boolean: boolean,
+    Number: int,
+    Text: text <mark>-&gt; source</mark>,
+    List: List&lt;Json<mark>[source]</mark>&gt;,
+    Object: List&lt;Member<mark>[source]</mark>&gt;,
+};
+item Member<mark>[source]</mark> = moving structure { key: text <mark>-&gt; source</mark>; value: Json<mark>[source]</mark>; };
+item JsonError = error { Unexpected: int, OutOfMemory };
+
+item Parser<mark>[source]</mark> = structure { input: text <mark>-&gt; source</mark>; position: int; allocator: Allocator; };
+
+item peek(self: *Parser): byte = match {
+    self.*.position &lt; self.*.input.length =&gt; self.*.input.bytes()[self.*.position],
+    else =&gt; 0,
+};
+
+item skip(self: &amp;Parser): unit = { self.*.position += 1; };
+
+item skipWhitespace(self: &amp;Parser): unit = {
+    while self.*.peek() == <i>' '</i> { self.*.skip(); }
+};
+
+item expect(self: &amp;Parser, character: byte): unit ! JsonError = {
+    if self.*.peek() != character { return .Unexpected(self.*.position); }
+    self.*.skip();
+};
+
+item parseText<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): text <mark>-&gt; source</mark> ! JsonError = {
+    try self.*.expect(<i>'&quot;'</i>);
+    val start = self.*.position;
+    while self.*.peek() != <i>'&quot;'</i> {
+        if self.*.peek() == 0 { return .Unexpected(start); }
+        self.*.skip();
+    }
+    val end = self.*.position;
+    self.*.skip();
+    return self.*.input[start..end];
+};
+
+item parseNumber(self: &amp;Parser): Json ! JsonError = {
+    val start = self.*.position;
+    var number = 0;
+    while self.*.peek() &gt;= <i>'0'</i> and self.*.peek() &lt;= <i>'9'</i> {
+        number = number * 10 + (self.*.peek() - <i>'0'</i>);
+        self.*.skip();
+    }
+    if self.*.position == start { return .Unexpected(start); }
+    return Json.Number(number);
+};
+
+item parseList<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): Json<mark>[source]</mark> ! JsonError = {
+    try self.*.expect(<i>'['</i>);
+    var values = List&lt;Json&gt;.empty(self.*.allocator);
+    errdefer free(^values);
+    while self.*.peek() != <i>']'</i> {
+        val value = try self.*.parseValue();
+        try values.append(^value);
+        self.*.skipWhitespace();
+        if self.*.peek() == <i>','</i> { self.*.skip(); }
+    }
+    self.*.skip();
+    return Json.List(values);
+};
+
+item parseObject<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): Json<mark>[source]</mark> ! JsonError = {
+    try self.*.expect(<i>'{'</i>);
+    var members = List&lt;Member&gt;.empty(self.*.allocator);
+    errdefer free(^members);
+    self.*.skipWhitespace();
+    while self.*.peek() != <i>'}'</i> {
+        val key = try self.*.parseText();
+        self.*.skipWhitespace();
+        try self.*.expect(<i>':'</i>);
+        val value = try self.*.parseValue();
+        try members.append(^Member { key = key, value = value });
+        self.*.skipWhitespace();
+        if self.*.peek() == <i>','</i> { self.*.skip(); self.*.skipWhitespace(); }
+    }
+    self.*.skip();
+    return Json.Object(members);
+};
+
+item parseValue<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): Json<mark>[source]</mark> ! JsonError = {
+    self.*.skipWhitespace();
+    return match self.*.peek() {
+        <i>'{'</i> =&gt; try self.*.parseObject(),
+        <i>'['</i> =&gt; try self.*.parseList(),
+        <i>'&quot;'</i> =&gt; Json.Text(try self.*.parseText()),
+        else =&gt; try self.*.parseNumber(),
+    };
+};
+
+item find<mark>[source]</mark>(json: *Json<mark>[source]</mark>, name: text): ?*Json<mark>[source]</mark> <mark>-&gt; json.*</mark> = {
+    match json.* {
+        Object(members) =&gt; {
+            for member in members.*.items() {
+                if member.*.key == name { return *member.*.value; }
+            }
+        }
+        else =&gt; {}
+    }
+    return null;
+};
+
+item getText<mark>[source]</mark>(json: *Json<mark>[source]</mark>): ?text <mark>-&gt; source</mark> = match json.* {
+    Text(content) =&gt; content.*,
+    else =&gt; null,
+};
+
+item readTitle(input: text, allocator: Allocator): ?text <mark>-&gt; input[_]</mark> ! JsonError = {
+    var parser = Parser { input = input, position = 0, allocator = allocator };
+    val json = try parser.parseValue();
+    defer free(^json);
+    val title = find(*json, <i>&quot;title&quot;</i>) orelse return null;
+    return getText(title);
+};</code></pre><p class="message">The types name their source once. <code>getText</code> returns a text from <code>source</code>, so the tree can be freed. <code>parseNumber</code> returns a plain <code>Json</code>, because a number holds no text.</p></section>
+<section><h4>Rust <b class="good">Works</b></h4><pre><code>enum Json<mark>&lt;'t&gt;</mark> {
+    Number(i64),
+    Text(<mark>&amp;'t</mark> str),
+    List(Vec&lt;Json<mark>&lt;'t&gt;</mark>&gt;),
+    Object(Vec&lt;Member<mark>&lt;'t&gt;</mark>&gt;),
+}
+
+struct Member<mark>&lt;'t&gt;</mark> { key: <mark>&amp;'t</mark> str, value: Json<mark>&lt;'t&gt;</mark> }
+
+#[derive(Debug)]
+enum JsonError { Unexpected(usize) }
+
+struct Parser<mark>&lt;'t&gt;</mark> { input: <mark>&amp;'t</mark> str, position: usize }
+
+impl<mark>&lt;'t&gt;</mark> Parser<mark>&lt;'t&gt;</mark> {
+    fn peek(&amp;self) -&gt; u8 {
+        *self.input.as_bytes().get(self.position).unwrap_or(&amp;0)
+    }
+
+    fn skip(&amp;mut self) {
+        self.position += 1;
+    }
+
+    fn skip_whitespace(&amp;mut self) {
+        while self.peek() == <i>b' '</i> { self.skip(); }
+    }
+
+    fn expect(&amp;mut self, character: u8) -&gt; Result&lt;(), JsonError&gt; {
+        if self.peek() != character { return Err(JsonError::Unexpected(self.position)); }
+        self.skip();
+        Ok(())
+    }
+
+    fn parse_text(&amp;mut self) -&gt; Result&lt;<mark>&amp;'t</mark> str, JsonError&gt; {
+        self.expect(<i>b'&quot;'</i>)?;
+        let start = self.position;
+        while self.peek() != <i>b'&quot;'</i> {
+            if self.peek() == 0 { return Err(JsonError::Unexpected(start)); }
+            self.skip();
+        }
+        let end = self.position;
+        self.skip();
+        Ok(&amp;self.input[start..end])
+    }
+
+    fn parse_number(&amp;mut self) -&gt; Result&lt;Json<mark>&lt;'t&gt;</mark>, JsonError&gt; {
+        let start = self.position;
+        let mut number = 0;
+        while self.peek().is_ascii_digit() {
+            number = number * 10 + (self.peek() - <i>b'0'</i>) as i64;
+            self.skip();
+        }
+        if self.position == start { return Err(JsonError::Unexpected(start)); }
+        Ok(Json::Number(number))
+    }
+
+    fn parse_list(&amp;mut self) -&gt; Result&lt;Json<mark>&lt;'t&gt;</mark>, JsonError&gt; {
+        self.expect(<i>b'['</i>)?;
+        let mut values = Vec::new();
+        while self.peek() != <i>b']'</i> {
+            values.push(self.parse_value()?);
+            self.skip_whitespace();
+            if self.peek() == <i>b','</i> { self.skip(); }
+        }
+        self.skip();
+        Ok(Json::List(values))
+    }
+
+    fn parse_object(&amp;mut self) -&gt; Result&lt;Json<mark>&lt;'t&gt;</mark>, JsonError&gt; {
+        self.expect(<i>b'{'</i>)?;
+        let mut members = Vec::new();
+        self.skip_whitespace();
+        while self.peek() != <i>b'}'</i> {
+            let key = self.parse_text()?;
+            self.skip_whitespace();
+            self.expect(<i>b':'</i>)?;
+            let value = self.parse_value()?;
+            members.push(Member { key, value });
+            self.skip_whitespace();
+            if self.peek() == <i>b','</i> { self.skip(); self.skip_whitespace(); }
+        }
+        self.skip();
+        Ok(Json::Object(members))
+    }
+
+    fn parse_value(&amp;mut self) -&gt; Result&lt;Json<mark>&lt;'t&gt;</mark>, JsonError&gt; {
+        self.skip_whitespace();
+        match self.peek() {
+            <i>b'{'</i> =&gt; self.parse_object(),
+            <i>b'['</i> =&gt; self.parse_list(),
+            <i>b'&quot;'</i> =&gt; Ok(Json::Text(self.parse_text()?)),
+            _ =&gt; self.parse_number(),
+        }
+    }
+}
+
+fn find<mark>&lt;'j, 't&gt;</mark>(json: <mark>&amp;'j</mark> Json<mark>&lt;'t&gt;</mark>, name: &amp;str) -&gt; Option&lt;<mark>&amp;'j</mark> Json<mark>&lt;'t&gt;</mark>&gt; {
+    match json {
+        Json::Object(members) =&gt; members.iter().find(|member| member.key == name).map(|member| &amp;member.value),
+        _ =&gt; None,
+    }
+}
+
+<i>// The text lives as long as the input, not as long as the tree.</i>
+fn get_text<mark>&lt;'t&gt;</mark>(json: &amp;Json<mark>&lt;'t&gt;</mark>) -&gt; Option&lt;<mark>&amp;'t</mark> str&gt; {
+    match json {
+        Json::Text(content) =&gt; Some(content),
+        _ =&gt; None,
+    }
+}
+
+fn read_title(input: &amp;str) -&gt; Result&lt;Option&lt;&amp;str&gt;, JsonError&gt; {
+    let mut parser = Parser { input, position: 0 };
+    let json = parser.parse_value()?;
+    Ok(find(&amp;json, <i>&quot;title&quot;</i>).and_then(get_text))
+}
+
+fn main() {
+    let input = String::from(r#<i>&quot;{&quot;</i>id<i>&quot;: 7, &quot;</i>tags<i>&quot;: [&quot;</i>a<i>&quot;, &quot;</i>b<i>&quot;], &quot;</i>title<i>&quot;: &quot;</i>Milk<i>&quot;}&quot;</i>#);
+    println!(<i>&quot;{:?} {:?}&quot;</i>, read_title(&amp;input), read_title(<i>&quot;[1, &quot;</i>).is_err());
+}</code></pre></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>union Json<mark>[origin: ImmOrigin]</mark>(Movable):
+    case number(Int)
+    case text(StringSpan<mark>[Self.origin]</mark>)
+    case list(List[Self])
+    case object(List[Member<mark>[Self.origin]</mark>])
+
+struct Member<mark>[origin: ImmOrigin]</mark>(Movable):
+    var key: StringSpan<mark>[Self.origin]</mark>
+    var value: Json<mark>[Self.origin]</mark>
+
+    def __init__(out self, key: StringSpan<mark>[Self.origin]</mark>, var value: Json<mark>[Self.origin]</mark>):
+        self.key = key
+        self.value = value^
+
+enum JsonError(Copyable, Writable):
+    case unexpected
+
+struct Parser<mark>[origin: ImmOrigin]</mark>:
+    var input: StringSpan<mark>[Self.origin]</mark>
+    var position: Int
+
+    def __init__(out self, input: StringSpan<mark>[Self.origin]</mark>):
+        self.input = input
+        self.position = 0
+
+    def peek(self) -&gt; Int:
+        if self.position &lt; self.input.byte_length():
+            return Int(self.input.as_bytes()[self.position])
+        return 0
+
+    def skip(mut self):
+        self.position += 1
+
+    def skip_whitespace(mut self):
+        while self.peek() == ord(<i>&quot; &quot;</i>):
+            self.skip()
+
+    def expect(mut self, character: Int) raises JsonError:
+        if self.peek() != character:
+            raise .unexpected
+        self.skip()
+
+    def parse_text(mut self) raises JsonError -&gt; StringSpan<mark>[Self.origin]</mark>:
+        self.expect(ord(<i>'&quot;'</i>))
+        var start = self.position
+        while self.peek() != ord(<i>'&quot;'</i>):
+            if self.peek() == 0:
+                raise .unexpected
+            self.skip()
+        var end = self.position
+        self.skip()
+        return self.input[byte=start:end]
+
+    def parse_number(mut self) raises JsonError -&gt; Json<mark>[Self.origin]</mark>:
+        var start = self.position
+        var number = 0
+        while self.peek() &gt;= ord(<i>&quot;0&quot;</i>) and self.peek() &lt;= ord(<i>&quot;9&quot;</i>):
+            number = number * 10 + self.peek() - ord(<i>&quot;0&quot;</i>)
+            self.skip()
+        if self.position == start:
+            raise .unexpected
+        return .number(number)
+
+    def parse_list(mut self) raises JsonError -&gt; Json<mark>[Self.origin]</mark>:
+        self.expect(ord(<i>&quot;[&quot;</i>))
+        var values: List[Json<mark>[Self.origin]</mark>] = []
+        while self.peek() != ord(<i>&quot;]&quot;</i>):
+            values.append(self.parse_value())
+            self.skip_whitespace()
+            if self.peek() == ord(<i>&quot;,&quot;</i>):
+                self.skip()
+        self.skip()
+        return .list(values^)
+
+    def parse_object(mut self) raises JsonError -&gt; Json<mark>[Self.origin]</mark>:
+        self.expect(ord(<i>&quot;{&quot;</i>))
+        var members: List[Member<mark>[Self.origin]</mark>] = []
+        self.skip_whitespace()
+        while self.peek() != ord(<i>&quot;}&quot;</i>):
+            var key = self.parse_text()
+            self.skip_whitespace()
+            self.expect(ord(<i>&quot;:&quot;</i>))
+            members.append(Member(key, self.parse_value()))
+            self.skip_whitespace()
+            if self.peek() == ord(<i>&quot;,&quot;</i>):
+                self.skip()
+                self.skip_whitespace()
+        self.skip()
+        return .object(members^)
+
+    def parse_value(mut self) raises JsonError -&gt; Json<mark>[Self.origin]</mark>:
+        self.skip_whitespace()
+        if self.peek() == ord(<i>&quot;{&quot;</i>):
+            return self.parse_object()
+        if self.peek() == ord(<i>&quot;[&quot;</i>):
+            return self.parse_list()
+        if self.peek() == ord(<i>'&quot;'</i>):
+            return .text(self.parse_text())
+        return self.parse_number()
+
+<i># The text lives as long as the input, not as long as the tree.</i>
+def find_text<mark>[
+    origin: ImmOrigin
+]</mark>(json: Json<mark>[origin]</mark>, name: StringSpan) -&gt; Optional[StringSpan<mark>[origin]</mark>]:
+    match json:
+        case .object(members):
+            for i in range(len(members)):
+                if members[i].key == name:
+                    match members[i].value:
+                        case .text(content):
+                            return content
+                        case _:
+                            return None
+            return None
+        case _:
+            return None
+
+def read_title<mark>[
+    origin: ImmOrigin
+]</mark>(input: StringSpan<mark>[origin]</mark>) raises JsonError -&gt; Optional[StringSpan<mark>[origin]</mark>]:
+    var parser = Parser(input)
+    var json = parser.parse_value()
+    return find_text(json, <i>&quot;title&quot;</i>)
+
+def main() raises:
+    var input: String = <i>'{&quot;id&quot;: 7, &quot;tags&quot;: [&quot;a&quot;, &quot;b&quot;], &quot;title&quot;: &quot;Milk&quot;}'</i>
+    print(read_title(StringSpan(input)).value())</code></pre></section>
+</div>
+</article>
+
+<article id="2-syntax-tree">
+<header><h3>A syntax tree in an arena, with names that point into the source</h3><p>A parser reads sums, names and calls, and puts the nodes into an arena. The nodes refer to each other, and the names refer to the source text. <code>simplify</code> adds up numbers and builds new nodes next to the old ones.</p></header>
+<div class="signatures"><h4>One signature in all four</h4><p>Matcha</p><pre><code>item parseSum(parser: &amp;Parser, arena: *Arena): *Expression <mark>{ Form.Name -&gt; parser.*.source[_], Call.callee -&gt; parser.*.source[_] }</mark> <mark>-&gt; new arena.*</mark> ! SyntaxError</code></pre><p>Origins</p><pre><code>item parseSum<mark>[source]</mark>(parser: &amp;Parser<mark>[source]</mark>, arena: *Arena): *Expression<mark>[arena.*, source]</mark> <mark>-&gt; arena.*</mark> ! SyntaxError</code></pre><p>Rust</p><pre><code>fn parse_sum<mark>&lt;'r, 's&gt;</mark>(parser: &amp;mut Parser<mark>&lt;'s&gt;</mark>, arena: <mark>&amp;'r</mark> Bump) -&gt; Result&lt;<mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark>, SyntaxError&gt;</code></pre><p>Mojo</p><pre><code>def parse_sum<mark>[
+nodes: ImmOrigin, source: ImmOrigin
+]</mark>(mut parser: Parser<mark>[source]</mark>, <mark>ref[nodes]</mark> arena: Arena) raises SyntaxError -&gt; Node<mark>[nodes, source]</mark></code></pre></div>
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b><span class="planned">new notation</span></h4><pre><code>item Expression = structure { form: Form; line: int; };
+item Form = union {
+    Number: int,
+    Name: text,
+    Add: Pair,
+    Call: Call,
+};
+item Pair = structure { left: *Expression; right: *Expression; };
+item Call = structure { callee: text; argument: *Expression; };
+item SyntaxError = error { Unexpected: int, OutOfMemory };
+
+item Parser = structure { source: text; position: int; line: int; };
+
+item peek(self: *Parser): byte = match {
+    self.*.position &lt; self.*.source.length =&gt; self.*.source.bytes()[self.*.position],
+    else =&gt; 0,
+};
+
+item skip(self: &amp;Parser): unit = { self.*.position += 1; };
+
+item takeWhile(self: &amp;Parser, isPart: *(character: byte) =&gt; boolean): text <mark>-&gt; self.*.source[_]</mark> = {
+    val start = self.*.position;
+    while isPart(self.*.peek()) { self.*.skip(); }
+    return self.*.source[start..self.*.position];
+};
+
+item takeName(self: &amp;Parser): text <mark>-&gt; self.*.source[_]</mark> ! SyntaxError = {
+    val name = self.*.takeWhile(*isLetter);
+    if name.length == 0 { return .Unexpected(self.*.position); }
+    return name;
+};
+
+<i>// Every new node may keep a text from the source.</i>
+item parseAtom(parser: &amp;Parser, arena: *Arena): *Expression <mark>{ Form.Name -&gt; parser.*.source[_], Call.callee -&gt; parser.*.source[_] }</mark> <mark>-&gt; new arena.*</mark> ! SyntaxError = {
+    val line = parser.*.line;
+    if isDigit(parser.*.peek()) {
+        return try arena.*.create(Expression { form = Form.Number(try parser.*.takeWhile(*isDigit).toInt()), line = line });
+    }
+    val name = try parser.*.takeName();
+    if parser.*.peek() != <i>'('</i> {
+        return try arena.*.create(Expression { form = Form.Name(name), line = line });
+    }
+    parser.*.skip();
+    val argument = try parseSum(&amp;parser.*, arena);
+    parser.*.skip();
+    return try arena.*.create(Expression { form = Form.Call(.{ callee = name, argument = argument }), line = line });
+};
+
+item parseSum(parser: &amp;Parser, arena: *Arena): *Expression <mark>{ Form.Name -&gt; parser.*.source[_], Call.callee -&gt; parser.*.source[_] }</mark> <mark>-&gt; new arena.*</mark> ! SyntaxError = {
+    var sum = try parseAtom(&amp;parser.*, arena);
+    while parser.*.peek() == <i>'+'</i> {
+        parser.*.skip();
+        val right = try parseAtom(&amp;parser.*, arena);
+        sum = try arena.*.create(Expression { form = Form.Add(.{ left = sum, right = right }), line = parser.*.line });
+    }
+    return sum;
+};
+
+<i>// Adds up two numbers. All other nodes stay as they are, so the result can be an old node or a new one.</i>
+item simplify(expression: *Expression, arena: *Arena): *Expression <mark>{ Pair.left -&gt; expression.*.*, Pair.right -&gt; expression.*.* }</mark> <mark>-&gt; new arena.*, expression.*</mark> ! OutOfMemory = {
+    match expression.*.form {
+        Add(pair) =&gt; {
+            val left = try simplify(pair.*.left, arena);
+            val right = try simplify(pair.*.right, arena);
+            val form = match { left.*.form is Number(a) and right.*.form is Number(b) =&gt; Form.Number(a.* + b.*), else =&gt; Form.Add(.{ left = left, right = right }) };
+            return try arena.*.create(Expression { form = form, line = expression.*.line });
+        }
+        else =&gt; return expression,
+    }
+};
+
+item countNames(expression: *Expression): int = match expression.*.form {
+    Number(_) =&gt; 0,
+    Name(_) =&gt; 1,
+    Add(pair) =&gt; countNames(pair.*.left) + countNames(pair.*.right),
+    Call(call) =&gt; countNames(call.*.argument),
+};</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b></h4><pre><code>item Expression<mark>[nodes, source]</mark> = structure { form: Form<mark>[nodes, source]</mark>; line: int; };
+item Form<mark>[nodes, source]</mark> = union {
+    Number: int,
+    Name: text <mark>-&gt; source</mark>,
+    Add: Pair<mark>[nodes, source]</mark>,
+    Call: Call<mark>[nodes, source]</mark>,
+};
+item Pair<mark>[nodes, source]</mark> = structure {
+    left: *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark>;
+    right: *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark>;
+};
+item Call<mark>[nodes, source]</mark> = structure { callee: text <mark>-&gt; source</mark>; argument: *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark>; };
+item SyntaxError = error { Unexpected: int, OutOfMemory };
+
+item Parser<mark>[source]</mark> = structure { input: text <mark>-&gt; source</mark>; position: int; line: int; };
+
+item peek(self: *Parser): byte = match {
+    self.*.position &lt; self.*.input.length =&gt; self.*.input.bytes()[self.*.position],
+    else =&gt; 0,
+};
+
+item skip(self: &amp;Parser): unit = { self.*.position += 1; };
+
+item takeWhile<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>, isPart: *(character: byte) =&gt; boolean): text <mark>-&gt; source</mark> = {
+    val start = self.*.position;
+    while isPart(self.*.peek()) { self.*.skip(); }
+    return self.*.input[start..self.*.position];
+};
+
+item takeName<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): text <mark>-&gt; source</mark> ! SyntaxError = {
+    val name = self.*.takeWhile(*isLetter);
+    if name.length == 0 { return .Unexpected(self.*.position); }
+    return name;
+};
+
+item parseAtom<mark>[source]</mark>(parser: &amp;Parser<mark>[source]</mark>, arena: *Arena): *Expression<mark>[arena.*, source]</mark> <mark>-&gt; arena.*</mark> ! SyntaxError = {
+    val line = parser.*.line;
+    if isDigit(parser.*.peek()) {
+        return try arena.*.create(Expression { form = Form.Number(try parser.*.takeWhile(*isDigit).toInt()), line = line });
+    }
+    val name = try parser.*.takeName();
+    if parser.*.peek() != <i>'('</i> {
+        return try arena.*.create(Expression { form = Form.Name(name), line = line });
+    }
+    parser.*.skip();
+    val argument = try parseSum(&amp;parser.*, arena);
+    parser.*.skip();
+    return try arena.*.create(Expression { form = Form.Call(.{ callee = name, argument = argument }), line = line });
+};
+
+item parseSum<mark>[source]</mark>(parser: &amp;Parser<mark>[source]</mark>, arena: *Arena): *Expression<mark>[arena.*, source]</mark> <mark>-&gt; arena.*</mark> ! SyntaxError = {
+    var sum = try parseAtom(&amp;parser.*, arena);
+    while parser.*.peek() == <i>'+'</i> {
+        parser.*.skip();
+        val right = try parseAtom(&amp;parser.*, arena);
+        sum = try arena.*.create(Expression { form = Form.Add(.{ left = sum, right = right }), line = parser.*.line });
+    }
+    return sum;
+};
+
+<i>// Adds up two numbers. All other nodes stay as they are, so the result can be an old node or a new one.</i>
+item simplify<mark>[nodes, source]</mark>(expression: *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark>, arena: *Arena <mark>-&gt; nodes</mark>): *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark> ! OutOfMemory = {
+    match expression.*.form {
+        Add(pair) =&gt; {
+            val left = try simplify(pair.*.left, arena);
+            val right = try simplify(pair.*.right, arena);
+            val form = match { left.*.form is Number(a) and right.*.form is Number(b) =&gt; Form.Number(a.* + b.*), else =&gt; Form.Add(.{ left = left, right = right }) };
+            return try arena.*.create(Expression { form = form, line = expression.*.line });
+        }
+        else =&gt; return expression,
+    }
+};
+
+item countNames(expression: *Expression): int = match expression.*.form {
+    Number(_) =&gt; 0,
+    Name(_) =&gt; 1,
+    Add(pair) =&gt; countNames(pair.*.left) + countNames(pair.*.right),
+    Call(call) =&gt; countNames(call.*.argument),
+};</code></pre><p class="message"><code>Expression</code> has two origins: <code>nodes</code> for the other nodes, and <code>source</code> for the texts. The parser fills <code>nodes</code> with the place <code>arena.*</code>. In <code>simplify</code>, old and new nodes share the origin <code>nodes</code>.</p></section>
+<section><h4>Rust <b class="good">Works</b></h4><pre><code>use bumpalo::Bump;
+
+struct Expression<mark>&lt;'r, 's&gt;</mark> { form: Form<mark>&lt;'r, 's&gt;</mark>, line: usize }
+
+enum Form<mark>&lt;'r, 's&gt;</mark> {
+    Number(i64),
+    Name(<mark>&amp;'s</mark> str),
+    Add { left: <mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark>, right: <mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark> },
+    Call { callee: <mark>&amp;'s</mark> str, argument: <mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark> },
+}
+
+#[derive(Debug)]
+enum SyntaxError { Unexpected(usize) }
+
+struct Parser<mark>&lt;'s&gt;</mark> { source: <mark>&amp;'s</mark> str, position: usize, line: usize }
+
+impl<mark>&lt;'s&gt;</mark> Parser<mark>&lt;'s&gt;</mark> {
+    fn peek(&amp;self) -&gt; u8 {
+        *self.source.as_bytes().get(self.position).unwrap_or(&amp;0)
+    }
+
+    fn skip(&amp;mut self) {
+        self.position += 1;
+    }
+
+    fn take_while(&amp;mut self, is_part: fn(&amp;u8) -&gt; bool) -&gt; <mark>&amp;'s</mark> str {
+        let start = self.position;
+        while is_part(&amp;self.peek()) { self.skip(); }
+        &amp;self.source[start..self.position]
+    }
+
+    fn take_name(&amp;mut self) -&gt; Result&lt;<mark>&amp;'s</mark> str, SyntaxError&gt; {
+        match self.take_while(u8::is_ascii_alphabetic) {
+            <i>&quot;&quot;</i> =&gt; Err(SyntaxError::Unexpected(self.position)),
+            name =&gt; Ok(name),
+        }
+    }
+}
+
+fn parse_atom<mark>&lt;'r, 's&gt;</mark>(parser: &amp;mut Parser<mark>&lt;'s&gt;</mark>, arena: <mark>&amp;'r</mark> Bump) -&gt; Result&lt;<mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark>, SyntaxError&gt; {
+    let line = parser.line;
+    if parser.peek().is_ascii_digit() {
+        let number = parser.take_while(u8::is_ascii_digit).parse().unwrap();
+        return Ok(arena.alloc(Expression { form: Form::Number(number), line }));
+    }
+    let name = parser.take_name()?;
+    if parser.peek() != <i>b'('</i> {
+        return Ok(arena.alloc(Expression { form: Form::Name(name), line }));
+    }
+    parser.skip();
+    let argument = parse_sum(parser, arena)?;
+    parser.skip();
+    Ok(arena.alloc(Expression { form: Form::Call { callee: name, argument }, line }))
+}
+
+fn parse_sum<mark>&lt;'r, 's&gt;</mark>(parser: &amp;mut Parser<mark>&lt;'s&gt;</mark>, arena: <mark>&amp;'r</mark> Bump) -&gt; Result&lt;<mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark>, SyntaxError&gt; {
+    let mut sum = parse_atom(parser, arena)?;
+    while parser.peek() == <i>b'+'</i> {
+        parser.skip();
+        let right = parse_atom(parser, arena)?;
+        sum = arena.alloc(Expression { form: Form::Add { left: sum, right }, line: parser.line });
+    }
+    Ok(sum)
+}
+
+<i>// Adds up two numbers. All other nodes stay as they are, so the result can be an old node or a new one.</i>
+fn simplify<mark>&lt;'r, 's&gt;</mark>(expression: <mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark>, arena: <mark>&amp;'r</mark> Bump) -&gt; <mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark> {
+    match &amp;expression.form {
+        Form::Add { left, right } =&gt; {
+            let (left, right) = (simplify(left, arena), simplify(right, arena));
+            let form = match (&amp;left.form, &amp;right.form) {
+                (Form::Number(a), Form::Number(b)) =&gt; Form::Number(a + b),
+                _ =&gt; Form::Add { left, right },
+            };
+            arena.alloc(Expression { form, line: expression.line })
+        }
+        _ =&gt; expression,
+    }
+}
+
+fn count_names(expression: &amp;Expression) -&gt; usize {
+    match &amp;expression.form {
+        Form::Number(_) =&gt; 0,
+        Form::Name(_) =&gt; 1,
+        Form::Add { left, right } =&gt; count_names(left) + count_names(right),
+        Form::Call { argument, .. } =&gt; count_names(argument),
+    }
+}
+
+fn main() {
+    let source = String::from(<i>&quot;a+f(1+2+b)+3&quot;</i>);
+    let arena = Bump::new();
+    let mut parser = Parser { source: &amp;source, position: 0, line: 1 };
+    let tree = parse_sum(&amp;mut parser, &amp;arena).unwrap();
+    let simple = simplify(tree, &amp;arena);
+    let callee = match &amp;tree.form { Form::Add { left, .. } =&gt; match &amp;left.form { Form::Add { right, .. } =&gt; match &amp;right.form { Form::Call { callee, .. } =&gt; *callee, _ =&gt; <i>&quot;&quot;</i> }, _ =&gt; <i>&quot;&quot;</i> }, _ =&gt; <i>&quot;&quot;</i> };
+    println!(<i>&quot;{} {} {} {callee}&quot;</i>, count_names(tree), count_names(simple), simple.line);
+}</code></pre></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>from arena import Arena
+
+struct Expression<mark>[nodes: ImmOrigin, source: ImmOrigin]</mark>(ImplicitlyCopyable):
+    var form: Form<mark>[Self.nodes, Self.source]</mark>
+    var line: Int
+
+    def __init__(out self, form: Form<mark>[Self.nodes, Self.source]</mark>, line: Int):
+        self.form = form
+        self.line = line
+
+comptime Node<mark>[nodes: ImmOrigin, source: ImmOrigin]</mark> = Pointer[Expression<mark>[nodes, source]</mark>, nodes]
+
+union Form<mark>[nodes: ImmOrigin, source: ImmOrigin]</mark>(ImplicitlyCopyable):
+    case number(Int)
+    case name(StringSpan<mark>[Self.source]</mark>)
+    case add(Node<mark>[Self.nodes, Self.source]</mark>, Node<mark>[Self.nodes, Self.source]</mark>)
+    case call(StringSpan<mark>[Self.source]</mark>, Node<mark>[Self.nodes, Self.source]</mark>)
+
+enum SyntaxError(Copyable, Writable):
+    case unexpected
+
+struct Parser<mark>[source: ImmOrigin]</mark>:
+    var input: StringSpan<mark>[Self.source]</mark>
+    var position: Int
+    var line: Int
+
+    def __init__(out self, input: StringSpan<mark>[Self.source]</mark>):
+        self.input = input
+        self.position = 0
+        self.line = 1
+
+    def peek(self) -&gt; Int:
+        if self.position &lt; self.input.byte_length():
+            return Int(self.input.as_bytes()[self.position])
+        return 0
+
+    def skip(mut self):
+        self.position += 1
+
+    def take_number(mut self) -&gt; Int:
+        var number = 0
+        while self.peek() &gt;= ord(<i>&quot;0&quot;</i>) and self.peek() &lt;= ord(<i>&quot;9&quot;</i>):
+            number = number * 10 + self.peek() - ord(<i>&quot;0&quot;</i>)
+            self.skip()
+        return number
+
+    def take_name(mut self) raises SyntaxError -&gt; StringSpan<mark>[Self.source]</mark>:
+        var start = self.position
+        while self.peek() &gt;= ord(<i>&quot;a&quot;</i>) and self.peek() &lt;= ord(<i>&quot;z&quot;</i>):
+            self.skip()
+        if self.position == start:
+            raise .unexpected
+        return self.input[byte=start:self.position]
+
+def parse_atom<mark>[
+    nodes: ImmOrigin, source: ImmOrigin
+]</mark>(mut parser: Parser<mark>[source]</mark>, <mark>ref[nodes]</mark> arena: Arena) raises SyntaxError -&gt; Node<mark>[nodes, source]</mark>:
+    comptime NodeForm = Form<mark>[nodes, source]</mark>
+    var line = parser.line
+    if parser.peek() &gt;= ord(<i>&quot;0&quot;</i>) and parser.peek() &lt;= ord(<i>&quot;9&quot;</i>):
+        return arena.create(Expression(NodeForm.number(parser.take_number()), line))
+    var name = parser.take_name()
+    if parser.peek() != ord(<i>&quot;(&quot;</i>):
+        return arena.create(Expression(NodeForm.name(name), line))
+    parser.skip()
+    var argument = parse_sum(parser, arena)
+    parser.skip()
+    return arena.create(Expression(NodeForm.call(name, argument), line))
+
+def parse_sum<mark>[
+    nodes: ImmOrigin, source: ImmOrigin
+]</mark>(mut parser: Parser<mark>[source]</mark>, <mark>ref[nodes]</mark> arena: Arena) raises SyntaxError -&gt; Node<mark>[nodes, source]</mark>:
+    comptime NodeForm = Form<mark>[nodes, source]</mark>
+    var sum = parse_atom(parser, arena)
+    while parser.peek() == ord(<i>&quot;+&quot;</i>):
+        parser.skip()
+        var right = parse_atom(parser, arena)
+        sum = arena.create(Expression(NodeForm.add(sum, right), parser.line))
+    return sum
+
+<i># Adds up two numbers. All other nodes stay as they are, so the result can be an old node or a new one.</i>
+def simplify<mark>[
+    nodes: ImmOrigin, source: ImmOrigin
+]</mark>(expression: Node<mark>[nodes, source]</mark>, <mark>ref[nodes]</mark> arena: Arena) -&gt; Node<mark>[nodes, source]</mark>:
+    comptime NodeForm = Form<mark>[nodes, source]</mark>
+    match expression[].form:
+        case .add(old_left, old_right):
+            var left = simplify(old_left, arena)
+            var right = simplify(old_right, arena)
+            if case .number(a) = left[].form:
+                if case .number(b) = right[].form:
+                    return arena.create(Expression(NodeForm.number(a + b), expression[].line))
+            return arena.create(Expression(NodeForm.add(left, right), expression[].line))
+        case _:
+            return expression
+
+def count_names(expression: Expression) -&gt; Int:
+    match expression.form:
+        case .number(_):
+            return 0
+        case .name(_):
+            return 1
+        case .add(left, right):
+            return count_names(left[]) + count_names(right[])
+        case .call(_, argument):
+            return count_names(argument[])
+
+def main() raises:
+    var source: String = <i>&quot;a+f(1+2+b)+3&quot;</i>
+    var arena = Arena()
+    var parser = Parser(StringSpan(source))
+    var tree = parse_sum(parser, arena)
+    var simple = simplify(tree, arena)
+    print(count_names(tree[]), count_names(simple[]), simple[].line)</code></pre></section>
+</div>
+</article>
+
+<article id="3-type-checker">
+<header><h3>A type checker that writes types into every node</h3><p><code>check</code> walks through a tree, finds the type of each node and stores it there. A scope keeps the names that are known at each point, with their types. Names refer to the source text, and types belong to someone else.</p></header>
+<div class="signatures"><h4>One signature in all four</h4><p>Matcha</p><pre><code>item check(node: &amp;Node <mark>{ Node.type -&gt; scope.*.* }</mark>, scope: &amp;Scope <mark>{ Symbol.name -&gt; node.*.*, Symbol.type -&gt; scope.*.* }</mark>): *Type <mark>-&gt; scope.*.*</mark> ! TypeError</code></pre><p>Origins</p><pre><code>item check<mark>[names, types]</mark>(node: &amp;Node<mark>[names, types]</mark>, scope: &amp;Scope<mark>[names, types]</mark>): *Type <mark>-&gt; types</mark> ! TypeError<mark>[names]</mark></code></pre><p>Rust</p><pre><code>fn check<mark>&lt;'s, 't&gt;</mark>(node: &amp;mut Node<mark>&lt;'s, 't&gt;</mark>, scope: &amp;mut Scope<mark>&lt;'s, 't&gt;</mark>) -&gt; Result&lt;<mark>&amp;'t</mark> Type, TypeError<mark>&lt;'s&gt;</mark>&gt;</code></pre><p>Mojo</p><pre><code>def check<mark>[
+source: ImmOrigin, types: ImmOrigin
+]</mark>(mut node: Node<mark>[source, types]</mark>, mut scope: Scope<mark>[source, types]</mark>) raises TypeError -&gt; Pointer[Type, types]</code></pre></div>
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b><span class="planned">new notation</span></h4><pre><code>item Type = structure { name: text; size: int; };
+item Symbol = structure { name: text; type: *Type; };
+item Scope = moving structure { symbols: List&lt;Symbol&gt;; depth: int; };
+
+item Node = moving structure { type: ?*Type; form: Form; };
+item Form = moving union {
+    Name: text,
+    Add: Pair,
+    Let: Let,
+};
+item Pair = moving structure { left: Box&lt;Node&gt;; right: Box&lt;Node&gt;; };
+item Let = moving structure { name: text; value: Box&lt;Node&gt;; body: Box&lt;Node&gt;; };
+item TypeError = error { UnknownName: text, Mismatch, OutOfMemory };
+
+item declare(self: &amp;Scope <mark>{ Symbol.name -&gt; name[_], Symbol.type -&gt; type.* }</mark>, name: text, type: *Type): unit ! OutOfMemory = {
+    try self.*.symbols.append(Symbol { name = name, type = type });
+};
+
+<i>// The arrow means: wherever the symbols of the scope point.</i>
+item lookUp(self: *Scope, name: text): *Type <mark>-&gt; self.*.*</mark> ! TypeError = {
+    for symbol in self.*.symbols.items() {
+        if symbol.*.name == name { return symbol.*.type; }
+    }
+    return .UnknownName(name);
+};
+
+<i>// Afterwards, each node of the tree may point to a type that the scope knows, and the scope keeps names from the tree.</i>
+item check(node: &amp;Node <mark>{ Node.type -&gt; scope.*.* }</mark>, scope: &amp;Scope <mark>{ Symbol.name -&gt; node.*.*, Symbol.type -&gt; scope.*.* }</mark>): *Type <mark>-&gt; scope.*.*</mark> ! TypeError = {
+    val type = match &amp;node.*.form {
+        Name(name) =&gt; try scope.*.lookUp(name.*),
+        Add(pair) =&gt; {
+            val left = try check(pair.*.left.getMutable(), &amp;scope.*);
+            val right = try check(pair.*.right.getMutable(), &amp;scope.*);
+            if left.*.name != right.*.name { return .Mismatch; }
+            left
+        }
+        Let(let) =&gt; {
+            val value = try check(let.*.value.getMutable(), &amp;scope.*);
+            try scope.*.declare(let.*.name, value);
+            scope.*.depth += 1;
+            val body = try check(let.*.body.getMutable(), &amp;scope.*);
+            scope.*.symbols.removeLast();
+            body
+        }
+    };
+    node.*.type = type;
+    return type;
+};</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b></h4><pre><code>item Type = moving structure { name: String; size: int; };
+item Symbol<mark>[names, types]</mark> = structure { name: text <mark>-&gt; names</mark>; type: *Type <mark>-&gt; types</mark>; };
+item Scope<mark>[names, types]</mark> = moving structure { symbols: List&lt;Symbol<mark>[names, types]</mark>&gt;; depth: int; };
+
+item Node<mark>[names, types]</mark> = moving structure { type: ?*Type <mark>-&gt; types</mark>; form: Form<mark>[names, types]</mark>; };
+item Form<mark>[names, types]</mark> = moving union {
+    Name: text <mark>-&gt; names</mark>,
+    Add: Pair<mark>[names, types]</mark>,
+    Let: Let<mark>[names, types]</mark>,
+};
+item Pair<mark>[names, types]</mark> = moving structure { left: Box&lt;Node<mark>[names, types]</mark>&gt;; right: Box&lt;Node<mark>[names, types]</mark>&gt;; };
+item Let<mark>[names, types]</mark> = moving structure {
+    name: text <mark>-&gt; names</mark>;
+    value: Box&lt;Node<mark>[names, types]</mark>&gt;;
+    body: Box&lt;Node<mark>[names, types]</mark>&gt;;
+};
+item TypeError<mark>[names]</mark> = error { UnknownName: text <mark>-&gt; names</mark>, Mismatch, OutOfMemory };
+
+item declare<mark>[names, types]</mark>(self: &amp;Scope<mark>[names, types]</mark>, name: text <mark>-&gt; names</mark>, type: *Type <mark>-&gt; types</mark>): unit ! OutOfMemory = {
+    try self.*.symbols.append(Symbol { name = name, type = type });
+};
+
+item lookUp<mark>[names, types]</mark>(self: *Scope<mark>[names, types]</mark>, name: text <mark>-&gt; names</mark>): *Type <mark>-&gt; types</mark> ! TypeError<mark>[names]</mark> = {
+    for symbol in self.*.symbols.items() {
+        if symbol.*.name == name { return symbol.*.type; }
+    }
+    return .UnknownName(name);
+};
+
+item check<mark>[names, types]</mark>(node: &amp;Node<mark>[names, types]</mark>, scope: &amp;Scope<mark>[names, types]</mark>): *Type <mark>-&gt; types</mark> ! TypeError<mark>[names]</mark> = {
+    val type = match &amp;node.*.form {
+        Name(name) =&gt; try scope.*.lookUp(name.*),
+        Add(pair) =&gt; {
+            val left = try check(pair.*.left.getMutable(), &amp;scope.*);
+            val right = try check(pair.*.right.getMutable(), &amp;scope.*);
+            if left.*.name.asText() != right.*.name.asText() { return .Mismatch; }
+            left
+        }
+        Let(let) =&gt; {
+            val value = try check(let.*.value.getMutable(), &amp;scope.*);
+            try scope.*.declare(let.*.name, value);
+            scope.*.depth += 1;
+            val body = try check(let.*.body.getMutable(), &amp;scope.*);
+            scope.*.symbols.removeLast();
+            body
+        }
+    };
+    node.*.type = type;
+    return type;
+};</code></pre><p class="message"><code>names</code> and <code>types</code> go through all the types. <code>Type</code> owns its name here, as in Rust and Mojo. With a <code>text</code>, it needs an origin of its own, and each type that refers to a <code>Type</code> needs it too.</p></section>
+<section><h4>Rust <b class="good">Works</b></h4><pre><code>struct Type { name: String, size: usize }
+
+struct Symbol<mark>&lt;'s, 't&gt;</mark> { name: <mark>&amp;'s</mark> str, ty: <mark>&amp;'t</mark> Type }
+
+struct Scope<mark>&lt;'s, 't&gt;</mark> { symbols: Vec&lt;Symbol<mark>&lt;'s, 't&gt;</mark>&gt;, depth: usize }
+
+struct Node<mark>&lt;'s, 't&gt;</mark> { ty: Option&lt;<mark>&amp;'t</mark> Type&gt;, form: Form<mark>&lt;'s, 't&gt;</mark> }
+
+enum Form<mark>&lt;'s, 't&gt;</mark> {
+    Name(<mark>&amp;'s</mark> str),
+    Add(Box&lt;Node<mark>&lt;'s, 't&gt;</mark>&gt;, Box&lt;Node<mark>&lt;'s, 't&gt;</mark>&gt;),
+    Let { name: <mark>&amp;'s</mark> str, value: Box&lt;Node<mark>&lt;'s, 't&gt;</mark>&gt;, body: Box&lt;Node<mark>&lt;'s, 't&gt;</mark>&gt; },
+}
+
+#[derive(Debug)]
+enum TypeError<mark>&lt;'s&gt;</mark> { UnknownName(<mark>&amp;'s</mark> str), Mismatch }
+
+impl<mark>&lt;'s, 't&gt;</mark> Scope<mark>&lt;'s, 't&gt;</mark> {
+    fn declare(&amp;mut self, name: <mark>&amp;'s</mark> str, ty: <mark>&amp;'t</mark> Type) {
+        self.symbols.push(Symbol { name, ty });
+    }
+
+    fn look_up(&amp;self, name: <mark>&amp;'s</mark> str) -&gt; Result&lt;<mark>&amp;'t</mark> Type, TypeError<mark>&lt;'s&gt;</mark>&gt; {
+        let symbol = self.symbols.iter().rev().find(|symbol| symbol.name == name);
+        symbol.map(|symbol| symbol.ty).ok_or(TypeError::UnknownName(name))
+    }
+}
+
+fn check<mark>&lt;'s, 't&gt;</mark>(node: &amp;mut Node<mark>&lt;'s, 't&gt;</mark>, scope: &amp;mut Scope<mark>&lt;'s, 't&gt;</mark>) -&gt; Result&lt;<mark>&amp;'t</mark> Type, TypeError<mark>&lt;'s&gt;</mark>&gt; {
+    let ty = match &amp;mut node.form {
+        Form::Name(name) =&gt; scope.look_up(name)?,
+        Form::Add(left, right) =&gt; {
+            let left = check(left, scope)?;
+            let right = check(right, scope)?;
+            if left.name != right.name { return Err(TypeError::Mismatch); }
+            left
+        }
+        Form::Let { name, value, body } =&gt; {
+            let value = check(value, scope)?;
+            scope.declare(name, value);
+            scope.depth += 1;
+            let body = check(body, scope)?;
+            scope.symbols.pop();
+            body
+        }
+    };
+    node.ty = Some(ty);
+    Ok(ty)
+}
+
+fn main() {
+    let int = Type { name: <i>&quot;int&quot;</i>.into(), size: 8 };
+    let source = String::from(<i>&quot;a b&quot;</i>);
+    let name = |text| Box::new(Node { ty: None, form: Form::Name(text) });
+    let mut scope = Scope { symbols: Vec::new(), depth: 0 };
+    scope.declare(&amp;source[0..1], &amp;int);
+    let body = Box::new(Node { ty: None, form: Form::Add(name(&amp;source[0..1]), name(&amp;source[2..3])) });
+    let mut tree = Node { ty: None, form: Form::Let { name: &amp;source[2..3], value: name(&amp;source[0..1]), body } };
+    let ty = check(&amp;mut tree, &amp;mut scope).unwrap();
+    let inner = match &amp;tree.form { Form::Let { body, .. } =&gt; body.ty.unwrap().size, _ =&gt; 0 };
+    println!(<i>&quot;{} {inner} {} {}&quot;</i>, ty.name, scope.depth, tree.ty.unwrap().size);
+}</code></pre></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>from std.memory import OwnedPointer
+
+@fieldwise_init
+struct Type:
+    var name: String
+    var size: Int
+
+struct Symbol<mark>[source: ImmOrigin, types: ImmOrigin]</mark>(ImplicitlyCopyable):
+    var name: StringSpan<mark>[Self.source]</mark>
+    var type: Pointer[Type, Self.types]
+
+    def __init__(out self, name: StringSpan<mark>[Self.source]</mark>, type: Pointer[Type, Self.types]):
+        self.name = name
+        self.type = type
+
+enum TypeError(Copyable, Writable):
+    case unknown_name
+    case mismatch
+
+struct Scope<mark>[source: ImmOrigin, types: ImmOrigin]</mark>:
+    var symbols: List[Symbol<mark>[Self.source, Self.types]</mark>]
+    var depth: Int
+
+    def __init__(out self):
+        self.symbols = []
+        self.depth = 0
+
+    def declare(mut self, name: StringSpan<mark>[Self.source]</mark>, type: Pointer[Type, Self.types]):
+        self.symbols.append(Symbol(name, type))
+
+    def look_up(self, name: StringSpan<mark>[Self.source]</mark>) raises TypeError -&gt; Pointer[Type, Self.types]:
+        for symbol in reversed(self.symbols):
+            if symbol.name == name:
+                return symbol.type
+        raise .unknown_name
+
+struct Node<mark>[source: ImmOrigin, types: ImmOrigin]</mark>(Movable):
+    var type: Optional[Pointer[Type, Self.types]]
+    var form: Form<mark>[Self.source, Self.types]</mark>
+
+    def __init__(out self, var form: Form<mark>[Self.source, Self.types]</mark>):
+        self.type = None
+        self.form = form^
+
+union Form<mark>[source: ImmOrigin, types: ImmOrigin]</mark>(Movable):
+    case name(StringSpan<mark>[Self.source]</mark>)
+    case add(OwnedPointer[Node<mark>[Self.source, Self.types]</mark>], OwnedPointer[Node<mark>[Self.source, Self.types]</mark>])
+    case bind(StringSpan<mark>[Self.source]</mark>, OwnedPointer[Node<mark>[Self.source, Self.types]</mark>], OwnedPointer[Node<mark>[Self.source, Self.types]</mark>])
+
+def check<mark>[
+    source: ImmOrigin, types: ImmOrigin
+]</mark>(mut node: Node<mark>[source, types]</mark>, mut scope: Scope<mark>[source, types]</mark>) raises TypeError -&gt; Pointer[Type, types]:
+    var type: Pointer[Type, types]
+    match node.form:
+        case .name(name):
+            type = scope.look_up(name)
+        case .add(ref left, ref right):
+            type = check(left[], scope)
+            var other = check(right[], scope)
+            if type[].name != other[].name:
+                raise .mismatch
+        case .bind(name, ref value, ref body):
+            var value_type = check(value[], scope)
+            scope.declare(name, value_type)
+            scope.depth += 1
+            type = check(body[], scope)
+            _ = scope.symbols.pop()
+    node.type = type
+    return type
+
+def main() raises:
+    var int_type = Type(<i>&quot;int&quot;</i>, 8)
+    var text: String = <i>&quot;a b&quot;</i>
+    comptime S = type_of(StringSpan(text)[byte=0:1]<mark>.as_imm()</mark>).origin
+    comptime T = <mark>ImmOrigin(origin_of(int_type))</mark>
+    var a = StringSpan(text)[byte=0:1]<mark>.as_imm()</mark>
+    var b = StringSpan(text)[byte=2:3]<mark>.as_imm()</mark>
+    var scope = Scope[S, T]()
+    scope.declare(a, Pointer(to=int_type)<mark>.as_imm()</mark>)
+    var body = Node[S, T](Form[S, T].add(OwnedPointer(Node[S, T](Form[S, T].name(a))), OwnedPointer(Node[S, T](Form[S, T].name(b)))))
+    var tree = Node[S, T](Form[S, T].bind(b, OwnedPointer(Node[S, T](Form[S, T].name(a))), OwnedPointer(body^)))
+    var type = check(tree, scope)
+    print(type[].name, scope.depth, tree.type.value()[].size)</code></pre></section>
+</div>
+</article>
+
+<article id="4-cache">
+<header><h3>A cache that returns a writable entry, and evicts old ones</h3><p>A cache keeps a few pages. <code>getPage</code> returns a page that the caller may change, and loads it first if it is missing. If the cache is full, the oldest page goes. The first Rust version searches with a loop and returns from it. The version that compiles looks for the index first.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Entry = moving structure { key: int; page: List&lt;int&gt;; usedAt: int; };
+item Cache = moving structure { entries: List&lt;Entry&gt;; capacity: int; clock: int; hits: int; allocator: Allocator; };
+
+item evictOldest(self: &amp;Cache): unit = {
+    var oldest = 0;
+    var index = 0;
+    val entries = self.*.entries.items();
+    while index &lt; entries.length : index += 1 {
+        if entries[index].usedAt &lt; entries[oldest].usedAt { oldest = index; }
+    }
+    free(^self.*.entries.remove(oldest));
+};
+
+<i>// Returns the page, from the cache or freshly loaded. The caller may change it.</i>
+item getPage(self: &amp;Cache, key: int): &amp;List&lt;int&gt; <mark>-&gt; self.*.entries.*</mark> ! OutOfMemory = {
+    self.*.clock += 1;
+    for entry in self.*.entries.mutableItems() {
+        if entry.*.key == key {
+            entry.*.usedAt = self.*.clock;
+            self.*.hits += 1;
+            return &amp;entry.*.page;
+        }
+    }
+    if self.*.entries.length() == self.*.capacity {
+        self.*.evictOldest();
+    }
+    val page = try loadPage(key, self.*.allocator);
+    try self.*.entries.append(^Entry { key = key, page = page, usedAt = self.*.clock });
+    return &amp;self.*.entries.last().*.page;
+};
+
+item main(allocator: Allocator): unit ! OutOfMemory = {
+    var cache = Cache { entries = List&lt;Entry&gt;.empty(allocator), capacity = 2, clock = 0, hits = 0, allocator = allocator };
+    defer free(^cache);
+    val page = try cache.getPage(1);
+    try page.*.append(5);
+    val hits = cache.hits;           <i>// `page` is still in use. It points into `entries`, so `hits` is free.</i>
+    try page.*.append(hits);
+    try (try cache.getPage(2)).*.append(6);
+    try (try cache.getPage(3)).*.append(7);
+};</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b><span class="planned">same code as Matcha</span></h4><pre><code>item Entry = moving structure { key: int; page: List&lt;int&gt;; usedAt: int; };
+item Cache = moving structure { entries: List&lt;Entry&gt;; capacity: int; clock: int; hits: int; allocator: Allocator; };
+
+item evictOldest(self: &amp;Cache): unit = {
+    var oldest = 0;
+    var index = 0;
+    val entries = self.*.entries.items();
+    while index &lt; entries.length : index += 1 {
+        if entries[index].usedAt &lt; entries[oldest].usedAt { oldest = index; }
+    }
+    free(^self.*.entries.remove(oldest));
+};
+
+<i>// Returns the page, from the cache or freshly loaded. The caller may change it.</i>
+item getPage(self: &amp;Cache, key: int): &amp;List&lt;int&gt; <mark>-&gt; self.*.entries.*</mark> ! OutOfMemory = {
+    self.*.clock += 1;
+    for entry in self.*.entries.mutableItems() {
+        if entry.*.key == key {
+            entry.*.usedAt = self.*.clock;
+            self.*.hits += 1;
+            return &amp;entry.*.page;
+        }
+    }
+    if self.*.entries.length() == self.*.capacity {
+        self.*.evictOldest();
+    }
+    val page = try loadPage(key, self.*.allocator);
+    try self.*.entries.append(^Entry { key = key, page = page, usedAt = self.*.clock });
+    return &amp;self.*.entries.last().*.page;
+};
+
+item main(allocator: Allocator): unit ! OutOfMemory = {
+    var cache = Cache { entries = List&lt;Entry&gt;.empty(allocator), capacity = 2, clock = 0, hits = 0, allocator = allocator };
+    defer free(^cache);
+    val page = try cache.getPage(1);
+    try page.*.append(5);
+    val hits = cache.hits;           <i>// `page` is still in use. It points into `entries`, so `hits` is free.</i>
+    try page.*.append(hits);
+    try (try cache.getPage(2)).*.append(6);
+    try (try cache.getPage(3)).*.append(7);
+};</code></pre></section>
+<section><h4>Rust <b class="strict">Rejected</b></h4><pre><code>struct Entry { key: i32, page: Vec&lt;i32&gt;, used_at: usize }
+
+struct Cache { entries: Vec&lt;Entry&gt;, capacity: usize, clock: usize, hits: i32 }
+
+fn load_page(key: i32) -&gt; Vec&lt;i32&gt; {
+    vec![key]
+}
+
+impl Cache {
+    fn evict_oldest(&amp;mut self) {
+        let oldest = (0..self.entries.len()).min_by_key(|&amp;index| self.entries[index].used_at);
+        if let Some(oldest) = oldest { self.entries.remove(oldest); }
+    }
+
+    <i>// Returns the page, from the cache or freshly loaded. The caller may change it.</i>
+    fn get_page(&amp;mut self, key: i32) -&gt; &amp;mut Vec&lt;i32&gt; {
+        self.clock += 1;
+        for entry in self.entries.iter_mut() {
+            if entry.key == key {
+                entry.used_at = self.clock;
+                self.hits += 1;
+                return &amp;mut entry.page;
+            }
+        }
+        if self.entries.len() == self.capacity {
+            self.evict_oldest();
+        }
+        self.entries.push(Entry { key, page: load_page(key), used_at: self.clock });
+        &amp;mut self.entries.last_mut().unwrap().page
+    }
+}
+
+fn main() {
+    let mut cache = Cache { entries: Vec::new(), capacity: 2, clock: 0, hits: 0 };
+    let page = cache.get_page(1);
+    page.push(5);
+    let hits = cache.hits;
+    page.push(hits);
+    cache.get_page(2).push(6);
+    cache.get_page(3).push(7);
+    println!(<i>&quot;{} {}&quot;</i>, cache.entries.len(), cache.hits);
+}</code></pre><p class="message">The program is safe. error[E0502]: cannot borrow `self.entries` as immutable because it is also borrowed as mutable (line 25)</p><h4>With the fix <b class="good">Works</b></h4><pre><code>struct Entry { key: i32, page: Vec&lt;i32&gt;, used_at: usize }
+
+struct Cache { entries: Vec&lt;Entry&gt;, capacity: usize, clock: usize, hits: i32 }
+
+fn load_page(key: i32) -&gt; Vec&lt;i32&gt; {
+    vec![key]
+}
+
+impl Cache {
+    fn evict_oldest(&amp;mut self) {
+        let oldest = (0..self.entries.len()).min_by_key(|&amp;index| self.entries[index].used_at);
+        if let Some(oldest) = oldest { self.entries.remove(oldest); }
+    }
+
+    <i>// Finds the index first, because a reference from the loop would lock the list until the end of the function.</i>
+    fn get_page(&amp;mut self, key: i32) -&gt; &amp;mut Vec&lt;i32&gt; {
+        self.clock += 1;
+        if let Some(index) = self.entries.iter().position(|entry| entry.key == key) {
+            self.hits += 1;
+            self.entries[index].used_at = self.clock;
+            return &amp;mut self.entries[index].page;
+        }
+        if self.entries.len() == self.capacity {
+            self.evict_oldest();
+        }
+        self.entries.push(Entry { key, page: load_page(key), used_at: self.clock });
+        &amp;mut self.entries.last_mut().unwrap().page
+    }
+}
+
+fn main() {
+    let mut cache = Cache { entries: Vec::new(), capacity: 2, clock: 0, hits: 0 };
+    cache.get_page(1).push(5);
+    let hits = cache.hits;
+    cache.get_page(1).push(hits);
+    cache.get_page(2).push(6);
+    cache.get_page(3).push(7);
+    println!(<i>&quot;{} {}&quot;</i>, cache.entries.len(), cache.hits);
+}</code></pre></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>struct Entry(Movable):
+    var key: Int
+    var page: List[Int]
+    var used_at: Int
+
+    def __init__(out self, key: Int, var page: List[Int], used_at: Int):
+        self.key = key
+        self.page = page^
+        self.used_at = used_at
+
+def load_page(key: Int) -&gt; List[Int]:
+    return [key]
+
+struct Cache:
+    var entries: List[Entry]
+    var capacity: Int
+    var clock: Int
+    var hits: Int
+
+    def __init__(out self, capacity: Int):
+        self.entries = []
+        self.capacity = capacity
+        self.clock = 0
+        self.hits = 0
+
+    def evict_oldest(mut self):
+        var oldest = 0
+        for index in range(len(self.entries)):
+            if self.entries[index].used_at &lt; self.entries[oldest].used_at:
+                oldest = index
+        _ = self.entries.pop(oldest)
+
+    <i># Returns the page, from the cache or freshly loaded. The caller may change it.</i>
+    def get_page(mut self, key: Int) -&gt; <mark>ref[self.entries[0].page]</mark> List[Int]:
+        self.clock += 1
+        for index in range(len(self.entries)):
+            ref entry = self.entries[index]
+            if entry.key == key:
+                entry.used_at = self.clock
+                self.hits += 1
+                return entry.page
+        if len(self.entries) == self.capacity:
+            self.evict_oldest()
+        self.entries.append(Entry(key, load_page(key), self.clock))
+        return self.entries[len(self.entries) - 1].page
+
+def main():
+    var cache = Cache(capacity=2)
+    ref page = cache.get_page(1)
+    page.append(5)
+    var hits = cache.hits
+    page.append(hits)
+    cache.get_page(2).append(6)
+    cache.get_page(3).append(7)
+    print(len(cache.entries), cache.hits)</code></pre></section>
+</div>
+</article>
+</div>
+<div class="band zone">
+<h2>Short snippets</h2>
+<p class="lead"><span>Sixteen programs with one idea each. Some have a mistake on purpose. Some of those also show the fix, below the first version.</span></p>
+
+<article id="01-write-while-reading">
+<header><h3>Writing while a reader is still in use</h3><p><code>reader</code> refers to <code>total</code>. Then <code>total</code> gets a new value, and after that <code>reader</code> is read. Matcha and Rust report the write. Mojo accepts the program, and <code>copy</code> is 5.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>var total = 1;
+val reader = *total;
+total = 5;
+val copy = reader.*;</code></pre><p class="message">L2 stable reader: 'total' is written, but a read reference to 'total' is still in use</p></section>
+<section><h4>Origins <b class="good predicted">Caught</b><span class="planned">same code as Matcha</span></h4><pre><code>var total = 1;
+val reader = *total;
+total = 5;
+val copy = reader.*;</code></pre></section>
+<section><h4>Rust <b class="good">Caught</b></h4><pre><code>fn main() {
+    let mut total = 1;
+    let reader = &amp;total;
+    total = 5;
+    let copy = *reader;
+    println!(<i>&quot;{copy} {total}&quot;</i>);
+}</code></pre><p class="message">error[E0506]: cannot assign to `total` because it is borrowed (line 4)</p></section>
+<section><h4>Mojo <b class="miss">Lets it through</b></h4><pre><code>def main():
+    var total = 1
+    ref reader = total
+    total = 5
+    var copy = reader
+    print(copy)</code></pre><p class="message">The mistake is not reported.</p></section>
+</div>
+</article>
+
+<article id="02-write-after-reading">
+<header><h3>Writing after the last read</h3><p>The same four lines, but <code>reader</code> is read before <code>total</code> changes. All three accept the program.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>var total = 1;
+val reader = *total;
+val copy = reader.*;
+total = 5;</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b><span class="planned">same code as Matcha</span></h4><pre><code>var total = 1;
+val reader = *total;
+val copy = reader.*;
+total = 5;</code></pre></section>
+<section><h4>Rust <b class="good">Works</b></h4><pre><code>fn main() {
+    let mut total = 1;
+    let reader = &amp;total;
+    let copy = *reader;
+    total = 5;
+    println!(<i>&quot;{copy} {total}&quot;</i>);
+}</code></pre></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>def main():
+    var total = 1
+    ref reader = total
+    var copy = reader
+    total = 5
+    print(copy, total)</code></pre></section>
+</div>
+</article>
+
+<article id="03-reference-to-one-field">
+<header><h3>A function returns a reference to one field</h3><p><code>countOf</code> returns a write reference to the field <code>count</code>. The caller then changes the other field, <code>total</code>, while the reference is still in use. The signatures of Matcha and Mojo name the field. The Rust signature ties the result to the whole <code>stock</code>.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Stock = structure { count: int; total: int; };
+
+item countOf(stock: &amp;Stock): &amp;int <mark>-&gt; stock.*.count</mark> = &amp;stock.*.count;
+
+var depot = Stock { count = 1, total = 2 };
+val held = countOf(&amp;depot);
+depot.total = 5;
+held.* = 3;</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b><span class="planned">same code as Matcha</span></h4><pre><code>item Stock = structure { count: int; total: int; };
+
+item countOf(stock: &amp;Stock): &amp;int <mark>-&gt; stock.*.count</mark> = &amp;stock.*.count;
+
+var depot = Stock { count = 1, total = 2 };
+val held = countOf(&amp;depot);
+depot.total = 5;
+held.* = 3;</code></pre></section>
+<section><h4>Rust <b class="strict">Rejected</b></h4><pre><code>struct Stock { count: i32, total: i32 }
+
+fn count_of(stock: &amp;mut Stock) -&gt; &amp;mut i32 {
+    &amp;mut stock.count
+}
+
+fn main() {
+    let mut depot = Stock { count: 1, total: 2 };
+    let held = count_of(&amp;mut depot);
+    depot.total = 5;
+    *held = 3;
+    println!(<i>&quot;{} {}&quot;</i>, depot.count, depot.total);
+}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `depot.total` because it is borrowed (line 10)</p></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>@fieldwise_init
+struct Stock:
+    var count: Int
+    var total: Int
+
+def count_of(mut stock: Stock) -&gt; <mark>ref[stock.count]</mark> Int:
+    return stock.count
+
+def main():
+    var depot = Stock(1, 2)
+    ref held = count_of(depot)
+    depot.total = 5
+    held = 3
+    print(depot.count, depot.total)</code></pre></section>
+</div>
+</article>
+
+<article id="04-lending-on">
+<header><h3>Lending a write reference on</h3><p><code>second</code> is made from <code>first</code>, so both lead to <code>x</code>. Then <code>first</code> writes before <code>second</code> is done. Matcha and Rust report it. Mojo accepts it.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>var x = 1;
+val first = &amp;x;
+val second = &amp;first.*;
+first.* = 2;
+second.* = 3;</code></pre><p class="message">L1 exclusive writer: 'first.*' is written, but a write reference to 'first.*' is still in use</p></section>
+<section><h4>Origins <b class="good predicted">Caught</b><span class="planned">same code as Matcha</span></h4><pre><code>var x = 1;
+val first = &amp;x;
+val second = &amp;first.*;
+first.* = 2;
+second.* = 3;</code></pre></section>
+<section><h4>Rust <b class="good">Caught</b></h4><pre><code>fn main() {
+    let mut x = 1;
+    let first = &amp;mut x;
+    let second = &amp;mut *first;
+    *first = 2;
+    *second = 3;
+    println!(<i>&quot;{x}&quot;</i>);
+}</code></pre><p class="message">error[E0506]: cannot assign to `*first` because it is borrowed (line 5)</p></section>
+<section><h4>Mojo <b class="miss">Lets it through</b></h4><pre><code>def main():
+    var x = 1
+    ref first = x
+    ref second = first
+    first = 2
+    second = 3
+    print(x)</code></pre><p class="message">The mistake is not reported.</p></section>
+</div>
+</article>
+
+<article id="05-new-target">
+<header><h3>A reference gets a new target</h3><p>A structure holds a reference to <code>a</code>, and later to <code>b</code>. After that, <code>a</code> changes. Matcha follows which target the field has at each point. In Rust and Mojo, the possible targets are part of the type of <code>view</code>.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item View = structure { target: *int; };
+
+var a = 1;
+var b = 2;
+var view = View { target = *a };
+val before = view.target.*;
+view.target = *b;
+a = 5;
+val after = view.target.*;</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b></h4><pre><code>item View<mark>[place]</mark> = structure { target: *int <mark>-&gt; place</mark>; };
+
+var a = 1;
+var b = 2;
+var view = View { target = *a };
+val before = view.target.*;
+view.target = *b;
+a = 5;
+val after = view.target.*;</code></pre><p class="message"><code>View</code> names the place that it refers to. The code below stays the same: the origin of <code>view</code> is <code>a</code> first, and <code>b</code> after the assignment.</p></section>
+<section><h4>Rust <b class="strict">Rejected</b></h4><pre><code>struct View<mark>&lt;'a&gt;</mark> { target: <mark>&amp;'a</mark> i32 }
+
+fn main() {
+    let mut a = 1;
+    let b = 2;
+    let mut view = View { target: &amp;a };
+    let before = *view.target;
+    view.target = &amp;b;
+    a = 5;
+    let after = *view.target;
+    println!(<i>&quot;{before} {after} {a}&quot;</i>);
+}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `a` because it is borrowed (line 9)</p></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>struct View<mark>[origin: ImmOrigin]</mark>:
+    var target: Pointer[Int<mark>, Self.origin</mark>]
+
+    def __init__(out self, target: Pointer[Int<mark>, Self.origin</mark>]):
+        self.target = target
+
+def main():
+    var a = 1
+    var b = 2
+    var view = View[<mark>ImmOrigin(origin_of(a, b))</mark>](Pointer(to=a)<mark>.as_imm()</mark>)
+    var before = view.target[]
+    view.target = Pointer(to=b)<mark>.as_imm()</mark>
+    a = 5
+    var after = view.target[]
+    print(before, after, a)</code></pre></section>
+</div>
+</article>
+
+<article id="06-one-of-two">
+<header><h3>The result may be one of two arguments</h3><p><code>pick</code> returns one of its two arguments, and the caller does not know which one. Then <code>b</code> changes while the result is still in use. The signatures name both arguments: two arrows, one shared lifetime, or two origins.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>item pick(left: *int, right: *int): *int <mark>-&gt; left.*, right.*</mark> =
+    if left.* &lt; right.* { left } else { right };
+
+var a = 1;
+var b = 2;
+val chosen = pick(*a, *b);
+b = 5;
+val copy = chosen.*;</code></pre><p class="message">L2 stable reader: 'b' is written, but a read reference to 'b' is still in use</p></section>
+<section><h4>Origins <b class="good predicted">Caught</b><span class="planned">same code as Matcha</span></h4><pre><code>item pick(left: *int, right: *int): *int <mark>-&gt; left.*, right.*</mark> =
+    if left.* &lt; right.* { left } else { right };
+
+var a = 1;
+var b = 2;
+val chosen = pick(*a, *b);
+b = 5;
+val copy = chosen.*;</code></pre></section>
+<section><h4>Rust <b class="good">Caught</b></h4><pre><code>fn pick<mark>&lt;'a&gt;</mark>(left: <mark>&amp;'a</mark> i32, right: <mark>&amp;'a</mark> i32) -&gt; <mark>&amp;'a</mark> i32 {
+    if left &lt; right { left } else { right }
+}
+
+fn main() {
+    let a = 1;
+    let mut b = 2;
+    let chosen = pick(&amp;a, &amp;b);
+    b = 5;
+    let copy = *chosen;
+    println!(<i>&quot;{copy} {b}&quot;</i>);
+}</code></pre><p class="message">error[E0506]: cannot assign to `b` because it is borrowed (line 9)</p></section>
+<section><h4>Mojo <b class="miss">Lets it through</b></h4><pre><code>def pick(ref left: Int, ref right: Int) -&gt; <mark>ref[left, right]</mark> Int:
+    if left &lt; right:
+        return left
+    return right
+
+def main():
+    var a = 1
+    var b = 2
+    ref chosen = pick(a, b)
+    b = 5
+    var copy = chosen
+    print(copy, b)</code></pre><p class="message">The mistake is not reported.</p></section>
+</div>
+</article>
+
+<article id="07-growing-list">
+<header><h3>A list grows while an element is in use</h3><p>A reference points to the first element. Then the list grows, and it may move to other memory. All three report it.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>var numbers = try List.from([1, 2], allocator);
+val first = *numbers.items()[0];
+try numbers.append(3);
+val copy = first.*;
+free(^numbers);</code></pre><p class="message">L2 stable reader: 'numbers._' is written, but a read reference to 'numbers._' is still in use</p></section>
+<section><h4>Origins <b class="good predicted">Caught</b><span class="planned">same code as Matcha</span></h4><pre><code>var numbers = try List.from([1, 2], allocator);
+val first = *numbers.items()[0];
+try numbers.append(3);
+val copy = first.*;
+free(^numbers);</code></pre></section>
+<section><h4>Rust <b class="good">Caught</b></h4><pre><code>fn main() {
+    let mut numbers = vec![1, 2];
+    let first = &amp;numbers[0];
+    numbers.push(3);
+    let copy = *first;
+    println!(<i>&quot;{copy}&quot;</i>);
+}</code></pre><p class="message">error[E0502]: cannot borrow `numbers` as mutable because it is also borrowed as immutable (line 4)</p></section>
+<section><h4>Mojo <b class="good">Caught</b></h4><pre><code>def main():
+    var numbers: List[Int] = [1, 2]
+    ref first = numbers[0]
+    numbers.append(3)
+    var copy = first
+    print(copy)</code></pre><p class="message">error: use of invalidated interior reference 'numbers[&quot;element&quot;]' (line 5)</p></section>
+</div>
+</article>
+
+<article id="08-storing-a-reference">
+<header><h3>A function stores a reference and does not say so</h3><p><code>show</code> stores its argument in <code>view</code>, but the signature does not mention it. All three reject the function. The version with the fix is below each one.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>item View = structure { target: *int; };
+
+item show(view: &amp;View, value: *int): unit = {
+    view.*.target = value;
+};</code></pre><p class="message">L6 honest signature: a reference may point into 'value.*' after the call, which the signature does not say</p><h4>With the fix <b class="good">Works</b></h4><pre><code>item show(view: &amp;View <mark>{ target -&gt; value.* }</mark>, value: *int): unit = {
+    view.*.target = value;
+};</code></pre></section>
+<section><h4>Origins <b class="good predicted">Caught</b></h4><pre><code>item View<mark>[place]</mark> = structure { target: *int <mark>-&gt; place</mark>; };
+
+item show(view: &amp;View, value: *int): unit = {
+    view.*.target = value;
+};</code></pre><p class="message">The signature gives <code>view</code> and <code>value</code> no common origin, so the store is an error. With the fix, both use <code>place</code>.</p><h4>With the fix <b class="good predicted">Works</b></h4><pre><code>item show<mark>[place]</mark>(view: &amp;View<mark>[place]</mark>, value: *int <mark>-&gt; place</mark>): unit = {
+    view.*.target = value;
+};</code></pre></section>
+<section><h4>Rust <b class="good">Caught</b></h4><pre><code>struct View<mark>&lt;'a&gt;</mark> { target: <mark>&amp;'a</mark> i32 }
+
+fn show(view: &amp;mut View, value: &amp;i32) {
+    view.target = value;
+}
+
+fn main() {
+    let (a, b) = (1, 2);
+    let mut view = View { target: &amp;a };
+    show(&amp;mut view, &amp;b);
+    println!(<i>&quot;{}&quot;</i>, view.target);
+}</code></pre><p class="message">error: lifetime may not live long enough (line 4)</p><h4>With the fix <b class="good">Works</b></h4><pre><code>struct View<mark>&lt;'a&gt;</mark> { target: <mark>&amp;'a</mark> i32 }
+
+fn show<mark>&lt;'a&gt;</mark>(view: &amp;mut View<mark>&lt;'a&gt;</mark>, value: <mark>&amp;'a</mark> i32) {
+    view.target = value;
+}
+
+fn main() {
+    let (a, b) = (1, 2);
+    let mut view = View { target: &amp;a };
+    show(&amp;mut view, &amp;b);
+    println!(<i>&quot;{}&quot;</i>, view.target);
+}</code></pre></section>
+<section><h4>Mojo <b class="good">Caught</b></h4><pre><code>struct View<mark>[origin: ImmOrigin]</mark>:
+    var target: Pointer[Int<mark>, Self.origin</mark>]
+
+    def __init__(out self, target: Pointer[Int<mark>, Self.origin</mark>]):
+        self.target = target
+
+def show(mut view: View, ref value: Int):
+    view.target = Pointer(to=value)
+
+def main():
+    var a = 1
+    var b = 2
+    var view = View(Pointer(to=a))
+    show(view, b)
+    print(view.target[])</code></pre><p class="message">error: invalid call to '__init__': lacking evidence to prove correctness (line 8)</p><h4>With the fix <b class="good">Works</b></h4><pre><code>struct View<mark>[origin: ImmOrigin]</mark>:
+    var target: Pointer[Int<mark>, Self.origin</mark>]
+
+    def __init__(out self, target: Pointer[Int<mark>, Self.origin</mark>]):
+        self.target = target
+
+def show<mark>[origin: ImmOrigin]</mark>(mut view: View<mark>[origin]</mark>, value: Pointer[Int, origin]):
+    view.target = value
+
+def main():
+    var a = 1
+    var b = 2
+    var view = View[<mark>ImmOrigin(origin_of(a, b))</mark>](Pointer(to=a)<mark>.as_imm()</mark>)
+    show(view, Pointer(to=b)<mark>.as_imm()</mark>)
+    print(view.target[])</code></pre></section>
+</div>
+</article>
+
+<article id="09-reader-behind-a-writer">
+<header><h3>A parser moves on while an earlier token is in use</h3><p><code>next</code> moves the parser forward and returns a token. The first token is still in use when <code>next</code> runs again. The tokens belong to <code>source</code>, not to the parser. All three accept the program.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Parser = structure { tokens: []int; position: int; };
+
+item next(parser: &amp;Parser): *int <mark>-&gt; parser.*.tokens[_]</mark> = {
+    parser.*.position += 1;
+    return *parser.*.tokens[parser.*.position];
+};
+
+val source = [1, 2, 3];
+var parser = Parser { tokens = source[..], position = 0 };
+val first = next(&amp;parser);
+val second = next(&amp;parser);
+val sum = first.* + second.*;</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b></h4><pre><code>item Parser<mark>[source]</mark> = structure { tokens: []int <mark>-&gt; source</mark>; position: int; };
+
+item next<mark>[source]</mark>(parser: &amp;Parser<mark>[source]</mark>): *int <mark>-&gt; source</mark> = {
+    parser.*.position += 1;
+    return *parser.*.tokens[parser.*.position];
+};
+
+val numbers = [1, 2, 3];
+var parser = Parser { tokens = numbers[..], position = 0 };
+val first = next(&amp;parser);
+val second = next(&amp;parser);
+val sum = first.* + second.*;</code></pre><p class="message">The token has the origin <code>source</code>, so it does not lock the parser.</p></section>
+<section><h4>Rust <b class="good">Works</b></h4><pre><code>struct Parser<mark>&lt;'t&gt;</mark> { tokens: <mark>&amp;'t</mark> [i32], position: usize }
+
+impl<mark>&lt;'t&gt;</mark> Parser<mark>&lt;'t&gt;</mark> {
+    fn next(&amp;mut self) -&gt; <mark>&amp;'t</mark> i32 {
+        self.position += 1;
+        &amp;self.tokens[self.position]
+    }
+}
+
+fn main() {
+    let source = [1, 2, 3];
+    let mut parser = Parser { tokens: &amp;source, position: 0 };
+    let first = parser.next();
+    let second = parser.next();
+    let sum = first + second;
+    println!(<i>&quot;{sum}&quot;</i>);
+}</code></pre></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>struct Parser<mark>[origin: ImmOrigin]</mark>:
+    var tokens: Span[Int<mark>, Self.origin</mark>]
+    var position: Int
+
+    def __init__(out self, tokens: Span[Int<mark>, Self.origin</mark>]):
+        self.tokens = tokens
+        self.position = 0
+
+    def next(mut self) -&gt; <mark>ref[Self.origin]</mark> Int:
+        self.position += 1
+        return self.tokens[self.position]
+
+def main():
+    var source: List[Int] = [1, 2, 3]
+    var parser = Parser(Span(source)<mark>.as_imm()</mark>)
+    ref first = parser.next()
+    ref second = parser.next()
+    var sum = first + second
+    print(sum)</code></pre></section>
+</div>
+</article>
+
+<article id="10-two-places-in-an-arena">
+<header><h3>Two values in one arena</h3><p>An arena hands out memory and frees all of it at once. Here it holds two values, and both are used at the same time. Rust uses the crate <code>bumpalo</code>. Mojo has no arena in its standard library, so the example brings a small one.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>var arena = Arena.empty(allocator);
+defer free(^arena);
+val first = try arena.createMutable(1);
+val second = try arena.createMutable(2);
+first.* = second.*;
+second.* = 5;</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b><span class="planned">same code as Matcha</span></h4><pre><code>var arena = Arena.empty(allocator);
+defer free(^arena);
+val first = try arena.createMutable(1);
+val second = try arena.createMutable(2);
+first.* = second.*;
+second.* = 5;</code></pre><p class="message"><code>createMutable</code> takes <code>*Arena</code> and returns <code>&amp;T -&gt; arena.*</code>. Safe code cannot make a write reference from a read reference, so each result must be a new place. The checker needs a rule for that.</p></section>
+<section><h4>Rust <b class="good">Works</b></h4><pre><code>use bumpalo::Bump;
+
+fn main() {
+    let arena = Bump::new();
+    let first = arena.alloc(1);
+    let second = arena.alloc(2);
+    *first = *second;
+    *second = 5;
+    println!(<i>&quot;{first} {second}&quot;</i>);
+}</code></pre></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>from arena import Arena
+
+def main():
+    var arena = Arena()
+    ref first = arena.create_mutable(1)
+    ref second = arena.create_mutable(2)
+    first = second
+    second = 5
+    print(first, second)</code></pre></section>
+</div>
+</article>
+
+<article id="11-freeing-an-arena">
+<header><h3>Freeing an arena too early</h3><p>The arena goes away while <code>node</code> still points into it. All three report it.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>var arena = Arena.empty(allocator);
+val node = try arena.create(5);
+free(^arena);
+val copy = node.*;</code></pre><p class="message">L2 stable reader: 'arena1' is written, but a read reference to 'arena1.^hidden.#1:int' is still in use</p></section>
+<section><h4>Origins <b class="good predicted">Caught</b><span class="planned">same code as Matcha</span></h4><pre><code>var arena = Arena.empty(allocator);
+val node = try arena.create(5);
+free(^arena);
+val copy = node.*;</code></pre></section>
+<section><h4>Rust <b class="good">Caught</b></h4><pre><code>use bumpalo::Bump;
+
+fn main() {
+    let arena = Bump::new();
+    let node = arena.alloc(5);
+    drop(arena);
+    let copy = *node;
+    println!(<i>&quot;{copy}&quot;</i>);
+}</code></pre><p class="message">error[E0505]: cannot move out of `arena` because it is borrowed (line 6)</p></section>
+<section><h4>Mojo <b class="good">Caught</b></h4><pre><code>from arena import Arena
+
+def consume(var arena: Arena):
+    pass
+
+def main():
+    var arena = Arena()
+    var node = arena.create(5)
+    consume(arena^)
+    var copy = node[]
+    print(copy)</code></pre><p class="message">error: use of uninitialized value 'arena' (line 10)</p></section>
+</div>
+</article>
+
+<article id="12-reference-inside-a-new-place">
+<header><h3>A new place in an arena keeps a reference</h3><p><code>remember</code> puts a <code>Link</code> into the arena, and the link refers to <code>a</code>. Then <code>a</code> changes while the link is still in use. Matcha and Rust report it. Mojo accepts it.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Caught</b><span class="planned">new notation</span></h4><pre><code>item Link = structure { target: *int; };
+
+item remember(arena: *Arena, value: *int): *Link <mark>{ target -&gt; value.* }</mark> <mark>-&gt; new arena.*</mark> ! OutOfMemory =
+    try arena.*.create(Link { target = value });
+
+var a = 1;
+var arena = Arena.empty(allocator);
+defer free(^arena);
+val link = try remember(*arena, *a);
+a = 5;
+val copy = link.*.target.*;</code></pre><p class="message">L2 stable reader: 'a' is written, but a read reference to 'a' is still in use</p></section>
+<section><h4>Origins <b class="good predicted">Caught</b></h4><pre><code>item Link<mark>[place]</mark> = structure { target: *int <mark>-&gt; place</mark>; };
+
+item remember(arena: *Arena, value: *int): *Link<mark>[value.*]</mark> <mark>-&gt; arena.*</mark> ! OutOfMemory =
+    try arena.*.create(Link { target = value });
+
+var a = 1;
+var arena = Arena.empty(allocator);
+defer free(^arena);
+val link = try remember(*arena, *a);
+a = 5;
+val copy = link.*.target.*;</code></pre><p class="message"><code>Link[value.*]</code> says where the link points, and <code>-&gt; arena.*</code> says where the link itself is.</p></section>
+<section><h4>Rust <b class="good">Caught</b></h4><pre><code>use bumpalo::Bump;
+
+struct Link<mark>&lt;'v&gt;</mark> { target: <mark>&amp;'v</mark> i32 }
+
+fn remember<mark>&lt;'r, 'v&gt;</mark>(arena: <mark>&amp;'r</mark> Bump, value: <mark>&amp;'v</mark> i32) -&gt; <mark>&amp;'r</mark> Link<mark>&lt;'v&gt;</mark> {
+    arena.alloc(Link { target: value })
+}
+
+fn main() {
+    let mut a = 1;
+    let arena = Bump::new();
+    let link = remember(&amp;arena, &amp;a);
+    a = 5;
+    let copy = *link.target;
+    println!(<i>&quot;{copy} {a}&quot;</i>);
+}</code></pre><p class="message">error[E0506]: cannot assign to `a` because it is borrowed (line 13)</p></section>
+<section><h4>Mojo <b class="miss">Lets it through</b></h4><pre><code>from arena import Arena
+
+@fieldwise_init
+struct Link<mark>[origin: ImmOrigin]</mark>:
+    var target: Pointer[Int<mark>, Self.origin</mark>]
+
+def remember<mark>[
+    region: ImmOrigin, origin: ImmOrigin
+]</mark>(<mark>ref[region]</mark> arena: Arena, value: Pointer[Int, origin]) -&gt; Pointer[Link<mark>[origin]</mark>, region]:
+    return arena.create(Link(value))
+
+def main():
+    var a = 1
+    var arena = Arena()
+    var link = remember(arena, Pointer(to=a)<mark>.as_imm()</mark>)
+    a = 5
+    var copy = link[].target[]
+    print(copy, a)</code></pre><p class="message">The mistake is not reported.</p></section>
+</div>
+</article>
+
+<article id="13-every-node-in-a-list">
+<header><h3>A function changes one field of every node</h3><p><code>rename</code> gives every node of a list a new name, which refers to <code>fresh</code>. The comments still refer to <code>old</code>. Then <code>fresh</code> changes while a comment is in use. With one lifetime for both fields, Rust rejects the program. With two lifetimes, it accepts it.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b><span class="planned">new notation</span></h4><pre><code>item Node = moving structure { name: *int; comment: *int; next: Next; };
+item Next = moving union { End, More: Box&lt;Node&gt; };
+
+item rename(node: &amp;Node <mark>{ Node.name -&gt; text.* }</mark>, text: *int): unit = {
+    node.*.name = text;
+    match &amp;node.*.next {
+        End =&gt; {}
+        More(more) =&gt; rename(more.*.getMutable(), text),
+    }
+};
+
+val old = 1;
+var fresh = 2;
+val second = Node { name = *old, comment = *old, next = Next.End };
+var first = Node { name = *old, comment = *old, next = Next.More(try Box(second, allocator)) };
+defer free(^first);
+rename(&amp;first, *fresh);
+val comment = first.comment;
+fresh = 3;
+val copy = comment.*;</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b></h4><pre><code>item Node<mark>[names, comments]</mark> = moving structure {
+    name: *int <mark>-&gt; names</mark>;
+    comment: *int <mark>-&gt; comments</mark>;
+    next: Next<mark>[names, comments]</mark>;
+};
+item Next<mark>[names, comments]</mark> = moving union { End, More: Box&lt;Node<mark>[names, comments]</mark>&gt; };
+
+item rename<mark>[names, comments]</mark>(node: &amp;Node<mark>[names, comments]</mark>, text: *int <mark>-&gt; names</mark>): unit = {
+    node.*.name = text;
+    match &amp;node.*.next {
+        End =&gt; {}
+        More(more) =&gt; rename(more.*.getMutable(), text),
+    }
+};
+
+val old = 1;
+var fresh = 2;
+val second = Node { name = *old, comment = *old, next = Next.End };
+var first = Node { name = *old, comment = *old, next = Next.More(try Box(second, allocator)) };
+rename(&amp;first, *fresh);
+val comment = first.comment;
+free(^first);
+fresh = 3;
+val copy = comment.*;</code></pre><p class="message">Names and comments have an origin each, so the comments do not depend on <code>fresh</code>. The list is freed before <code>fresh</code> changes, because a free reads the references in it.</p></section>
+<section><h4>Rust <b class="strict">Rejected</b></h4><pre><code>struct Node<mark>&lt;'t&gt;</mark> { name: <mark>&amp;'t</mark> i32, comment: <mark>&amp;'t</mark> i32, next: Option&lt;Box&lt;Node<mark>&lt;'t&gt;</mark>&gt;&gt; }
+
+fn rename<mark>&lt;'t&gt;</mark>(node: &amp;mut Node<mark>&lt;'t&gt;</mark>, text: <mark>&amp;'t</mark> i32) {
+    node.name = text;
+    if let Some(next) = &amp;mut node.next {
+        rename(next, text);
+    }
+}
+
+fn main() {
+    let old = 1;
+    let mut fresh = 2;
+    let second = Node { name: &amp;old, comment: &amp;old, next: None };
+    let mut first = Node { name: &amp;old, comment: &amp;old, next: Some(Box::new(second)) };
+    rename(&amp;mut first, &amp;fresh);
+    let comment = first.comment;
+    fresh = 3;
+    let copy = *comment;
+    println!(<i>&quot;{copy} {fresh}&quot;</i>);
+}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `fresh` because it is borrowed (line 17)</p><h4>With the fix <b class="good">Works</b></h4><pre><code>struct Node<mark>&lt;'n, 'c&gt;</mark> { name: <mark>&amp;'n</mark> i32, comment: <mark>&amp;'c</mark> i32, next: Option&lt;Box&lt;Node<mark>&lt;'n, 'c&gt;</mark>&gt;&gt; }
+
+fn rename<mark>&lt;'n&gt;</mark>(node: &amp;mut Node<mark>&lt;'n, '_&gt;</mark>, text: <mark>&amp;'n</mark> i32) {
+    node.name = text;
+    if let Some(next) = &amp;mut node.next {
+        rename(next, text);
+    }
+}
+
+fn main() {
+    let old = 1;
+    let mut fresh = 2;
+    let second = Node { name: &amp;old, comment: &amp;old, next: None };
+    let mut first = Node { name: &amp;old, comment: &amp;old, next: Some(Box::new(second)) };
+    rename(&amp;mut first, &amp;fresh);
+    println!(<i>&quot;{}&quot;</i>, first.name);
+    let comment = first.comment;
+    fresh = 3;
+    let copy = *comment;
+    println!(<i>&quot;{copy} {fresh}&quot;</i>);
+}</code></pre></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>struct Node<mark>[names: ImmOrigin, comments: ImmOrigin]</mark>(Movable):
+    var name: Pointer[Int, Self.names]
+    var comment: Pointer[Int, Self.comments]
+    var next: List[Self]
+
+    def __init__(out self, name: Pointer[Int, Self.names], comment: Pointer[Int, Self.comments]):
+        self.name = name
+        self.comment = comment
+        self.next = []
+
+def rename<mark>[names: ImmOrigin]</mark>(mut node: Node<mark>[names, _]</mark>, text: Pointer[Int, names]):
+    node.name = text
+    if node.next:
+        rename(node.next[0], text)
+
+def main():
+    var old = 1
+    var fresh = 2
+    comptime Names = <mark>ImmOrigin(origin_of(old, fresh))</mark>
+    var second = Node[Names](Pointer(to=old)<mark>.as_imm()</mark>, Pointer(to=old)<mark>.as_imm()</mark>)
+    var first = Node[Names](Pointer(to=old)<mark>.as_imm()</mark>, Pointer(to=old)<mark>.as_imm()</mark>)
+    first.next.append(second^)
+    rename(first, Pointer(to=fresh)<mark>.as_imm()</mark>)
+    var comment = first.comment
+    fresh = 3
+    var copy = comment[]
+    print(copy, fresh)</code></pre></section>
+</div>
+</article>
+
+<article id="14-only-this-node">
+<header><h3>A function changes only one node</h3><p><code>setName</code> changes the name of one node. The next node keeps its old name. Then <code>fresh</code> changes while the old name is in use. In Matcha, <code>{ name -&gt; … }</code> is meant to cover only this node. The prototype checker reads it as every node, so it rejects the program.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="wait">Not yet</b><span class="planned">new notation</span></h4><pre><code>item setName(node: &amp;Node <mark>{ name -&gt; text.* }</mark>, text: *int): unit = {
+    node.*.name = text;
+};
+
+item nextName(node: *Node, fallback: *int): *int <mark>-&gt; node.*.next.More.*.name.*, fallback.*</mark> = match node.*.next {
+    End =&gt; fallback,
+    More(more) =&gt; more.*.get().*.name,
+};
+
+setName(&amp;first, *fresh);
+val name = nextName(*first, *old);
+fresh = 3;
+val copy = name.*;</code></pre><p class="message">Safe, and meant to work. Today's checker still rejects it. L2 stable reader: 'fresh' is written, but a read reference to 'fresh' is still in use</p></section>
+<section><h4>Origins <b class="strict predicted">Rejected</b></h4><pre><code>item Node<mark>[names]</mark> = moving structure { name: *int <mark>-&gt; names</mark>; next: Next<mark>[names]</mark>; };
+item Next<mark>[names]</mark> = moving union { End, More: Box&lt;Node<mark>[names]</mark>&gt; };
+
+item setName<mark>[names]</mark>(node: &amp;Node<mark>[names]</mark>, text: *int <mark>-&gt; names</mark>): unit = {
+    node.*.name = text;
+};
+
+item nextName<mark>[names]</mark>(node: *Node<mark>[names]</mark>, fallback: *int <mark>-&gt; names</mark>): *int <mark>-&gt; names</mark> = match node.*.next {
+    End =&gt; fallback,
+    More(more) =&gt; more.*.get().*.name,
+};
+
+val old = 1;
+var fresh = 2;
+val second = Node { name = *old, next = Next.End };
+var first = Node { name = *old, next = Next.More(try Box(second, allocator)) };
+setName(&amp;first, *fresh);
+val name = nextName(*first, *old);
+free(^first);
+fresh = 3;
+val copy = name.*;</code></pre><p class="message">The program is safe. <code>names</code> covers the names of all nodes, so the old name also counts as a reference to <code>fresh</code>.</p></section>
+<section><h4>Rust <b class="strict">Rejected</b></h4><pre><code>struct Node<mark>&lt;'t&gt;</mark> { name: <mark>&amp;'t</mark> i32, next: Option&lt;Box&lt;Node<mark>&lt;'t&gt;</mark>&gt;&gt; }
+
+fn set_name<mark>&lt;'t&gt;</mark>(node: &amp;mut Node<mark>&lt;'t&gt;</mark>, text: <mark>&amp;'t</mark> i32) {
+    node.name = text;
+}
+
+fn next_name<mark>&lt;'t&gt;</mark>(node: &amp;Node<mark>&lt;'t&gt;</mark>, fallback: <mark>&amp;'t</mark> i32) -&gt; <mark>&amp;'t</mark> i32 {
+    match &amp;node.next {
+        None =&gt; fallback,
+        Some(next) =&gt; next.name,
+    }
+}
+
+fn main() {
+    let old = 1;
+    let mut fresh = 2;
+    let second = Node { name: &amp;old, next: None };
+    let mut first = Node { name: &amp;old, next: Some(Box::new(second)) };
+    set_name(&amp;mut first, &amp;fresh);
+    let name = next_name(&amp;first, &amp;old);
+    fresh = 3;
+    let copy = *name;
+    println!(<i>&quot;{copy} {fresh}&quot;</i>);
+}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `fresh` because it is borrowed (line 21)</p></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>struct Node<mark>[names: ImmOrigin]</mark>(Movable):
+    var name: Pointer[Int, Self.names]
+    var next: List[Self]
+
+    def __init__(out self, name: Pointer[Int, Self.names]):
+        self.name = name
+        self.next = []
+
+def set_name<mark>[names: ImmOrigin]</mark>(mut node: Node<mark>[names]</mark>, text: Pointer[Int, names]):
+    node.name = text
+
+def next_name<mark>[names: ImmOrigin]</mark>(node: Node<mark>[names]</mark>, fallback: Pointer[Int, names]) -&gt; Pointer[Int, names]:
+    if not node.next:
+        return fallback
+    return node.next[0].name
+
+def main():
+    var old = 1
+    var fresh = 2
+    comptime Names = <mark>ImmOrigin(origin_of(old, fresh))</mark>
+    var second = Node[Names](Pointer(to=old)<mark>.as_imm()</mark>)
+    var first = Node[Names](Pointer(to=old)<mark>.as_imm()</mark>)
+    first.next.append(second^)
+    set_name(first, Pointer(to=fresh)<mark>.as_imm()</mark>)
+    var name = next_name(first, Pointer(to=old)<mark>.as_imm()</mark>)
+    fresh = 3
+    var copy = name[]
+    print(copy, fresh)</code></pre></section>
+</div>
+</article>
+
+<article id="15-one-side-of-a-tree">
+<header><h3>Changing the left side while the right one is in use</h3><p><code>rightOf</code> returns a reference to the right side of a fork. Then the left side gets a new value while the reference is in use.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Tree = moving union { Leaf: int, Branch: Box&lt;Fork&gt; };
+item Fork = moving structure { left: Tree; right: Tree; };
+
+item rightOf(fork: *Fork): *Tree <mark>-&gt; fork.*.right</mark> = *fork.*.right;
+
+item countLeaves(tree: *Tree): int = match tree.* {
+    Leaf(_) =&gt; 1,
+    Branch(fork) =&gt; countLeaves(*fork.*.get().*.left) + countLeaves(*fork.*.get().*.right),
+};
+
+var pair = Fork { left = Tree.Leaf(1), right = Tree.Leaf(2) };
+defer free(^pair);
+val right = rightOf(*pair);
+free(^replace(&amp;pair.left, Tree.Leaf(0)));
+val count = countLeaves(right);</code></pre></section>
+<section><h4>Origins <b class="good predicted">Works</b><span class="planned">same code as Matcha</span></h4><pre><code>item Tree = moving union { Leaf: int, Branch: Box&lt;Fork&gt; };
+item Fork = moving structure { left: Tree; right: Tree; };
+
+item rightOf(fork: *Fork): *Tree <mark>-&gt; fork.*.right</mark> = *fork.*.right;
+
+item countLeaves(tree: *Tree): int = match tree.* {
+    Leaf(_) =&gt; 1,
+    Branch(fork) =&gt; countLeaves(*fork.*.get().*.left) + countLeaves(*fork.*.get().*.right),
+};
+
+var pair = Fork { left = Tree.Leaf(1), right = Tree.Leaf(2) };
+defer free(^pair);
+val right = rightOf(*pair);
+free(^replace(&amp;pair.left, Tree.Leaf(0)));
+val count = countLeaves(right);</code></pre></section>
+<section><h4>Rust <b class="strict">Rejected</b></h4><pre><code>enum Tree { Leaf(i32), Branch(Box&lt;Fork&gt;) }
+struct Fork { left: Tree, right: Tree }
+
+fn right_of(fork: &amp;Fork) -&gt; &amp;Tree {
+    &amp;fork.right
+}
+
+fn count_leaves(tree: &amp;Tree) -&gt; i32 {
+    match tree {
+        Tree::Leaf(_) =&gt; 1,
+        Tree::Branch(fork) =&gt; count_leaves(&amp;fork.left) + count_leaves(&amp;fork.right),
+    }
+}
+
+fn main() {
+    let mut pair = Fork { left: Tree::Leaf(1), right: Tree::Leaf(2) };
+    let right = right_of(&amp;pair);
+    pair.left = Tree::Leaf(0);
+    let count = count_leaves(right);
+    println!(<i>&quot;{count} {}&quot;</i>, count_leaves(&amp;pair.left));
+}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `pair.left` because it is borrowed (line 18)</p></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>struct Tree(Movable):
+    var leaf: Int
+    var branch: List[Fork]
+
+    def __init__(out self, leaf: Int):
+        self.leaf = leaf
+        self.branch = []
+
+@fieldwise_init
+struct Fork(Movable):
+    var left: Tree
+    var right: Tree
+
+def right_of(fork: Fork) -&gt; <mark>ref[fork.right]</mark> Tree:
+    return fork.right
+
+def count_leaves(tree: Tree) -&gt; Int:
+    if not tree.branch:
+        return 1
+    return count_leaves(tree.branch[0].left) + count_leaves(tree.branch[0].right)
+
+def main():
+    var pair = Fork(Tree(1), Tree(2))
+    ref right = right_of(pair)
+    pair.left = Tree(0)
+    var count = count_leaves(right)
+    print(count)</code></pre></section>
+</div>
+</article>
+
+<article id="16-an-error-in-the-middle">
+<header><h3>An error after memory was allocated</h3><p><code>make</code> allocates a box, and then <code>load</code> may fail. In Rust and Mojo, the box is freed on its own when the function ends. Matcha frees explicitly, so the error path needs an <code>errdefer</code>. The checker reports the missing one.</p></header>
+
+<div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Matcha with origins, Rust and Mojo">
+<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>item load(): int ! LoadError = { ... };
+
+item make(allocator: Allocator): Box&lt;int&gt; ! LoadError | OutOfMemory = {
+    var box = try Box(1, allocator);
+    box.getMutable().* = try load();
+    return box;
+};</code></pre><p class="message">L7 nothing forgotten: the Box&lt;int&gt; in 'box' may still have to be freed or closed, but it ends here</p><h4>With the fix <b class="good">Works</b></h4><pre><code>item make(allocator: Allocator): Box&lt;int&gt; ! LoadError | OutOfMemory = {
+    var box = try Box(1, allocator);
+    errdefer free(^box);
+    box.getMutable().* = try load();
+    return box;
+};</code></pre></section>
+<section><h4>Origins <b class="good predicted">Caught</b><span class="planned">same code as Matcha</span></h4><pre><code>item load(): int ! LoadError = { ... };
+
+item make(allocator: Allocator): Box&lt;int&gt; ! LoadError | OutOfMemory = {
+    var box = try Box(1, allocator);
+    box.getMutable().* = try load();
+    return box;
+};</code></pre><h4>With the fix <b class="good predicted">Works</b></h4><pre><code>item make(allocator: Allocator): Box&lt;int&gt; ! LoadError | OutOfMemory = {
+    var box = try Box(1, allocator);
+    errdefer free(^box);
+    box.getMutable().* = try load();
+    return box;
+};</code></pre></section>
+<section><h4>Rust <b class="good">Works</b></h4><pre><code>struct LoadError;
+
+fn load() -&gt; Result&lt;i32, LoadError&gt; {
+    Ok(7)
+}
+
+fn make() -&gt; Result&lt;Box&lt;i32&gt;, LoadError&gt; {
+    let mut boxed = Box::new(1);
+    *boxed = load()?;
+    Ok(boxed)
+}
+
+fn main() {
+    println!(<i>&quot;{}&quot;</i>, make().unwrap_or(Box::new(0)));
+}</code></pre><p class="message">Frees the box on its own.</p></section>
+<section><h4>Mojo <b class="good">Works</b></h4><pre><code>from std.memory import OwnedPointer
+
+def load() raises -&gt; Int:
+    return 7
+
+def make() raises -&gt; OwnedPointer[Int]:
+    var box = OwnedPointer(1)
+    box[] = load()
+    return box^
+
+def main() raises:
+    print(make()[])</code></pre><p class="message">Frees the box on its own.</p></section>
+</div>
+</article>
+</div>
+<div class="band">
+<h2>How it was made</h2>
+<p class="lead"><span>An AI assistant wrote all versions. It knows Rust better than Mojo, so a Mojo expert may write some of it shorter. The versions were written with rustc 1.96 and Mojo 1.3. The Rust arena stands in for the crate <code>bumpalo</code> with the same signatures. “New notation” means that a Matcha signature uses ideas that the checker does not know yet. The verdicts for the origins come from the same prototype programs as the Matcha column, because their arrows say the same or nearly the same. Where they differ, another translation by hand gave the same verdict. Eleven of the twenty programs need no change, because they have no reference in a type.</span></p>
+</div>
+</body>
+</html>
