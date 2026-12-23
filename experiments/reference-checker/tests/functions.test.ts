@@ -4,8 +4,8 @@ import { parseProgram } from "../src/parser.ts";
 
 const structures = [
     "item Point = structure { x: int; y: int; };",
-    "item PointPair = structure { start: *Point; end: *Point; };",
-    "item Selection = structure { target: *Point; };",
+    "item PointPair[start, end] = structure { start: *Point -> start; end: *Point -> end; };",
+    "item Selection[place] = structure { target: *Point -> place; };",
 ];
 
 function checkSource(lines: string[]): Verdict {
@@ -18,7 +18,7 @@ function expectRejection(result: Verdict, law: Law, line: number): void {
 
 const getX = ["item getX(point: *Point): *int -> point.*.x = {", "    return *point.*.x;", "};"];
 const getRightmost = ["item getRightmost(first: *Point, second: *Point): *Point -> first.*, second.* = {", "    return first;", "};"];
-const select = ["item select(selection: &Selection { target -> point.* }, point: *Point): unit = {", "    selection.*.target = point;", "};"];
+const select = ["item select[place](selection: &Selection[place], point: *Point -> place): unit = {", "    selection.*.target = point;", "};"];
 
 describe("functions", () => {
     it("accepts a write to another field when checking a call whose result points into one field", () => {
@@ -47,7 +47,7 @@ describe("functions", () => {
 
     it("rejects with L2 when checking a write to the old target after a call that stores a new target on one path only", () => {
         const result = checkSource([
-            "item maybeSelect(selection: &Selection { target -> point.* }, point: *Point): unit = {",
+            "item maybeSelect[place](selection: &Selection[place], point: *Point -> place): unit = {",
             "    if ? {",
             "        selection.*.target = point;",
             "    }",
@@ -81,7 +81,7 @@ describe("functions", () => {
         expectRejection(result, "L6 honest signature", 2);
     });
 
-    it("rejects with L6 when checking a function that stores a reference behind a write reference without an arrow", () => {
+    it("rejects with L6 when checking a function that stores a reference behind a write reference that has no name in common with it", () => {
         const result = checkSource(["item store(selection: &Selection, point: *Point): unit = {", "    selection.*.target = point;", "};"]);
 
         expectRejection(result, "L6 honest signature", 3);

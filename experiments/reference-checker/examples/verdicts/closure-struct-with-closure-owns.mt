@@ -1,6 +1,6 @@
 // Rejected: the closure sits in a structure, and the result points into a box that it owns.
-item Holder = moving structure { run: () => *int; };
-item give(h: *Holder): *int -> h.*, h.*.* = { val run = *h.*.run; return run(); };
+item Holder[held] = moving structure { run: () => *int -> held; };
+item give[held](h: *Holder[held]): *int -> held, h.* = { val run = *h.*.run; return run(); };
 var x = 1;
 var seen = *x;
 {

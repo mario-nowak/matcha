@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { checkProgram, type Law, type Verdict } from "../src/checker.ts";
 import { parseProgram } from "../src/parser.ts";
 
-const structures = ["item Point = structure { x: int; y: int; };", "item Selection = structure { target: *Point; };"];
+const structures = ["item Point = structure { x: int; y: int; };", "item Selection[place] = structure { target: *Point -> place; };"];
 
 // Line numbers in the tests count from the first line after the structures, and after the mode line.
 function checkAutomatic(lines: string[]): Verdict {
@@ -136,14 +136,14 @@ describe("exits", () => {
             expectRejection(result, "L7 nothing forgotten", 3);
         });
 
-        it("rejects with L6 when checking a fail after a store that no parameter arrow allows", () => {
+        it("rejects with L6 when checking a fail after a store that the signature does not allow", () => {
             const result = checkAutomatic(["item select(selection: &Selection, point: *Point): unit ! = {", "    if ? {", "        selection.*.target = point;", "        fail;", "    }", "};"]);
 
             expectRejection(result, "L6 honest signature", 4);
         });
 
-        it("accepts the store when checking a fail after a store that a parameter arrow allows", () => {
-            const result = checkAutomatic(["item select(selection: &Selection { target -> point.* }, point: *Point): unit ! = {", "    if ? {", "        selection.*.target = point;", "        fail;", "    }", "};"]);
+        it("accepts the store when checking a fail after a store that the signature allows", () => {
+            const result = checkAutomatic(["item select[place](selection: &Selection[place], point: *Point -> place): unit ! = {", "    if ? {", "        selection.*.target = point;", "        fail;", "    }", "};"]);
 
             expect(result).toEqual({ accepted: true });
         });
@@ -222,7 +222,7 @@ describe("exits", () => {
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with L6 when checking a try after a store that no parameter arrow allows", () => {
+        it("rejects with L6 when checking a try after a store that the signature does not allow", () => {
             const result = checkAutomatic([...mayFail, "item select(selection: &Selection, point: *Point): unit ! = {", "    if ? {", "        selection.*.target = point;", "        val n = try mayFail(1);", "        fail;", "    }", "};"]);
 
             expectRejection(result, "L6 honest signature", 8);

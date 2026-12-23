@@ -1,6 +1,6 @@
 // Rejected: the same, but the program writes the place that `f` points at.
-item Pair = structure { f: *int; g: *int; };
-item copy<T: Copyable>(given: *T): T -> given.*.* = { return given.*; };
+item Pair[f, g] = structure { f: *int -> f; g: *int -> g; };
+item copy<T: Copyable>(given: *T): T = { return given.*; };
 var x = 1;
 var y = 2;
 val pair = Pair { f = *x, g = *y };

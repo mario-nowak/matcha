@@ -1,6 +1,4 @@
-item S = moving structure {
-    f: &int;
-};
+item S[place] = moving structure { f: &int -> place; };
 item get(p: &S): &int -> p.*.f.* = {
     return &p.*.f.*;
 };

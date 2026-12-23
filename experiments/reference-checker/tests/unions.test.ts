@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { checkProgram, type Law, type Verdict } from "../src/checker.ts";
 import { parseProgram } from "../src/parser.ts";
 
-const structures = ["item Point = structure { x: int; y: int; };", "item Shape = union { Circle: int, Spot: *Point };", "item Owned = moving union { Empty: int, Boxed: Box<int> };"];
+const structures = ["item Point = structure { x: int; y: int; };", "item Shape[place] = union { Circle: int, Spot: *Point -> place };", "item Owned = moving union { Empty: int, Boxed: Box<int> };"];
 
 // Line numbers in the tests count from the first line after the structures, and after the mode line.
 function checkAutomatic(lines: string[]): Verdict {

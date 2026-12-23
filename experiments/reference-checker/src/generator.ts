@@ -1,10 +1,11 @@
 import fc from "fast-check";
-import { formatType, getRootName, intType, isSameType, substituteType, type Access, type Argument, type Arrow, type Expression, type FunctionDeclaration, type MatchArm, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
+import { formatType, getRootName, intType, isSameType, substituteType, type Access, type Argument, type Expression, type FunctionDeclaration, type MatchArm, type NamedPlace, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 import { arenaLibrary } from "./library.ts";
 import { parseProgram } from "./parser.ts";
 import { checkTypes, findCaptures, type CaptureMode } from "./types.ts";
 import { findCapturedPlaces } from "./captures.ts";
-import { formatPlace, formatProgram } from "./printer.ts";
+import { formatPlace, formatProgram, formatStructure } from "./printer.ts";
+import { addPlaces, chooseOwnName, createPlaceNamer } from "./random-places.ts";
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -18,7 +19,7 @@ const sliceLimit = Number(process.env.FUZZ_SLICES ?? 16);
 type Operation = { kind: number; first: number; second: number; third: number; extra: number };
 // `flavor` 0 gives the function a file parameter, 1 an arena parameter, and 2 makes it recursive, if the program uses those features.
 // `failMode` 0 and 1 make the function fallible in a program with errors.
-type FunctionPlan = { parameterTypes: number[]; resultType: number; arrowMode: number; seed: number; flavor: number; failMode: number; operations: Operation[] };
+type FunctionPlan = { parameterTypes: number[]; resultType: number; nameMode: number; seed: number; flavor: number; failMode: number; operations: Operation[] };
 // `depth`: the number of open scopes at the declaration. `consumed`: moved, freed or closed. `deferred`: a `defer` releases it.
 // `errorDeferred`: an `errdefer` releases it on an exit through an error. It must stay unconsumed until its scope ends,
 // or the `errdefer` would release it twice.
@@ -94,43 +95,50 @@ const writeOf = (target: Type): Type => ({ kind: "reference", access: "write", t
 const nameOf = (name: string): Place => ({ kind: "name", name });
 
 const literalStructures: StructureDeclaration[] = [
-    { name: "Point", moving: false, union: false, fields: [{ name: "x", type: intType }, { name: "y", type: intType }], line: 0 },
-    { name: "Line", moving: false, union: false, fields: [{ name: "from", type: pointType }, { name: "to", type: pointType }], line: 0 },
-    { name: "Pair", moving: false, union: false, fields: [{ name: "start", type: readOf(pointType) }, { name: "end", type: readOf(pointType) }], line: 0 },
-    { name: "Cursor", moving: false, union: false, fields: [{ name: "target", type: readOf(intType) }, { name: "count", type: intType }], line: 0 },
-    { name: "Lever", moving: true, union: false, fields: [{ name: "handle", type: writeOf(intType) }, { name: "spare", type: intType }], line: 0 },
-    { name: "Holder", moving: true, union: false, fields: [{ name: "inner", type: boxOf(intType) }], line: 0 },
+    { name: "Point", places: [], moving: false, union: false, fields: [{ name: "x", type: intType }, { name: "y", type: intType }], line: 0 },
+    { name: "Line", places: [], moving: false, union: false, fields: [{ name: "from", type: pointType }, { name: "to", type: pointType }], line: 0 },
+    { name: "Pair", places: [], moving: false, union: false, fields: [{ name: "start", type: readOf(pointType) }, { name: "end", type: readOf(pointType) }], line: 0 },
+    { name: "Cursor", places: [], moving: false, union: false, fields: [{ name: "target", type: readOf(intType) }, { name: "count", type: intType }], line: 0 },
+    { name: "Lever", places: [], moving: true, union: false, fields: [{ name: "handle", type: writeOf(intType) }, { name: "spare", type: intType }], line: 0 },
+    { name: "Holder", places: [], moving: true, union: false, fields: [{ name: "inner", type: boxOf(intType) }], line: 0 },
 ];
 // Two pairs in an arena. Only programs with arenas declare it.
-const quadStructure: StructureDeclaration = { name: "Quad", moving: false, union: false, fields: [{ name: "left", type: readOf(pairType) }, { name: "right", type: readOf(pairType) }], line: 0 };
+const quadStructure: StructureDeclaration = { name: "Quad", places: [], moving: false, union: false, fields: [{ name: "left", type: readOf(pairType) }, { name: "right", type: readOf(pairType) }], line: 0 };
 // Only programs with unions declare them. `Slot` owns memory in its `Boxed` case.
 const unionStructures: StructureDeclaration[] = [
-    { name: "Shape", moving: false, union: true, fields: [{ name: "Circle", type: intType }, { name: "Spot", type: readOf(pointType) }], line: 0 },
-    { name: "Slot", moving: true, union: true, fields: [{ name: "Count", type: intType }, { name: "Boxed", type: boxOf(intType) }, { name: "Spot", type: readOf(pointType) }], line: 0 },
+    { name: "Shape", places: [], moving: false, union: true, fields: [{ name: "Circle", type: intType }, { name: "Spot", type: readOf(pointType) }], line: 0 },
+    { name: "Slot", places: [], moving: true, union: true, fields: [{ name: "Count", type: intType }, { name: "Boxed", type: boxOf(intType) }, { name: "Spot", type: readOf(pointType) }], line: 0 },
 ];
 // Slice 16: types that refer to themselves. `Node` and `Link` make a chain of references. `Tree` and `Fork` make an owned tree.
 // `RefTree` and `RefFork` make an owned tree whose leaves hold references, so references sit inside summary places (R54).
 const recursiveStructures: StructureDeclaration[] = [
-    { name: "Node", moving: false, union: false, fields: [{ name: "value", type: intType }, { name: "next", type: linkType }], line: 0 },
-    { name: "Link", moving: false, union: true, fields: [{ name: "End", type: intType }, { name: "Next", type: readOf(nodeType) }], line: 0 },
-    { name: "Tree", moving: true, union: true, fields: [{ name: "Leaf", type: intType }, { name: "Branch", type: boxOf(forkType) }], line: 0 },
-    { name: "Fork", moving: true, union: false, fields: [{ name: "left", type: treeType }, { name: "right", type: treeType }], line: 0 },
-    { name: "RefTree", moving: true, union: true, fields: [{ name: "Spot", type: readOf(pointType) }, { name: "Branch", type: boxOf(refForkType) }], line: 0 },
-    { name: "RefFork", moving: true, union: false, fields: [{ name: "left", type: refTreeType }, { name: "right", type: refTreeType }], line: 0 },
+    { name: "Node", places: [], moving: false, union: false, fields: [{ name: "value", type: intType }, { name: "next", type: linkType }], line: 0 },
+    { name: "Link", places: [], moving: false, union: true, fields: [{ name: "End", type: intType }, { name: "Next", type: readOf(nodeType) }], line: 0 },
+    { name: "Tree", places: [], moving: true, union: true, fields: [{ name: "Leaf", type: intType }, { name: "Branch", type: boxOf(forkType) }], line: 0 },
+    { name: "Fork", places: [], moving: true, union: false, fields: [{ name: "left", type: treeType }, { name: "right", type: treeType }], line: 0 },
+    { name: "RefTree", places: [], moving: true, union: true, fields: [{ name: "Spot", type: readOf(pointType) }, { name: "Branch", type: boxOf(refForkType) }], line: 0 },
+    { name: "RefFork", places: [], moving: true, union: false, fields: [{ name: "left", type: refTreeType }, { name: "right", type: refTreeType }], line: 0 },
 ];
 // `Hook` holds a write reference that a by-value parameter brings into a call. `Bag` holds a list of references in a field.
 // Only programs whose operations use them declare them.
 const hookType: Type = { kind: "structure", name: "Hook" };
 const bagType: Type = { kind: "structure", name: "Bag" };
 const carrierStructures: StructureDeclaration[] = [
-    { name: "Hook", moving: true, union: false, fields: [{ name: "handle", type: writeOf(readOf(intType)) }, { name: "spare", type: intType }], line: 0 },
-    { name: "Bag", moving: true, union: false, fields: [{ name: "values", type: listOf(readOf(intType)) }], line: 0 },
+    { name: "Hook", places: [], moving: true, union: false, fields: [{ name: "handle", type: writeOf(readOf(intType)) }, { name: "spare", type: intType }], line: 0 },
+    { name: "Bag", places: [], moving: true, union: false, fields: [{ name: "values", type: listOf(readOf(intType)) }], line: 0 },
     // Slice 18: a list and a union next to another field, for `items` and `match` through a reference (LK4).
-    { name: "Crate", moving: true, union: false, fields: [{ name: "values", type: listOf(intType) }, { name: "count", type: intType }], line: 0 },
-    { name: "Figure", moving: false, union: false, fields: [{ name: "shape", type: { kind: "structure", name: "Shape" } }, { name: "count", type: intType }], line: 0 },
+    { name: "Crate", places: [], moving: true, union: false, fields: [{ name: "values", type: listOf(intType) }, { name: "count", type: intType }], line: 0 },
+    { name: "Figure", places: [], moving: false, union: false, fields: [{ name: "shape", type: { kind: "structure", name: "Shape" } }, { name: "count", type: intType }], line: 0 },
 ];
 const crateType: Type = { kind: "structure", name: "Crate" };
 const figureType: Type = { kind: "structure", name: "Figure" };
+// The types as the program declares them.
+const listDeclaredStructures = (declared: StructureDeclaration[]): StructureDeclaration[] => {
+    placedStructures ??= addPlaces(structures, chooseOwnName);
+
+    return declared.map(({ name }) => placedStructures?.get(name) as StructureDeclaration);
+};
+let placedStructures: Map<string, StructureDeclaration> | null = null;
 const structures: StructureDeclaration[] = [...literalStructures, quadStructure, ...unionStructures, ...recursiveStructures, ...carrierStructures];
 
 const typeArgumentPalette: Type[] = [intType, pointType, readOf(pointType), pairType, boxOf(intType), readOf(intType), boxOf(readOf(intType)), writeOf(intType)];
@@ -146,27 +154,26 @@ const arenaResultPalette: Type[] = [readOf(pointType), writeOf(pointType), readO
 // Type arguments for generic arena functions. A value in an arena must own nothing (R43).
 const arenaTypeArgumentPalette: Type[] = [intType, pointType, readOf(pointType), pairType];
 
-// Generic functions, written once. Two of them break their arrows on purpose, to test R21 and R22.
+// Generic functions, written once. A value of `T` brings its places along, so they need no names.
 const genericSource = [
-    "item g0<T: Copyable>(g0a: []T): T -> g0a[_].* = { return g0a[0]; };",
-    "item g1<T>(g1a: []T): *T -> g1a[_] = { return *g1a[0]; };",
+    "item g0<T: Copyable>(g0a: []T): T = { return g0a[0]; };",
+    "item g1<T>(g1a: []T): *T -> g1a.* = { return *g1a[0]; };",
     "item g2<T>(g2a: *T, g2b: *T): *T -> g2a.*, g2b.* = { if ? { val g2c = 1; } return g2a; };",
-    "item g3<T: Copyable>(g3a: *T): T -> g3a.*.* = { return g3a.*; };",
-    "item g4<T>(g4a: &List<T> -> g4b.*, ^g4b: T): unit = { append(g4a.*, g4b); };",
-    "item g5<T: Copyable>(g5a: &T -> g5b.*.*, g5b: *T): unit = { if ? { g5a.* = g5b.*; } };",
-    "item g6<T: Copyable>(g6a: []T, g6b: []T): T -> g6a[_].* = { return g6b[0]; };",
+    "item g3<T: Copyable>(g3a: *T): T = { return g3a.*; };",
+    "item g4<T>(g4a: &List<T>, ^g4b: T): unit = { append(g4a.*, g4b); };",
+    "item g5<T: Copyable>(g5a: &T, g5b: *T): unit = { if ? { g5a.* = g5b.*; } };",
+    "item g6<T: Copyable>(g6a: []T, g6b: []T): T = { return g6b[0]; };",
     "item g7<T: Copyable>(g7a: &T, g7b: *T): unit = { g7a.* = g7b.*; };",
 ].join("\n");
-const brokenGenerics = new Set(["g6", "g7"]);
 
-// Functions with an arena parameter. `an6` and `an7` wrongly return an existing value under a `new` arrow, to test R44.
+// Functions with an arena parameter. `an6` and `an7` wrongly return an existing value as a `new` place, to test R44.
 const arenaSource = [
     "item an0(an0a: *Arena, an0b: int): *Point -> new an0a.* = { return create(*an0a.*, Point { x = an0b, y = 1 }); };",
     "item an1(an1a: &Arena): &Point -> new an1a.* = { return createMutable(*an1a.*, Point { x = 0, y = 0 }); };",
-    "item an2(an2a: &Arena -> an2b.*, an2c.*, an2b: *Point, an2c: *Point): *Pair -> new an2a.* = { return create(*an2a.*, Pair { start = an2b, end = an2c }); };",
+    "item an2[place](an2a: &Arena -> place, an2b: *Point -> place, an2c: *Point -> place): *Pair[place, place] -> new an2a.* = { return create(*an2a.*, Pair { start = an2b, end = an2c }); };",
     "item an3(an3a: *Arena, an3b: int): *int -> an3a.* = { val an3c = create(*an3a.*, an3b); return an3c; };",
-    "item an4<T: Copyable>(an4a: &Arena -> an4b.*, an4b: T): *T -> new an4a.* = { return create(*an4a.*, an4b); };",
-    "item an5<T: Copyable>(an5a: &Arena -> an5b.*, an5b: T): &T -> an5a.* = { return createMutable(*an5a.*, an5b); };",
+    "item an4<T: Copyable>(an4a: &Arena, an4b: T): *T -> new an4a.* = { return create(*an4a.*, an4b); };",
+    "item an5<T: Copyable>(an5a: &Arena, an5b: T): &T -> an5a.* = { return createMutable(*an5a.*, an5b); };",
     "item an6(an6a: *Arena, an6b: *Point): *Point -> new an6a.* = { return an6b; };",
     "item an7(an7a: &Arena, an7b: &Point): &Point -> new an7a.* = { return an7b; };",
 ].join("\n");
@@ -177,7 +184,7 @@ const brokenArenaFunctions = new Set(["an6", "an7"]);
 // because its `errdefer` still runs after the box was moved into the call, to test R46 and R48.
 const recursiveSource = [
     "item r0(r0a: *Arena, r0b: int): *Point -> new r0a.* = { if ? { return create(*r0a.*, Point { x = r0b, y = 0 }); } if ? { val r0c = r0(r0a, r0b + 1); return create(*r0a.*, Point { x = r0c.*.x, y = r0b }); } return create(*r0a.*, Point { x = 0, y = r0b }); };",
-    "item r1(r1a: *Arena): *Pair -> new r1a.* = { val r1b = create(*r1a.*, Point { x = 1, y = 2 }); if ? { return create(*r1a.*, Pair { start = r1b, end = r1b }); } if ? { val r1c = r1(r1a); return create(*r1a.*, Pair { start = r1c.*.end, end = r1b }); } return create(*r1a.*, Pair { start = r1b, end = r1b }); };",
+    "item r1(r1a: *Arena): *Pair[new r1a.*, new r1a.*] -> new r1a.* = { val r1b = create(*r1a.*, Point { x = 1, y = 2 }); if ? { return create(*r1a.*, Pair { start = r1b, end = r1b }); } if ? { val r1c = r1(r1a); return create(*r1a.*, Pair { start = r1c.*.end, end = r1b }); } return create(*r1a.*, Pair { start = r1b, end = r1b }); };",
     "item r2(^r2a: Box<int>, r2b: int): int ! = { if ? { free(r2a); fail; } if ? { val r2c = r2a.* + r2b; free(r2a); return r2c; } if ? { return try r2(^r2a, r2b + 1); } free(r2a); return r2b; };",
     "item r3(^r3a: Box<int>, r3b: int): int ! = { errdefer free(r3a); if ? { fail; } val r3c = r3a.*; if ? { free(r3a); return r3c; } if ? { val r3d = Box(r3c + 1); val r3e = try r3(^r3d, r3b); free(r3a); return r3e; } free(r3a); return r3b; };",
     "item r4(^r4a: Box<int>, r4b: int): int = { if ? { val r4c = r4a.* + r4b; free(r4a); return r4c; } if ? { return r4(^r4a, r4b + 1); } free(r4a); return r4b; };",
@@ -186,7 +193,7 @@ const recursiveSource = [
 ].join("\n");
 const brokenRecursiveFunctions = new Set(["r5"]);
 
-// Slice 14: functions whose result arrow names one field of a structure behind a parameter. After the call, the result keeps
+// Slice 14: functions whose result names one field of a structure behind a parameter. After the call, the result keeps
 // only that field in use (R52). `p6` and `p7` also write another field during the call. `p9` returns the other field, to test R21.
 const fieldResultSource = [
     "item p0(p0a: &Point): &int -> p0a.*.x = { return &p0a.*.x; };",
@@ -202,21 +209,21 @@ const fieldResultSource = [
 ].join("\n");
 const brokenFieldResultFunctions = new Set(["p9"]);
 
-// Slice 16: functions over recursive types. `n0` returns the last node of a chain under a transitive arrow (R55).
-// `n2` returns the next node under the plain arrow `n2a.*`, which the checker reads like `-> pair.*` for `pair.*.start`.
+// Slice 16: functions over recursive types. `n0` returns the last node of a chain under the name of all nodes (R55).
+// `n2` returns the next node, or the first one.
 // `n4` calls itself behind a `?`, because a chain can be a cycle. `t0` sums an owned tree, and `t1` returns a subtree.
 const recursiveTypeSource = [
-    "item n0(n0a: *Node): *Node -> n0a.*, n0a.*.* = { var n0b = n0a; while ? { match n0b.*.next { End(n0c) => { } Next(n0d) => { n0b = n0d.*; } } } return n0b; };",
+    "item n0[place](n0a: *Node[place]): *Node -> n0a.*, place = { var n0b = n0a; while ? { match n0b.*.next { End(n0c) => { } Next(n0d) => { n0b = n0d.*; } } } return n0b; };",
     "item n1(n1a: &Node, n1b: int): unit = { n1a.*.value = n1b; };",
-    "item n2(n2a: *Node): *Node -> n2a.*, n2a.*.* = { match n2a.*.next { End(n2b) => { } Next(n2c) => { return n2c.*; } } return n2a; };",
+    "item n2[place](n2a: *Node[place]): *Node -> n2a.*, place = { match n2a.*.next { End(n2b) => { } Next(n2c) => { return n2c.*; } } return n2a; };",
     "item n3(n3a: *Node): int = { var n3b = n3a; var n3c = 0; while ? { n3c = n3c + n3b.*.value; match n3b.*.next { End(n3d) => { } Next(n3e) => { n3b = n3e.*; } } } return n3c; };",
     "item n4(n4a: *Node): int = { match n4a.*.next { End(n4b) => { } Next(n4c) => { if ? { return n4(n4c.*) + 1; } } } return 1; };",
-    "item n5(n5a: &Node -> n5b.*, n5b: *Node): unit = { n5a.*.next = Link.Next(n5b); };",
+    "item n5[place](n5a: &Node[place], n5b: *Node[place] -> place): unit = { n5a.*.next = Link.Next(n5b); };",
     "item t0(t0a: *Tree): int = { match t0a.* { Leaf(t0b) => { return t0b.*; } Branch(t0c) => { return t0(*t0c.*.*.left) + t0(*t0c.*.*.right); } } return 0; };",
     "item t1(t1a: *Tree): *Tree -> t1a.* = { match t1a.* { Leaf(t1b) => { } Branch(t1c) => { if ? { return t1(*t1c.*.*.left); } return *t1c.*.*.right; } } return t1a; };",
 ].join("\n");
 
-// Functions whose result points into an element of a list, under the plain arrow of the whole list (slices 4 and 6).
+// Functions whose result points into an element of a list, under the path of the whole list (slices 4 and 6).
 // A reference read through the result points where the element points. `e4` follows a `**int` it gets.
 const elementResultSource = [
     "item e0(e0a: *List<*int>): **int -> e0a.* = { val e0b = items(e0a.*); return *e0b[0]; };",
@@ -227,7 +234,7 @@ const elementResultSource = [
 ].join("\n");
 // Functions that take a write reference inside a by-value parameter and store through it (slices 4 and 5), for `Hook`, a box
 // and a list. Per carrier, the first stores a reference to a local, which dies with the call. The second stores another
-// parameter without an arrow. The third stores nothing. `w3` and `w7` store another parameter under an arrow on the by-value
+// parameter without a common name. The third stores nothing. `w3` and `w7` give the other parameter the name of the by-value
 // parameter.
 const ownedWriterSource = [
     "item w0(^w0a: Hook): unit = { val w0b = 5; w0a.handle.* = *w0b; };",
@@ -240,17 +247,17 @@ const ownedWriterSource = [
     "item w9(^w9a: List<&*int>, w9b: *int): unit = { var w9c = w9a; val w9d = mutableItems(w9c); w9d[0].* = w9b; free(w9c); };",
     "item w10(^w10a: List<&*int>, w10b: int): unit = { val w10c = items(w10a); val w10d = w10c[0].*.* + w10b; free(w10a); };",
 ].join("\n");
-const arrowedWriterSource = [
-    "item w3(^w3a: Hook -> w3b.*, w3b: *int): unit = { w3a.handle.* = w3b; };",
-    "item w7(^w7a: Box<&*int> -> w7b.*, w7b: *int): unit = { w7a.*.* = w7b; free(w7a); };",
+const namedWriterSource = [
+    "item w3[handle, handleTarget](^w3a: Hook[handle, handleTarget], w3b: *int -> handleTarget): unit = { w3a.handle.* = w3b; };",
+    "item w7[w7aTarget](^w7a: Box<&(*int -> w7aTarget)>, w7b: *int -> w7aTarget): unit = { w7a.*.* = w7b; free(w7a); };",
 ].join("\n");
 // Generic functions with a closure parameter (slices 7 and 8). `c3` passes a value through `^`. `c4` passes a closure
-// through `^` without a type parameter, so its result needs an arrow on the closure (R56).
+// through `^` without a type parameter, so its result needs the place of the closure (R56).
 const closureGenericSource = [
     "item c0<T: Copyable>(c0a: *(int) => unit, c0b: T): unit = { c0a(1); };",
     "item c1<T>(c1a: &(int) => unit, c1b: *T): unit = { c1a(2); val c1c = c1b; };",
-    "item c2<T: Copyable>(c2a: &(int) => unit, c2b: *T): T -> c2b.*.* = { c2a(3); return c2b.*; };",
-    "item c3<T>(^c3a: T): T -> c3a.* = { return c3a; };",
+    "item c2<T: Copyable>(c2a: &(int) => unit, c2b: *T): T = { c2a(3); return c2b.*; };",
+    "item c3<T>(^c3a: T): T = { return c3a; };",
     "item c4(^c4a: (int) => int): (int) => int -> c4a.* = { return c4a; };",
 ].join("\n");
 // Slice 18: functions that a holder goes into while a borrow through it is still in use. Each one touches one field only,
@@ -270,19 +277,14 @@ function isWellTyped(source: string): boolean {
     }
 }
 
-// Two forms whose type verdict a change to the type pass may flip. Each one is generated only while the type pass accepts it.
-// `arrowedWriters`: an arrow on a by-value parameter, which R22 allows only on write references. `writingClosureByRead`: a
-// closure that writes its captures, passed with `*` to a generic function, which R32 forbids for other functions.
-type TypeVerdicts = { arrowedWriters: boolean; writingClosureByRead: boolean };
-let typeVerdicts: TypeVerdicts | null = null;
+// Whether the type pass accepts a closure that writes its captures, passed with `*` to a generic function. R32 forbids it for
+// other functions. The generator uses the form only while the type pass accepts it.
+let acceptsWritingClosureByRead: boolean | null = null;
 
-function getTypeVerdicts(): TypeVerdicts {
-    typeVerdicts ??= {
-        arrowedWriters: isWellTyped(`item Hook = moving structure { handle: &*int; spare: int; };\n${arrowedWriterSource}`),
-        writingClosureByRead: isWellTyped(`${closureGenericSource}\nvar v0 = 0;\nvar v1 = (v2: int) => { v0 = v0 + v2; };\nc0(*v1, 1);`),
-    };
+function isWritingClosureByReadAccepted(): boolean {
+    acceptsWritingClosureByRead ??= isWellTyped(`${closureGenericSource}\nvar v0 = 0;\nvar v1 = (v2: int) => { v0 = v0 + v2; };\nc0(*v1, 1);`);
 
-    return typeVerdicts;
+    return acceptsWritingClosureByRead;
 }
 
 // The type parameter `T` of each template, as the type pass would resolve it. Also turns `Arena` into the kind that the generator uses.
@@ -351,7 +353,7 @@ function listRecursiveTypeTemplates(): FunctionDeclaration[] {
 let carrierTemplates: FunctionDeclaration[] | null = null;
 
 function listCarrierTemplates(): FunctionDeclaration[] {
-    carrierTemplates ??= parseProgram([elementResultSource, ownedWriterSource, arrowedWriterSource, closureGenericSource, borrowedHolderSource].join("\n")).functions.map(resolveGeneric);
+    carrierTemplates ??= parseProgram([elementResultSource, ownedWriterSource, namedWriterSource, closureGenericSource, borrowedHolderSource].join("\n")).functions.map(resolveGeneric);
 
     return carrierTemplates;
 }
@@ -381,9 +383,12 @@ function listRootNames(expression: Expression): string[] {
     }
 }
 
-// The fields that a result arrow keeps in use: `x` for `p0a.*.x`, `to.y` for `p3a.*.to.y`, `target` for `p5a.*.target.*`.
-function listKeptFields(arrowPath: string): string[] {
-    const segments = arrowPath.split(".").slice(2);
+// The places that the result of a function names.
+const listResultPlaces = ({ resultType }: FunctionDeclaration): NamedPlace[] => ("places" in resultType ? (resultType.places ?? []) : []);
+
+// The fields that a result place keeps in use: `x` for `p0a.*.x`, `to.y` for `p3a.*.to.y`, `target` for `p5a.*.target.*`.
+function listKeptFields(resultPath: string): string[] {
+    const segments = resultPath.split(".").slice(2);
     const end = segments.indexOf("*");
 
     return end === -1 ? segments : segments.slice(0, end);
@@ -543,10 +548,10 @@ function hasDereference(place: Place): boolean {
     return place.kind === "dereference" || place.kind === "index" || (place.kind === "field" && hasDereference(place.of));
 }
 
-// The places right behind a parameter, which arrows can name: `point.*`, `pair.start.*`, `holder.*.target.*`.
-function listArrowCandidates(parameter: Parameter): string[] {
-    // Arrows reach the value in a box with `.*`. Elements of a list have no arrow syntax, so they are skipped.
-    const toArrowPath = (base: string, relative: string): string | null => {
+// The places right behind a parameter, which a result can name: `point.*`, `pair.start.*`, `holder.*.target.*`.
+function listPathCandidates(parameter: Parameter): string[] {
+    // Paths reach the value in a box with `.*`. Elements of a list have no path syntax, so they are skipped.
+    const toPath = (base: string, relative: string): string | null => {
         if (relative.split(".").includes("_")) {
             return null;
         }
@@ -558,14 +563,14 @@ function listArrowCandidates(parameter: Parameter): string[] {
     if (type.kind === "reference" || type.kind === "slice") {
         candidates.push(`${parameter.name}.*`);
         for (const relative of listReferencePaths(type.kind === "reference" ? type.target : type.element)) {
-            const path = toArrowPath(`${parameter.name}.*`, relative);
+            const path = toPath(`${parameter.name}.*`, relative);
             if (path) {
                 candidates.push(path);
             }
         }
     } else if (type.kind === "structure" || type.kind === "box") {
         for (const relative of listReferencePaths(type)) {
-            const path = toArrowPath(parameter.name, relative);
+            const path = toPath(parameter.name, relative);
             if (path) {
                 candidates.push(path);
             }
@@ -1494,7 +1499,7 @@ function buildStatements(
         }
         const callArguments = buildArgumentsDeclaringOwned(callee.parameters, operation.third);
         if (callArguments) {
-            pushFunctionCall(callee, callArguments, callee.resultType, mutable, callee.resultArrows.some((arrow) => arrow.fresh) ? "call" : undefined);
+            pushFunctionCall(callee, callArguments, callee.resultType, mutable, listResultPlaces(callee).some(({ fresh }) => fresh) ? "call" : undefined);
         }
     };
 
@@ -1568,16 +1573,16 @@ function buildStatements(
 
         return { base: chosen.place, type, writable: chosen.writable, holder: null };
     };
-    // Slice 14: a call whose result arrow names one field, such as `val v3 = p0(&v2.*);`. While the result is still in use,
+    // Slice 14: a call whose result names one field, such as `val v3 = p0(&v2.*);`. While the result is still in use,
     // the code writes another field of the same value (allowed by R52), the named field or the whole value (rejected), or gives
     // the reference that the argument went through a new target. Then it uses the result, and then reuses the reference.
     const applyFieldResultOperation = (operation: Operation): void => {
         const callee = pick(context.fieldResultFunctions, operation.second);
-        const arrow = callee?.resultArrows[0];
-        if (!callee || !arrow) {
+        const kept = callee && listResultPlaces(callee)[0];
+        if (!callee || !kept) {
             return;
         }
-        const subjectName = arrow.path.split(".")[0];
+        const subjectName = kept.path.split(".")[0];
         let subject: FieldResultTarget | undefined;
         const callArguments: Argument[] = [];
         for (const [index, parameter] of callee.parameters.entries()) {
@@ -1603,9 +1608,9 @@ function buildStatements(
             return;
         }
         const held = declare(false, { kind: "call", callee: callee.name, arguments: callArguments, id: 0 }, callee.resultType);
-        const keptPlace = listKeptFields(arrow.path).reduce((place: Place, field): Place => ({ kind: "field", of: place, field }), subject.base);
+        const keptPlace = listKeptFields(kept.path).reduce((place: Place, field): Place => ({ kind: "field", of: place, field }), subject.base);
         const under = listPlacesUnder(subject.base, subject.type, subject.writable);
-        const kept = under.filter((typed) => isOverlapping(typed.place, keptPlace) && formatPlace(typed.place).length >= formatPlace(keptPlace).length);
+        const keptPlaces = under.filter((typed) => isOverlapping(typed.place, keptPlace) && formatPlace(typed.place).length >= formatPlace(keptPlace).length);
         const disjoint = under.filter((typed) => !isOverlapping(typed.place, keptPlace) && formatPlace(typed.place) !== formatPlace(subject.base));
         const writeOrRead = (typed: TypedPlace | undefined): void => {
             if (typed && typed.writable) {
@@ -1619,7 +1624,7 @@ function buildStatements(
         if (variant <= 10) {
             writeOrRead(pick(disjoint, operation.second));
         } else if (variant <= 12) {
-            writeOrRead(pick(kept, operation.second));
+            writeOrRead(pick(keptPlaces, operation.second));
         } else if (variant === 13 && subject.writable) {
             assignSimpleValue({ place: subject.base, type: subject.type, writable: true }, operation.third);
         } else if (variant <= 15 && subject.holder?.mutable) {
@@ -1642,7 +1647,7 @@ function buildStatements(
         // Later operations leave the result and the references alone, so the statements above decide the verdict.
         held.hidden = true;
         if (subject.holder && roll(60)) {
-            writeOrRead(pick(kept, operation.third));
+            writeOrRead(pick(keptPlaces, operation.third));
         }
         for (const holder of holders) {
             holder.hidden = true;
@@ -1910,7 +1915,7 @@ function buildStatements(
         }
     };
     // Generic calls with a recursive type as `T`: `g2(*a, *b)` with `T = Node`, `g3(*cursor)` with `T = *Node`, which follows
-    // the transitive arrow `g3a.*.*` (R55), and `g0(items(list))` with `T = *Node`.
+    // what it points at, and `g0(items(list))` with `T = *Node`.
     const callGenericOnChain = (operation: Operation, mutable: boolean): void => {
         const source = pick(listNodePlaces(false), operation.second) ?? buildChain(operation, mutable, false);
         if (!source) {
@@ -2316,7 +2321,7 @@ function buildStatements(
         return declare(mutable, closure, { kind: "function", parameters: closure.parameters.map((parameter) => parameter.type), result: { kind: "unit" }, writes, owns: false });
     };
 
-    // Slices 4 and 6: a call whose result points into a list element under the plain arrow of the whole list, such as
+    // Slices 4 and 6: a call whose result points into a list element under the path of the whole list, such as
     // `val v4 = e0(*v3);` for `var v3 = List(*v1, *v2);`. The code follows the result, copies a reference out of it, passes
     // it on, or stores a new reference through it. It writes the target of an element before or after the last use of a
     // value read through the result, so some orders conflict (R8, R9).
@@ -2432,7 +2437,7 @@ function buildStatements(
 
     // Slices 4, 5 and 7: a write reference inside a value that a call takes by value, such as `Hook { handle = &v3 }` for
     // `var v3 = *v1;`. The callee, or a closure with a by-value parameter, stores through it: a reference to its own local,
-    // which dies with the call, a reference to the target of another parameter, with or without an arrow, or nothing. Then
+    // which dies with the call, a reference to the target of another parameter, with or without a common name, or nothing. Then
     // the code reads through `v3`, before or after it writes that other target.
     const applyOwnedWriterOperation = (operation: Operation): void => {
         const target = declare(true, literalOf(operation.first), intType);
@@ -2454,11 +2459,11 @@ function buildStatements(
             useCarriers("Hook");
         }
         const viaClosure = carrier !== 2 && operation.first % 3 === 0;
-        // A list has no arrow syntax, and a closure no arrows. The arrow form needs the type pass to accept it (R22).
-        const canArrow = carrier !== 2 && !viaClosure && getTypeVerdicts().arrowedWriters;
-        // Out of 5: 1 a local, 1 another parameter without an arrow, 3 another parameter under an arrow or nothing.
+        // Only `w3` and `w7` give the two references a common name, and a closure cannot.
+        const canName = carrier !== 2 && !viaClosure;
+        // Out of 5: 1 a local, 1 another parameter without a common name, 3 another parameter with one, or nothing.
         const storeRoll = operation.third % 5;
-        const store = storeRoll === 0 ? "local" : storeRoll === 1 ? "other" : canArrow && operation.first % 2 === 1 ? "arrowed" : "nothing";
+        const store = storeRoll === 0 ? "local" : storeRoll === 1 ? "other" : canName && operation.first % 2 === 1 ? "named" : "nothing";
         const otherArgument: Argument = { moved: false, value: borrowOf(nameOf(other.name)) };
         if (viaClosure) {
             const parameter = nameSource.createName();
@@ -2482,10 +2487,10 @@ function buildStatements(
             const callArguments: Argument[] = [{ moved: false, value: valueOf(nameOf(moved.name)) }, ...(store === "other" ? [otherArgument] : [])];
             pushStatement({ kind: "expression", value: { kind: "call", callee: callable.name, arguments: callArguments, id: 0 }, line: 0 });
         } else {
-            const callees: Record<typeof store, string[]> = { local: ["w0", "w4", "w8"], other: ["w1", "w5", "w9"], nothing: ["w2", "w6", "w10"], arrowed: ["w3", "w7"] };
+            const callees: Record<typeof store, string[]> = { local: ["w0", "w4", "w8"], other: ["w1", "w5", "w9"], nothing: ["w2", "w6", "w10"], named: ["w3", "w7"] };
             const callee = callees[store][carrier] as string;
             useCarriers(callee);
-            const rest: Argument[] = store === "other" || store === "arrowed" ? [otherArgument] : store === "nothing" ? [{ moved: false, value: literalOf(operation.first) }] : [];
+            const rest: Argument[] = store === "other" || store === "named" ? [otherArgument] : store === "nothing" ? [{ moved: false, value: literalOf(operation.first) }] : [];
             pushStatement({ kind: "expression", value: { kind: "call", callee, arguments: [{ moved: true, value: valueOf(nameOf(moved.name)) }, ...rest], id: 0 }, line: 0 });
         }
         const readSlot = (): void => {
@@ -2526,7 +2531,7 @@ function buildStatements(
         const writes = (callable.type as Extract<Type, { kind: "function" }>).writes;
         // `c0` takes the closure with `*`. A writing closure goes there only while the type pass accepts it (R32).
         let callee = `c${operation.third % 3}`;
-        if (callee === "c0" && writes && !getTypeVerdicts().writingClosureByRead) {
+        if (callee === "c0" && writes && !isWritingClosureByReadAccepted()) {
             callee = "c1";
         }
         useCarriers(callee);
@@ -3246,6 +3251,38 @@ function buildStatements(
     return { statements: root.statements, bindings: root.bindings, result, exitValues };
 }
 
+// Gives the functions of the program that `buildFunction` made random places. The bodies do not know them, so some do not fit.
+function addRandomPlaces(source: string, functions: FunctionDeclaration[], seed: number): string {
+    let state = seed + 1;
+    // A small generator of numbers, so that the same plan always gives the same program.
+    const roll = (count: number): number => {
+        state = (state * 48271) % 2147483647;
+
+        return state % count;
+    };
+    const isDeclaration = (line: string): boolean => /^item [A-Z]\w* ?[[=]/.test(line);
+    const lines = source.split("\n");
+    const namer = createPlaceNamer(structures.map(formatStructure), roll, chooseOwnName);
+    const signatureByName = new Map(
+        functions.map((declaration) => {
+            const parameters = declaration.parameters.map(({ name, owned, type }) => `${owned ? "^" : ""}${name}: ${formatType(type)}`.replaceAll(formatType(arenaType), "Arena"));
+            const inArena = listResultPlaces(declaration).map(({ path, fresh }) => `${fresh ? "new " : ""}${path}`);
+            const paths = inArena.length > 0 ? inArena : declaration.parameters.flatMap(listPathCandidates);
+
+            return [declaration.name, namer.nameSignature(`item ${declaration.name}(${parameters.join(", ")}): ${formatType(declaration.resultType)}`, () => paths)] as const;
+        }),
+    );
+
+    return lines
+        .map((line) => {
+            const name = isDeclaration(line) ? undefined : line.match(/^item (\w+)\(/)?.[1];
+            const signature = name === undefined ? undefined : signatureByName.get(name);
+
+            return signature ? `${signature}${functions.find((declaration) => declaration.name === name)?.fallible ? " !" : ""} = {` : line;
+        })
+        .join("\n");
+}
+
 function buildFunction(plan: FunctionPlan, index: number, context: Context): FunctionDeclaration {
     const { nameSource, features } = context;
     // With slice 16, a function may also take a chain or a tree.
@@ -3253,71 +3290,48 @@ function buildFunction(plan: FunctionPlan, index: number, context: Context): Fun
     const parameters: Parameter[] = plan.parameterTypes.map((typeIndex) => {
         const type = palette[typeIndex % palette.length] as Type;
 
-        return { name: nameSource.createName(), owned: type.kind !== "reference" && type.kind !== "slice" && isMoving(type), type, arrows: [] };
+        return { name: nameSource.createName(), owned: type.kind !== "reference" && type.kind !== "slice" && isMoving(type), type };
     });
     const isFileFunction = plan.flavor === 0 && features.resources;
     const isArenaFunction = plan.flavor === 1 && features.arenas;
     if (isFileFunction) {
         const type = pick(fileParameterPalette, plan.seed) as Type;
-        parameters.splice(plan.seed % (parameters.length + 1), 0, { name: nameSource.createName(), owned: type.kind === "file", type, arrows: [] });
+        parameters.splice(plan.seed % (parameters.length + 1), 0, { name: nameSource.createName(), owned: type.kind === "file", type });
     }
-    const arenaParameter: Parameter | null = isArenaFunction ? { name: nameSource.createName(), owned: false, type: plan.seed % 2 === 0 ? readOf(arenaType) : writeOf(arenaType), arrows: [] } : null;
+    const arenaParameter: Parameter | null = isArenaFunction ? { name: nameSource.createName(), owned: false, type: plan.seed % 2 === 0 ? readOf(arenaType) : writeOf(arenaType) } : null;
     if (arenaParameter) {
         parameters.unshift(arenaParameter);
     }
-    const candidates = parameters.flatMap(listArrowCandidates);
-    // Mode 0 to 4: all candidates, which every body fits. Mode 5 to 7: a random part, which may not fit.
-    const chooseArrowPaths = (seed: number): string[] => (plan.arrowMode < 5 ? candidates : candidates.filter((_, candidateIndex) => Math.floor(seed / 2 ** candidateIndex) % 2 === 1));
-    // Values created in the arena may hold references to other parameters (R22). Only a write reference can have arrows.
-    if (arenaParameter && arenaParameter.type.kind === "reference" && arenaParameter.type.access === "write") {
-        arenaParameter.arrows = chooseArrowPaths(plan.seed).filter((path) => path !== `${arenaParameter.name}.*`).map((path): Arrow => ({ field: null, path, fresh: false }));
-    }
-    for (const [parameterIndex, parameter] of parameters.entries()) {
-        const type = parameter.type;
-        if (type.kind !== "reference" || type.access !== "write" || listReferencePaths(type.target).length === 0 || plan.seed % 3 === 0) {
-            continue;
-        }
-        const paths = chooseArrowPaths(plan.seed + parameterIndex);
-        // Mode 6 and 7 use field arrows, which replace what the field points at after the call.
-        parameter.arrows =
-            plan.arrowMode >= 6
-                ? listReferencePaths(type.target).flatMap((relative) => paths.slice(0, 1).map((path): Arrow => ({ field: relative.split(".")[0] as string, path, fresh: false })))
-                : paths.map((path): Arrow => ({ field: null, path, fresh: false }));
-    }
+    const candidates = parameters.flatMap(listPathCandidates);
     const bindings: Binding[] = parameters.map((parameter) => createBinding(parameter.name, parameter.type, false, 1));
 
     let resultType = resultPalette[plan.resultType % resultPalette.length] as Type;
-    let resultArrows: Arrow[] = listReferencePaths(resultType).length === 0 ? [] : chooseArrowPaths(plan.seed * 3 + 1).map((path): Arrow => ({ field: null, path, fresh: false }));
     let resultRequest: ResultRequest | null = { type: resultType, arena: null, seed: plan.seed };
     if (arenaParameter) {
-        // A result in the arena, with a plain arrow or a `new` arrow (R44).
-        resultType = arenaResultPalette[plan.resultType % arenaResultPalette.length] as Type;
-        resultArrows = [{ field: null, path: `${arenaParameter.name}.*`, fresh: plan.arrowMode % 2 === 0 }];
+        // A result in the arena, in any place or in a `new` one (R44).
+        resultType = { ...(arenaResultPalette[plan.resultType % arenaResultPalette.length] as Extract<Type, { kind: "reference" }>), places: [{ path: `${arenaParameter.name}.*`, fresh: plan.nameMode % 2 === 0 }] };
         resultRequest = { type: resultType, arena: { kind: "dereference", of: nameOf(arenaParameter.name) }, seed: plan.seed };
     } else if (isFileFunction && plan.resultType % 3 === 0) {
         resultType = fileType;
-        resultArrows = [];
         resultRequest = { type: resultType, arena: null, seed: plan.seed };
     }
     const fallible = features.errors && plan.failMode < 2;
     const isRecursive = features.recursion && plan.flavor === 2;
     if (isRecursive) {
         resultType = intType;
-        resultArrows = [];
         resultRequest = { type: resultType, arena: null, seed: plan.seed };
     }
-    if (resultType.kind === "unit" || (listReferencePaths(resultType).length > 0 && resultArrows.length === 0)) {
+    if (resultType.kind === "unit" || (listReferencePaths(resultType).length > 0 && candidates.length === 0)) {
         resultRequest = null;
     }
     const name = `f${index}`;
-    const self: FunctionDeclaration | null = isRecursive ? { name, trusted: false, typeParameters: [], parameters, resultType, resultArrows, body: [], result: null, fallible, line: 0, resultLine: 0, endLine: 0 } : null;
+    const self: FunctionDeclaration | null = isRecursive ? { name, trusted: false, typeParameters: [], places: [], parameters, resultType, body: [], result: null, fallible, line: 0, resultLine: 0, endLine: 0 } : null;
     const unownedParameters = new Set(parameters.filter((parameter) => !parameter.owned).map((parameter) => parameter.name));
     const built = buildStatements(plan.operations, bindings, context, plan.seed, 0, resultRequest, { kind: "function", fallible, self, parameters: unownedParameters });
     // Early returns already give the result type. If no final result was found, the value of one of them can stand at the end too.
     built.result ??= built.exitValues[0] ?? null;
     if (!built.result) {
         resultType = { kind: "unit" };
-        resultArrows = [];
     }
     // A file behind a reference parameter is read once, so `size` through a reference appears in every such function.
     for (const parameter of parameters) {
@@ -3326,7 +3340,7 @@ function buildFunction(plan: FunctionPlan, index: number, context: Context): Fun
         }
     }
 
-    return { name, trusted: false, typeParameters: [], parameters, resultType, resultArrows, body: built.statements, result: built.result, fallible, line: 0, resultLine: 0, endLine: 0 };
+    return { name, trusted: false, typeParameters: [], places: [], parameters, resultType, body: built.statements, result: built.result, fallible, line: 0, resultLine: 0, endLine: 0 };
 }
 
 type ProgramOptions = { arenas: boolean; slices: number };
@@ -3350,9 +3364,8 @@ function chooseFeatures(seeds: FeatureSeeds, options: ProgramOptions): Features 
 function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: boolean[], seeds: FeatureSeeds, options: ProgramOptions): GeneratedProgram {
     const nameSource = new NameSource();
     const features = chooseFeatures(seeds, options);
-    // Most programs get every working generic function. Some also get one that breaks its arrows.
-    const generics = listGenericTemplates().filter((template) => !brokenGenerics.has(template.name) || (choices.length % 9 === 1 && template.name === (choices.length % 2 === 0 ? "g6" : "g7")));
-    // Some programs with arenas also get one arena function that breaks its `new` arrow.
+    const generics = listGenericTemplates();
+    // Some programs with arenas also get one arena function that breaks its `new` place.
     const brokenArenaFunction = seeds.arenas % 16 === 3 ? (seeds.arenas === 3 ? "an6" : "an7") : null;
     const arenaFunctions = features.arenas ? listArenaTemplates().filter((template) => !brokenArenaFunctions.has(template.name) || template.name === brokenArenaFunction) : [];
     // Some programs with recursion and errors also get the recursive function that frees its box twice.
@@ -3363,7 +3376,7 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
               (template) => (!template.fallible || features.errors) && (allowsArenas || !mentionsArena(template)) && (!brokenRecursiveFunctions.has(template.name) || template.name === brokenRecursiveFunction),
           )
         : [];
-    // Some programs with slice 14 calls also get the function that returns the field its arrow does not name.
+    // Some programs with slice 14 calls also get the function that returns a field that its signature does not name.
     const brokenFieldResultFunction = seeds.fieldResults === 1 ? "p9" : null;
     const fieldResultFunctions = features.fieldResults ? listFieldResultTemplates().filter((template) => !brokenFieldResultFunctions.has(template.name) || template.name === brokenFieldResultFunction) : [];
     const recursiveTypeFunctions = features.recursiveTypes ? listRecursiveTypeTemplates() : [];
@@ -3378,15 +3391,15 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
         self: null,
         parameters: new Set(),
     });
-    const source = declareArena(formatProgram({
+    const source = addRandomPlaces(declareArena(formatProgram({
         explicitFrees: features.explicitFrees,
-        structures: [
+        structures: listDeclaredStructures([
             ...literalStructures,
             ...(features.arenas ? [quadStructure] : []),
             ...(features.unions ? unionStructures : []),
             ...(features.recursiveTypes ? recursiveStructures : []),
             ...carrierStructures.filter((structure) => usedCarriers.has(structure.name)),
-        ],
+        ]),
         functions: [
             ...generics,
             ...arenaFunctions,
@@ -3397,7 +3410,7 @@ function buildProgram(plans: FunctionPlan[], operations: Operation[], choices: b
             ...functions.slice(generics.length),
         ],
         body: built.statements,
-    }));
+    })), functions.slice(generics.length), plans.reduce((sum, plan) => sum * 31 + plan.seed * 8 + plan.nameMode, choices.length) % 2147483646);
 
     // Parsing the printed text gives every statement its real line number and every call its id.
     try {
@@ -3415,7 +3428,7 @@ function declareArena(source: string): string {
     }
     const lines = printed.split("\n");
     const start = lines[0] === "explicit frees;" ? 1 : 0;
-    const functionStart = lines.length - [...lines].reverse().findIndex((line) => /^item \w+ = /.test(line));
+    const functionStart = lines.length - [...lines].reverse().findIndex((line) => /^item \w+(\[[\w, ]*\])? = /.test(line));
     const [structure, ...functions] = arenaLibrary;
 
     return [...lines.slice(0, start), structure as string, ...lines.slice(start, Math.max(functionStart, start)), ...functions, ...lines.slice(Math.max(functionStart, start))].join("\n");
@@ -3433,7 +3446,7 @@ const operationArbitrary = fc.record({
 const functionPlanArbitrary = fc.record({
     parameterTypes: fc.array(fc.noBias(fc.nat({ max: 60 })), { minLength: 1, maxLength: 3 }),
     resultType: fc.noBias(fc.nat({ max: 60 })),
-    arrowMode: fc.noBias(fc.nat({ max: 7 })),
+    nameMode: fc.noBias(fc.nat({ max: 7 })),
     seed: fc.noBias(fc.nat({ max: 1000 })),
     flavor: fc.noBias(fc.nat({ max: 5 })),
     failMode: fc.noBias(fc.nat({ max: 3 })),

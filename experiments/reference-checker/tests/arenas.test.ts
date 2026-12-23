@@ -3,7 +3,7 @@ import { checkProgram, type Law, type Verdict } from "../src/checker.ts";
 import { arenaLibrary } from "../src/library.ts";
 import { parseProgram } from "../src/parser.ts";
 
-const structures = ["item Point = structure { x: int; y: int; };", "item Link = structure { value: int; next: *int; };"];
+const structures = ["item Point = structure { x: int; y: int; };", "item Link[place] = structure { value: int; next: *int -> place; };"];
 
 // Line numbers in the tests count from the first line after the structures, and after the mode line.
 function checkAutomatic(lines: string[]): Verdict {
@@ -101,32 +101,32 @@ describe("arenas", () => {
         });
     });
 
-    describe("new arrows", () => {
-        it("accepts both write references when checking a function with a new arrow that is called twice", () => {
+    describe("new places", () => {
+        it("accepts both write references when checking a function with a `new` result that is called twice", () => {
             const result = checkAutomatic([...makeFresh, "val pool = Arena { used = 0 };", "val handle = *pool;", "val first = makeFresh(handle);", "val second = makeFresh(handle);", "first.*.x = 2;", "second.*.x = 3;", "val sum = first.*.x + second.*.x;"]);
 
             expect(result).toEqual({ accepted: true });
         });
 
-        it("accepts both cells when checking a function with a plain arrow into the arena that is called twice", () => {
+        it("accepts both cells when checking a function with a plain path into the arena that is called twice", () => {
             const result = checkAutomatic([...findAny, "val arena = Arena { used = 0 };", "val handle = *arena;", "val first = findAny(handle);", "val second = findAny(handle);", "first.*.x = 2;", "second.*.x = 3;"]);
 
             expect(result).toEqual({ accepted: true });
         });
 
-        it("accepts the new arrow when checking a callee that returns the cell of another function with a plain arrow", () => {
+        it("accepts the `new` result when checking a callee that returns the cell of another function with a plain path", () => {
             const result = checkAutomatic([...findAny, "item makeFresh(arena: *Arena): &Point -> new arena.* = {", "    return findAny(arena);", "};"]);
 
             expect(result).toEqual({ accepted: true });
         });
 
-        it("rejects with L6 when checking a callee that returns a parameter under a new arrow", () => {
+        it("rejects with L6 when checking a callee that returns a parameter as a `new` result", () => {
             const result = checkAutomatic(["item makeFresh(arena: *Arena, point: *Point): *Point -> new arena.* = {", "    return point;", "};"]);
 
             expectRejection(result, "L6 honest signature", 2);
         });
 
-        it("rejects with the type rule R44 when checking a new arrow on a parameter that is not an arena", () => {
+        it("rejects with the type rule R44 when checking a `new` result from a parameter that is not an arena", () => {
             const result = checkAutomatic(["item makeFresh(point: *Point): *Point -> new point.* = {", "    return point;", "};"]);
 
             expectTypeRejection(result, "R44");
@@ -134,7 +134,7 @@ describe("arenas", () => {
     });
 
     describe("callee stores", () => {
-        const stash = ["item stash(arena: &Arena -> target.*, target: *int): *Link -> arena.* = {", "    return create(*arena.*, Link { value = 1, next = target });", "};"];
+        const stash = ["item stash(arena: &Arena, target: *int): *Link[target.*] -> arena.* = {", "    return create(*arena.*, Link { value = 1, next = target });", "};"];
 
         it("accepts the read when checking a value that a callee stored into the arena and that is read before a write", () => {
             const result = checkAutomatic([...stash, "var x = 1;", "var pool = Arena { used = 0 };", "val link = stash(&pool, *x);", "val y = link.*.next.*;", "x = 2;"]);
@@ -148,10 +148,10 @@ describe("arenas", () => {
             expectRejection(result, "L3 no dangling", 11);
         });
 
-        it("rejects with L6 when checking a callee that stores a reference to a parameter into the arena without an arrow", () => {
+        it("accepts a callee that stores a reference to a parameter into the arena when the caller cannot reach the new cell", () => {
             const result = checkAutomatic(["item stash(arena: *Arena, target: *int): unit = {", "    val link = create(*arena.*, Link { value = 1, next = target });", "};"]);
 
-            expectRejection(result, "L6 honest signature", 3);
+            expect(result).toEqual({ accepted: true });
         });
     });
 });

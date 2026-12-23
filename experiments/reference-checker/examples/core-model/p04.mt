@@ -1,6 +1,4 @@
-item Holder = structure {
-    seen: *int;
-};
+item Holder[place] = structure { seen: *int -> place; };
 var a = 1;
 var b = 2;
 var h = Holder { seen = *a };

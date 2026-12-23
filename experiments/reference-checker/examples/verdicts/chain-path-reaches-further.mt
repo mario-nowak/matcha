@@ -1,6 +1,6 @@
-// Rejected: the arrow names the second node, but inside the function that place stands for the third node too.
-item Cell = moving structure { data: *int; next: Rest; };
-item Rest = moving union { End: int, More: &Cell };
+// Rejected: the path names the second node, but inside the function that place stands for the third node too.
+item Cell[data, more] = moving structure { data: *int -> data; next: Rest[data, more]; };
+item Rest[data, more] = moving union { End: int, More: &Cell[data, more] -> more };
 item third(first: &Cell): *int -> first.*.next.More.*.data.* = {
     match &first.*.next {
         End(stop) => { }

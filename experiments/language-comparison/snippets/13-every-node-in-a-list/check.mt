@@ -1,6 +1,6 @@
-item Node = moving structure { name: *int; comment: *int; next: Next; };
-item Next = moving union { End: int, More: Box<Node> };
-item rename(node: &Node { name -> text.* }, text: *int): unit = {
+item Node[names, comments] = moving structure { name: *int -> names; comment: *int -> comments; next: Next[names, comments]; };
+item Next[names, comments] = moving union { End: int, More: Box<Node[names, comments]> };
+item rename[names, comments](node: &Node[names, comments], text: *int -> names): unit = {
     node.*.name = text;
     match &node.*.next { End(end) => { } More(more) => { rename(&more.*.*, text); } }
 };

@@ -1,9 +1,9 @@
 // Rejected: rooms and halls alternate. The caller reaches the result a second time through the hall.
-item Room = moving structure { size: *int; door: Door; };
-item Door = moving union { Wall: int, Open: &Hall };
-item Hall = moving structure { width: *int; back: Exit; };
-item Exit = moving union { Dead: int, Way: &Room };
-item nextRoom(from: &Room): &Room -> from.*.* = {
+item Room[size, open, width, way] = moving structure { size: *int -> size; door: Door[size, open, width, way]; };
+item Door[size, open, width, way] = moving union { Wall: int, Open: &Hall[size, open, width, way] -> open };
+item Hall[size, open, width, way] = moving structure { width: *int -> width; back: Exit[size, open, width, way]; };
+item Exit[size, open, width, way] = moving union { Dead: int, Way: &Room[size, open, width, way] -> way };
+item nextRoom[size](from: &Room[size, size, size, size]): &Room -> size = {
     match &from.*.door {
         Wall(wall) => { }
         Open(hall) => {

@@ -156,13 +156,13 @@ describe("checker", () => {
     });
 
     it("rejects with L1 when checking a structure literal that reads a place after borrowing it for an earlier field", () => {
-        const result = checkSource(["item Lever = moving structure { handle: &int; spare: int; };", "var target = 1;", "var lever = Lever { handle = &target, spare = target };"]);
+        const result = checkSource(["item Lever[place] = moving structure { handle: &int -> place; spare: int; };", "var target = 1;", "var lever = Lever { handle = &target, spare = target };"]);
 
         expectRejection(result, "L1 exclusive writer", 3);
     });
 
     it("rejects with L1 when checking an assignment of a structure whose new value points into the old one", () => {
-        const result = checkSource(["item Lever = moving structure { handle: &int; spare: int; };", "var target = 0;", "var lever = Lever { handle = &target, spare = 1 };", "lever = Lever { handle = &lever.spare, spare = 2 };"]);
+        const result = checkSource(["item Lever[place] = moving structure { handle: &int -> place; spare: int; };", "var target = 0;", "var lever = Lever { handle = &target, spare = 1 };", "lever = Lever { handle = &lever.spare, spare = 2 };"]);
 
         expectRejection(result, "L1 exclusive writer", 4);
     });

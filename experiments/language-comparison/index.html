@@ -69,7 +69,7 @@ mark{background:var(--mark);color:var(--markink);border-radius:3px;padding:1px 2
 </head>
 <body>
 <div class="band top">
-<h1>Matcha's arrows win in functions, and get long when data holds references</h1>
+<h1>Matcha names places like Rust names lifetimes, and it can also point at a single field</h1>
 <p><span>Twenty examples in three languages. Every Rust and Mojo version went through the real compiler, and Matcha through the prototype checker. Yellow marks the notation that is only there for memory.</span></p>
 </div>
 <div class="band">
@@ -92,7 +92,7 @@ mark{background:var(--mark);color:var(--markink);border-radius:3px;padding:1px 2
 <tr><th scope="row"><a href="#11-freeing-an-arena">Freeing an arena too early</a></th><td><b class="good">Caught</b></td><td><b class="good">Caught</b></td><td><b class="good">Caught</b></td></tr>
 <tr><th scope="row"><a href="#12-reference-inside-a-new-place">A new place in an arena keeps a reference</a></th><td><b class="good">Caught</b></td><td><b class="good">Caught</b></td><td><b class="miss">Lets it through</b></td></tr>
 <tr><th scope="row"><a href="#13-every-node-in-a-list">A function changes one field of every node</a></th><td><b class="good">Works</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
-<tr><th scope="row"><a href="#14-only-this-node">A function changes only one node</a></th><td><b class="wait">Not yet</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
+<tr><th scope="row"><a href="#14-only-this-node">A function changes only one node</a></th><td><b class="strict">Rejected</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
 <tr><th scope="row"><a href="#15-one-side-of-a-tree">Changing the left side while the right one is in use</a></th><td><b class="good">Works</b></td><td><b class="strict">Rejected</b></td><td><b class="good">Works</b></td></tr>
 <tr><th scope="row"><a href="#16-an-error-in-the-middle">An error after memory was allocated</a></th><td><b class="good">Caught</b></td><td><b class="good">Works</b></td><td><b class="good">Works</b></td></tr>
 <tr class="split"><th colspan="4">Larger programs</th></tr>
@@ -106,44 +106,69 @@ mark{background:var(--mark);color:var(--markink);border-radius:3px;padding:1px 2
 <div><dt><b class="good">Works</b> <b class="good">Caught</b></dt><dd>The right answer.</dd></div>
 <div><dt><b class="strict">Rejected</b></dt><dd>The program is safe, but the compiler refuses it.</dd></div>
 <div><dt><b class="miss">Lets it through</b></dt><dd>A value changes while someone still reads or writes it.</dd></div>
-<div><dt><b class="wait">Not yet</b></dt><dd>Meant to work, but not built.</dd></div>
 </dl>
 </div>
 <div>
 <h2>How much notation the larger programs need</h2>
 <p>Characters of yellow notation in the version that compiles. A rough measure: it counts how much there is, not how hard it is.</p>
-<div class="bars"><h3><a href="#1-json-parser">A JSON parser whose texts point into the input</a></h3><p><span>Matcha</span><i style="width:13.0%"></i><b>102</b></p><p><span>Rust</span><i style="width:11.7%"></i><b>92</b></p><p><span>Mojo</span><i style="width:40.4%"></i><b>317</b></p></div><div class="bars"><h3><a href="#2-syntax-tree">A syntax tree in an arena, with names that point into the source</a></h3><p><span>Matcha</span><i style="width:33.8%"></i><b>265</b></p><p><span>Rust</span><i style="width:19.9%"></i><b>156</b></p><p><span>Mojo</span><i style="width:72.0%"></i><b>565</b></p></div><div class="bars"><h3><a href="#3-type-checker">A type checker that writes types into every node</a></h3><p><span>Matcha</span><i style="width:16.7%"></i><b>131</b></p><p><span>Rust</span><i style="width:19.1%"></i><b>150</b></p><p><span>Mojo</span><i style="width:65.0%"></i><b>510</b></p></div><div class="bars"><h3><a href="#4-cache">A cache that returns a writable entry, and evicts old ones</a></h3><p><span>Matcha</span><i style="width:2.3%"></i><b>18</b></p><p><span>Rust</span><i style="width:0.0%"></i><b>0</b></p><p><span>Mojo</span><i style="width:3.2%"></i><b>25</b></p></div>
+<div class="bars"><h3><a href="#1-json-parser">A JSON parser whose texts point into the input</a></h3><p><span>Matcha</span><i style="width:32.9%"></i><b>258</b></p><p><span>Rust</span><i style="width:11.7%"></i><b>92</b></p><p><span>Mojo</span><i style="width:40.4%"></i><b>317</b></p></div><div class="bars"><h3><a href="#2-syntax-tree">A syntax tree in an arena, with names that point into the source</a></h3><p><span>Matcha</span><i style="width:50.7%"></i><b>398</b></p><p><span>Rust</span><i style="width:19.9%"></i><b>156</b></p><p><span>Mojo</span><i style="width:72.0%"></i><b>565</b></p></div><div class="bars"><h3><a href="#3-type-checker">A type checker that writes types into every node</a></h3><p><span>Matcha</span><i style="width:47.3%"></i><b>371</b></p><p><span>Rust</span><i style="width:19.1%"></i><b>150</b></p><p><span>Mojo</span><i style="width:65.0%"></i><b>510</b></p></div><div class="bars"><h3><a href="#4-cache">A cache that returns a writable entry, and evicts old ones</a></h3><p><span>Matcha</span><i style="width:2.3%"></i><b>18</b></p><p><span>Rust</span><i style="width:0.0%"></i><b>0</b></p><p><span>Mojo</span><i style="width:3.2%"></i><b>25</b></p></div>
 </div>
 </div>
 </div>
 <div class="band zone">
 <h2>What I take from it</h2>
 <div class="find">
-<div><h3>Better than Rust: functions that hand out references</h3><p>An arrow names the exact field, so the caller can keep using the rest. Rust rejects six safe examples here. For five of them there is a way around it: a second lifetime, an index, or no function at all.</p></div>
-<div><h3>Worse than Rust: data full of references</h3><p>In the syntax tree, each signature must list every field that points into the source. Rust writes this once in the type, and the functions only pass it on. Short snippets do not show this weak spot.</p></div>
+<div><h3>Better than Rust: functions that hand out references</h3><p>A path names the exact field, so the caller can keep using the rest. Matcha also follows a reference from line to line, so a new target frees the old one. Rust rejects six safe examples here at the first attempt, and Matcha rejects one.</p></div>
+<div><h3>As good as Rust, but longer: data full of references</h3><p>Types name their places once, and the functions pass them on. The three programs with such data say the same as in Rust. They need more than twice as many characters, but only a few more marks (37 and 33 in the syntax tree): the names are words such as <code>source</code>, where Rust writes <code>'s</code>.</p></div>
 <div><h3>Mojo is closer than we thought</h3><p>It can also name a single field in a signature. But it protects only against memory that is gone. It does not stop one name from changing a value that another name still reads.</p></div>
+</div>
+</div>
+</div>
+<div class="band zone">
+<h2>How to read the Matcha signatures</h2>
+<div class="rules">
+<ul>
+<li><code>-&gt;</code> says where a reference points: to a name such as <code>names</code>, or to a path such as <code>stock.*.count</code>.</li>
+<li><code>[names, types]</code> gives a type the places that it needs inside. A type or a function declares such names in brackets.</li>
+<li>The same name twice means that both references may point into the same places. So <code>declare</code> shows that the scope may keep <code>name</code> and <code>type</code>.</li>
+<li>A parameter without a name points to a place of its own. Then the function cannot keep it.</li>
+<li>Inside a function, the compiler follows each reference from line to line. A new target frees the old one.</li>
+<li><code>-&gt; new arena.*</code> is a new place in the arena, which nobody else can reach.</li>
+</ul>
+<pre><code>item Symbol<mark>[names, types]</mark> = structure {
+    name: text <mark>-&gt; names</mark>;
+    type: *Type <mark>-&gt; types</mark>;
+};
+item Scope<mark>[names, types]</mark> = moving structure {
+    symbols: List&lt;Symbol<mark>[names, types]</mark>&gt;;
+    depth: int;
+};
+
+item declare<mark>[names, types]</mark>(scope: &amp;Scope<mark>[names, types]</mark>, name: text <mark>-&gt; names</mark>, type: *Type <mark>-&gt; types</mark>): unit ! OutOfMemory
+
+item countOf(stock: &amp;Stock): &amp;int <mark>-&gt; stock.*.count</mark></code></pre>
 </div>
 </div>
 <div class="band">
 <h2>Larger programs</h2>
-<p class="lead"><span>These count most, because short examples flatter every notation. The Matcha code is what the language should look like. The checker saw a program with the same structure in the notation of the prototype. For the type checker, it accepts only a coarser signature today.</span></p>
+<p class="lead"><span>These count most, because short examples flatter every notation. The Matcha code is what the language should look like. The checker saw a program with the same structure and the same signatures in the syntax of the prototype.</span></p>
 
 <article id="1-json-parser">
-<header><h3>A JSON parser whose texts point into the input</h3><p>The texts of the tree point into the input. Rust says <code>'t</code> once at <code>impl&lt;'t&gt; Parser&lt;'t&gt;</code>, and most methods stay clean. Matcha repeats <code>-&gt; self.*.input[_]</code> in four signatures. It is easy to read, but it is noise. In return, <code>Json</code> and <code>Member</code> have no parameters in Matcha. One thing is new here: <code>parseNumber</code> has no arrow, because a number holds no text. Today's checker still asks for one.</p><p class="best">Reads best to me: <strong>Rust</strong></p></header>
-<div class="signatures"><h4>The hardest signature</h4><p>Matcha</p><pre><code>item parseObject(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! JsonError</code></pre><p>Rust</p><pre><code>fn parse_object(&amp;mut self) -&gt; Result&lt;Json<mark>&lt;'t&gt;</mark>, JsonError&gt;</code></pre><p>Mojo</p><pre><code>def parse_object(mut self) raises JsonError -&gt; Json<mark>[Self.origin]</mark></code></pre></div>
+<header><h3>A JSON parser whose texts point into the input</h3><p>The texts of the tree point into the input. Matcha and Rust say the same thing: the types name their source once. Rust writes <code>'t</code> once at <code>impl&lt;'t&gt; Parser&lt;'t&gt;</code>, and most methods stay clean. Matcha repeats <code>[source]</code> on each function. If methods stand inside their type, that goes away.</p><p class="best">Reads best to me: <strong>Rust</strong></p></header>
+<div class="signatures"><h4>The hardest signature</h4><p>Matcha</p><pre><code>item parseObject<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): Json<mark>[source]</mark> ! JsonError</code></pre><p>Rust</p><pre><code>fn parse_object(&amp;mut self) -&gt; Result&lt;Json<mark>&lt;'t&gt;</mark>, JsonError&gt;</code></pre><p>Mojo</p><pre><code>def parse_object(mut self) raises JsonError -&gt; Json<mark>[Self.origin]</mark></code></pre></div>
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
-<section><h4>Matcha <b class="good">Works</b><span class="planned">new notation</span></h4><pre><code>item Json = moving union {
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Json<mark>[source]</mark> = moving union {
     Null,
     Boolean: boolean,
     Number: int,
-    Text: text,
-    List: List&lt;Json&gt;,
-    Object: List&lt;Member&gt;,
+    Text: text <mark>-&gt; source</mark>,
+    List: List&lt;Json<mark>[source]</mark>&gt;,
+    Object: List&lt;Member<mark>[source]</mark>&gt;,
 };
-item Member = moving structure { key: text; value: Json; };
+item Member<mark>[source]</mark> = moving structure { key: text <mark>-&gt; source</mark>; value: Json<mark>[source]</mark>; };
 item JsonError = error { Unexpected: int, OutOfMemory };
 
-item Parser = structure { input: text; position: int; allocator: Allocator; };
+item Parser<mark>[source]</mark> = structure { input: text <mark>-&gt; source</mark>; position: int; allocator: Allocator; };
 
 item peek(self: *Parser): byte = match {
     self.*.position &lt; self.*.input.length =&gt; self.*.input.bytes()[self.*.position],
@@ -161,7 +186,7 @@ item expect(self: &amp;Parser, character: byte): unit ! JsonError = {
     self.*.skip();
 };
 
-item parseText(self: &amp;Parser): text <mark>-&gt; self.*.input[_]</mark> ! JsonError = {
+item parseText<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): text <mark>-&gt; source</mark> ! JsonError = {
     try self.*.expect(<i>'&quot;'</i>);
     val start = self.*.position;
     while self.*.peek() != <i>'&quot;'</i> {
@@ -173,7 +198,7 @@ item parseText(self: &amp;Parser): text <mark>-&gt; self.*.input[_]</mark> ! Jso
     return self.*.input[start..end];
 };
 
-item parseNumber(self: &amp;Parser): Json ! JsonError = {
+item parseNumber<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): Json<mark>[source]</mark> ! JsonError = {
     val start = self.*.position;
     var number = 0;
     while self.*.peek() &gt;= <i>'0'</i> and self.*.peek() &lt;= <i>'9'</i> {
@@ -184,7 +209,7 @@ item parseNumber(self: &amp;Parser): Json ! JsonError = {
     return Json.Number(number);
 };
 
-item parseList(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! JsonError = {
+item parseList<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): Json<mark>[source]</mark> ! JsonError = {
     try self.*.expect(<i>'['</i>);
     var values = List&lt;Json&gt;.empty(self.*.allocator);
     errdefer free(^values);
@@ -198,7 +223,7 @@ item parseList(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! Jso
     return Json.List(values);
 };
 
-item parseObject(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! JsonError = {
+item parseObject<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): Json<mark>[source]</mark> ! JsonError = {
     try self.*.expect(<i>'{'</i>);
     var members = List&lt;Member&gt;.empty(self.*.allocator);
     errdefer free(^members);
@@ -216,7 +241,7 @@ item parseObject(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! J
     return Json.Object(members);
 };
 
-item parseValue(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! JsonError = {
+item parseValue<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): Json<mark>[source]</mark> ! JsonError = {
     self.*.skipWhitespace();
     return match self.*.peek() {
         <i>'{'</i> =&gt; try self.*.parseObject(),
@@ -226,7 +251,7 @@ item parseValue(self: &amp;Parser): Json <mark>-&gt; self.*.input[_]</mark> ! Js
     };
 };
 
-item find(json: *Json, name: text): ?*Json <mark>-&gt; json.*</mark> = {
+item find<mark>[source]</mark>(json: *Json<mark>[source]</mark>, name: text): ?*Json<mark>[source]</mark> <mark>-&gt; json.*</mark> = {
     match json.* {
         Object(members) =&gt; {
             for member in members.*.items() {
@@ -238,8 +263,7 @@ item find(json: *Json, name: text): ?*Json <mark>-&gt; json.*</mark> = {
     return null;
 };
 
-<i>// The text points into the input, not into the tree. So it can stay after the tree is freed.</i>
-item getText(json: *Json): ?text <mark>-&gt; json.*.Text[_]</mark> = match json.* {
+item getText<mark>[source]</mark>(json: *Json<mark>[source]</mark>): ?text <mark>-&gt; source</mark> = match json.* {
     Text(content) =&gt; content.*,
     else =&gt; null,
 };
@@ -503,45 +527,47 @@ def main() raises:
 </article>
 
 <article id="2-syntax-tree">
-<header><h3>A syntax tree in an arena, with names that point into the source</h3><p>This is where Matcha is worst. The signature must list each field that keeps a text: <code>Form.Name</code> and <code>Call.callee</code>. A new kind of node with a name would change every signature. In Rust, <code>Expression&lt;'r, 's&gt;</code> carries that along, and the functions only pass it on.</p><p class="best">Reads best to me: <strong>Rust</strong></p></header>
-<div class="signatures"><h4>The hardest signature</h4><p>Matcha</p><pre><code>item parseSum(parser: &amp;Parser, arena: *Arena): *Expression <mark>{ Form.Name -&gt; parser.*.source[_], Call.callee -&gt; parser.*.source[_] }</mark> <mark>-&gt; new arena.*</mark> ! SyntaxError</code></pre><p>Rust</p><pre><code>fn parse_sum<mark>&lt;'r, 's&gt;</mark>(parser: &amp;mut Parser<mark>&lt;'s&gt;</mark>, arena: <mark>&amp;'r</mark> Bump) -&gt; Result&lt;<mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark>, SyntaxError&gt;</code></pre><p>Mojo</p><pre><code>def parse_sum<mark>[
+<header><h3>A syntax tree in an arena, with names that point into the source</h3><p><code>Expression</code> has two places: <code>nodes</code> for the other nodes, and <code>source</code> for the texts. The functions only pass them on, as in Rust. A new kind of node changes no signature. Matcha needs more notation, because it also says where the result itself is: <code>-&gt; new arena.*</code>.</p><p class="best">Reads best to me: <strong>Rust, by a little</strong></p></header>
+<div class="signatures"><h4>The hardest signature</h4><p>Matcha</p><pre><code>item parseSum<mark>[source]</mark>(parser: &amp;Parser<mark>[source]</mark>, arena: *Arena): *Expression<mark>[new arena.*, source]</mark> <mark>-&gt; new arena.*</mark> ! SyntaxError</code></pre><p>Rust</p><pre><code>fn parse_sum<mark>&lt;'r, 's&gt;</mark>(parser: &amp;mut Parser<mark>&lt;'s&gt;</mark>, arena: <mark>&amp;'r</mark> Bump) -&gt; Result&lt;<mark>&amp;'r</mark> Expression<mark>&lt;'r, 's&gt;</mark>, SyntaxError&gt;</code></pre><p>Mojo</p><pre><code>def parse_sum<mark>[
 nodes: ImmOrigin, source: ImmOrigin
 ]</mark>(mut parser: Parser<mark>[source]</mark>, <mark>ref[nodes]</mark> arena: Arena) raises SyntaxError -&gt; Node<mark>[nodes, source]</mark></code></pre></div>
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
-<section><h4>Matcha <b class="good">Works</b><span class="planned">new notation</span></h4><pre><code>item Expression = structure { form: Form; line: int; };
-item Form = union {
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Expression<mark>[nodes, source]</mark> = structure { form: Form<mark>[nodes, source]</mark>; line: int; };
+item Form<mark>[nodes, source]</mark> = union {
     Number: int,
-    Name: text,
-    Add: Pair,
-    Call: Call,
+    Name: text <mark>-&gt; source</mark>,
+    Add: Pair<mark>[nodes, source]</mark>,
+    Call: Call<mark>[nodes, source]</mark>,
 };
-item Pair = structure { left: *Expression; right: *Expression; };
-item Call = structure { callee: text; argument: *Expression; };
+item Pair<mark>[nodes, source]</mark> = structure {
+    left: *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark>;
+    right: *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark>;
+};
+item Call<mark>[nodes, source]</mark> = structure { callee: text <mark>-&gt; source</mark>; argument: *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark>; };
 item SyntaxError = error { Unexpected: int, OutOfMemory };
 
-item Parser = structure { source: text; position: int; line: int; };
+item Parser<mark>[source]</mark> = structure { input: text <mark>-&gt; source</mark>; position: int; line: int; };
 
 item peek(self: *Parser): byte = match {
-    self.*.position &lt; self.*.source.length =&gt; self.*.source.bytes()[self.*.position],
+    self.*.position &lt; self.*.input.length =&gt; self.*.input.bytes()[self.*.position],
     else =&gt; 0,
 };
 
 item skip(self: &amp;Parser): unit = { self.*.position += 1; };
 
-item takeWhile(self: &amp;Parser, isPart: *(character: byte) =&gt; boolean): text <mark>-&gt; self.*.source[_]</mark> = {
+item takeWhile<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>, isPart: *(character: byte) =&gt; boolean): text <mark>-&gt; source</mark> = {
     val start = self.*.position;
     while isPart(self.*.peek()) { self.*.skip(); }
-    return self.*.source[start..self.*.position];
+    return self.*.input[start..self.*.position];
 };
 
-item takeName(self: &amp;Parser): text <mark>-&gt; self.*.source[_]</mark> ! SyntaxError = {
+item takeName<mark>[source]</mark>(self: &amp;Parser<mark>[source]</mark>): text <mark>-&gt; source</mark> ! SyntaxError = {
     val name = self.*.takeWhile(*isLetter);
     if name.length == 0 { return .Unexpected(self.*.position); }
     return name;
 };
 
-<i>// Every new node may keep a text from the source.</i>
-item parseAtom(parser: &amp;Parser, arena: *Arena): *Expression <mark>{ Form.Name -&gt; parser.*.source[_], Call.callee -&gt; parser.*.source[_] }</mark> <mark>-&gt; new arena.*</mark> ! SyntaxError = {
+item parseAtom<mark>[source]</mark>(parser: &amp;Parser<mark>[source]</mark>, arena: *Arena): *Expression<mark>[new arena.*, source]</mark> <mark>-&gt; new arena.*</mark> ! SyntaxError = {
     val line = parser.*.line;
     if isDigit(parser.*.peek()) {
         return try arena.*.create(Expression { form = Form.Number(try parser.*.takeWhile(*isDigit).toInt()), line = line });
@@ -556,7 +582,7 @@ item parseAtom(parser: &amp;Parser, arena: *Arena): *Expression <mark>{ Form.Nam
     return try arena.*.create(Expression { form = Form.Call(.{ callee = name, argument = argument }), line = line });
 };
 
-item parseSum(parser: &amp;Parser, arena: *Arena): *Expression <mark>{ Form.Name -&gt; parser.*.source[_], Call.callee -&gt; parser.*.source[_] }</mark> <mark>-&gt; new arena.*</mark> ! SyntaxError = {
+item parseSum<mark>[source]</mark>(parser: &amp;Parser<mark>[source]</mark>, arena: *Arena): *Expression<mark>[new arena.*, source]</mark> <mark>-&gt; new arena.*</mark> ! SyntaxError = {
     var sum = try parseAtom(&amp;parser.*, arena);
     while parser.*.peek() == <i>'+'</i> {
         parser.*.skip();
@@ -567,7 +593,7 @@ item parseSum(parser: &amp;Parser, arena: *Arena): *Expression <mark>{ Form.Name
 };
 
 <i>// Adds up two numbers. All other nodes stay as they are, so the result can be an old node or a new one.</i>
-item simplify(expression: *Expression, arena: *Arena): *Expression <mark>{ Pair.left -&gt; expression.*.*, Pair.right -&gt; expression.*.* }</mark> <mark>-&gt; new arena.*, expression.*</mark> ! OutOfMemory = {
+item simplify<mark>[nodes, source]</mark>(expression: *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark>, arena: *Arena <mark>-&gt; nodes</mark>): *Expression<mark>[nodes, source]</mark> <mark>-&gt; nodes</mark> ! OutOfMemory = {
     match expression.*.form {
         Add(pair) =&gt; {
             val left = try simplify(pair.*.left, arena);
@@ -801,45 +827,51 @@ def main() raises:
 </article>
 
 <article id="3-type-checker">
-<header><h3>A type checker that writes types into every node</h3><p><code>check</code> writes types into the tree and names into the scope. Matcha needs a little less notation than Rust here, but it is harder to read: three groups of arrows, and <code>scope.*.*</code> means &quot;somewhere behind the scope&quot;, which is vague. The checker accepts only a coarser version today. Rust is calm: two lifetimes, always the same.</p><p class="best">Reads best to me: <strong>Rust</strong></p></header>
-<div class="signatures"><h4>The hardest signature</h4><p>Matcha</p><pre><code>item check(node: &amp;Node <mark>{ Node.type -&gt; scope.*.* }</mark>, scope: &amp;Scope <mark>{ Symbol.name -&gt; node.*.*, Symbol.type -&gt; scope.*.* }</mark>): *Type <mark>-&gt; scope.*.*</mark> ! TypeError</code></pre><p>Rust</p><pre><code>fn check<mark>&lt;'s, 't&gt;</mark>(node: &amp;mut Node<mark>&lt;'s, 't&gt;</mark>, scope: &amp;mut Scope<mark>&lt;'s, 't&gt;</mark>) -&gt; Result&lt;<mark>&amp;'t</mark> Type, TypeError<mark>&lt;'s&gt;</mark>&gt;</code></pre><p>Mojo</p><pre><code>def check<mark>[
+<header><h3>A type checker that writes types into every node</h3><p><code>check</code> writes types into the tree and names into the scope. Matcha and Rust are now nearly the same: two names, always the same ones. The names in Matcha are words, and <code>text -&gt; names</code> stands where Rust writes <code>&amp;'s str</code>.</p><p class="best">Reads best to me: <strong>Even</strong></p></header>
+<div class="signatures"><h4>The hardest signature</h4><p>Matcha</p><pre><code>item check<mark>[names, types]</mark>(node: &amp;Node<mark>[names, types]</mark>, scope: &amp;Scope<mark>[names, types]</mark>): *Type <mark>-&gt; types</mark> ! TypeError<mark>[names]</mark></code></pre><p>Rust</p><pre><code>fn check<mark>&lt;'s, 't&gt;</mark>(node: &amp;mut Node<mark>&lt;'s, 't&gt;</mark>, scope: &amp;mut Scope<mark>&lt;'s, 't&gt;</mark>) -&gt; Result&lt;<mark>&amp;'t</mark> Type, TypeError<mark>&lt;'s&gt;</mark>&gt;</code></pre><p>Mojo</p><pre><code>def check<mark>[
 source: ImmOrigin, types: ImmOrigin
 ]</mark>(mut node: Node<mark>[source, types]</mark>, mut scope: Scope<mark>[source, types]</mark>) raises TypeError -&gt; Pointer[Type, types]</code></pre></div>
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
-<section><h4>Matcha <b class="good">Works</b><span class="planned">new notation</span></h4><pre><code>item Type = structure { name: text; size: int; };
-item Symbol = structure { name: text; type: *Type; };
-item Scope = moving structure { symbols: List&lt;Symbol&gt;; depth: int; };
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Type = moving structure { name: String; size: int; };
+item Symbol<mark>[names, types]</mark> = structure { name: text <mark>-&gt; names</mark>; type: *Type <mark>-&gt; types</mark>; };
+item Scope<mark>[names, types]</mark> = moving structure { symbols: List&lt;Symbol<mark>[names, types]</mark>&gt;; depth: int; };
 
-item Node = moving structure { type: ?*Type; form: Form; };
-item Form = moving union {
-    Name: text,
-    Add: Pair,
-    Let: Let,
+item Node<mark>[names, types]</mark> = moving structure { type: ?*Type <mark>-&gt; types</mark>; form: Form<mark>[names, types]</mark>; };
+item Form<mark>[names, types]</mark> = moving union {
+    Name: text <mark>-&gt; names</mark>,
+    Add: Pair<mark>[names, types]</mark>,
+    Let: Let<mark>[names, types]</mark>,
 };
-item Pair = moving structure { left: Box&lt;Node&gt;; right: Box&lt;Node&gt;; };
-item Let = moving structure { name: text; value: Box&lt;Node&gt;; body: Box&lt;Node&gt;; };
-item TypeError = error { UnknownName: text, Mismatch, OutOfMemory };
+item Pair<mark>[names, types]</mark> = moving structure { left: Box&lt;Node<mark>[names, types]</mark>&gt;; right: Box&lt;Node<mark>[names, types]</mark>&gt;; };
+item Let<mark>[names, types]</mark> = moving structure {
+    name: text <mark>-&gt; names</mark>;
+    value: Box&lt;Node<mark>[names, types]</mark>&gt;;
+    body: Box&lt;Node<mark>[names, types]</mark>&gt;;
+};
+item TypeError<mark>[names]</mark> = error { UnknownName: text <mark>-&gt; names</mark>, Mismatch, OutOfMemory };
 
-item declare(self: &amp;Scope <mark>{ Symbol.name -&gt; name[_], Symbol.type -&gt; type.* }</mark>, name: text, type: *Type): unit ! OutOfMemory = {
+item declare<mark>[names, types]</mark>(self: &amp;Scope<mark>[names, types]</mark>, name: text <mark>-&gt; names</mark>, type: *Type <mark>-&gt; types</mark>): unit ! OutOfMemory = {
     try self.*.symbols.append(Symbol { name = name, type = type });
 };
 
-<i>// The arrow means: wherever the symbols of the scope point.</i>
-item lookUp(self: *Scope, name: text): *Type <mark>-&gt; self.*.*</mark> ! TypeError = {
-    for symbol in self.*.symbols.items() {
-        if symbol.*.name == name { return symbol.*.type; }
+item lookUp<mark>[names, types]</mark>(self: *Scope<mark>[names, types]</mark>, name: text <mark>-&gt; names</mark>): *Type <mark>-&gt; types</mark> ! TypeError<mark>[names]</mark> = {
+    val symbols = self.*.symbols.items();
+    var index = symbols.length;
+    <i>// From the back, because an inner name hides an outer one.</i>
+    while index &gt; 0 {
+        index -= 1;
+        if symbols[index].name == name { return symbols[index].type; }
     }
     return .UnknownName(name);
 };
 
-<i>// Afterwards, each node of the tree may point to a type that the scope knows, and the scope keeps names from the tree.</i>
-item check(node: &amp;Node <mark>{ Node.type -&gt; scope.*.* }</mark>, scope: &amp;Scope <mark>{ Symbol.name -&gt; node.*.*, Symbol.type -&gt; scope.*.* }</mark>): *Type <mark>-&gt; scope.*.*</mark> ! TypeError = {
+item check<mark>[names, types]</mark>(node: &amp;Node<mark>[names, types]</mark>, scope: &amp;Scope<mark>[names, types]</mark>): *Type <mark>-&gt; types</mark> ! TypeError<mark>[names]</mark> = {
     val type = match &amp;node.*.form {
         Name(name) =&gt; try scope.*.lookUp(name.*),
         Add(pair) =&gt; {
             val left = try check(pair.*.left.getMutable(), &amp;scope.*);
             val right = try check(pair.*.right.getMutable(), &amp;scope.*);
-            if left.*.name != right.*.name { return .Mismatch; }
+            if left.*.name.asText() != right.*.name.asText() { return .Mismatch; }
             left
         }
         Let(let) =&gt; {
@@ -1003,7 +1035,7 @@ def main() raises:
 </article>
 
 <article id="4-cache">
-<header><h3>A cache that returns a writable entry, and evicts old ones</h3><p>This is where Matcha is best. You write the natural code: search, return, or else load. Rust rejects it with three errors, and the fix takes a detour through an index. In <code>main</code>, <code>cache.hits</code> stays readable while <code>page</code> is in use. Mojo is nearly as good.</p><p class="best">Reads best to me: <strong>Matcha</strong></p></header>
+<header><h3>A cache that returns a writable entry, and evicts old ones</h3><p>This is where Matcha is best. You write the natural code: search, return, or else load. Rust rejects it with three errors, and the fix takes a detour through an index. Its <code>main</code> changes too: it asks for the page twice, because <code>cache.hits</code> cannot be read while <code>page</code> is in use. In Matcha it can. Mojo is nearly as good.</p><p class="best">Reads best to me: <strong>Matcha</strong></p></header>
 <div class="signatures"><h4>The hardest signature</h4><p>Matcha</p><pre><code>item getPage(self: &amp;Cache, key: int): &amp;List&lt;int&gt; <mark>-&gt; self.*.entries.*</mark> ! OutOfMemory</code></pre><p>Rust</p><pre><code>fn get_page(&amp;mut self, key: i32) -&gt; &amp;mut Vec&lt;i32&gt;</code></pre><p>Mojo</p><pre><code>def get_page(mut self, key: Int) -&gt; <mark>ref[self.entries[0].page]</mark> List[Int]</code></pre></div>
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
 <section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Entry = moving structure { key: int; page: List&lt;int&gt;; usedAt: int; };
@@ -1238,7 +1270,7 @@ total = 5;</code></pre></section>
 </article>
 
 <article id="03-reference-to-one-field">
-<header><h3>A function returns a reference to one field</h3><p><code>held</code> points to <code>count</code> only. Matcha and Mojo can say that in the signature. Rust cannot, so it locks the whole <code>depot</code>.</p></header>
+<header><h3>A function returns a reference to one field</h3><p><code>held</code> points to <code>count</code> only. Matcha and Mojo can say that in the signature. Rust cannot, so it locks the whole <code>depot</code>. Without the function, Rust sees it too.</p></header>
 
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
 <section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Stock = structure { count: int; total: int; };
@@ -1261,7 +1293,15 @@ fn main() {
     depot.total = 5;
     *held = 3;
     println!(<i>&quot;{} {}&quot;</i>, depot.count, depot.total);
-}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `depot.total` because it is borrowed (line 10)</p></section>
+}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `depot.total` because it is borrowed (line 10)</p><h4>With the fix <b class="good">Works</b></h4><pre><code>struct Stock { count: i32, total: i32 }
+
+fn main() {
+    let mut depot = Stock { count: 1, total: 2 };
+    let held = &amp;mut depot.count;
+    depot.total = 5;
+    *held = 3;
+    println!(<i>&quot;{} {}&quot;</i>, depot.count, depot.total);
+}</code></pre></section>
 <section><h4>Mojo <b class="good">Works</b></h4><pre><code>@fieldwise_init
 struct Stock:
     var count: Int
@@ -1307,10 +1347,10 @@ second.* = 3;</code></pre><p class="message">L1 exclusive writer: 'first.*' is w
 </article>
 
 <article id="05-new-target">
-<header><h3>A reference gets a new target</h3><p><code>view</code> no longer points to <code>a</code>, so <code>a</code> is free. Matcha sees that, because arrows change over time. In Rust the lifetime is part of the type, so <code>a</code> stays locked. In Mojo the type must list both targets from the start.</p></header>
+<header><h3>A reference gets a new target</h3><p><code>view</code> no longer points to <code>a</code>, so <code>a</code> is free. Matcha sees that, because it follows the place from line to line. In Rust the lifetime is part of the type, so <code>a</code> stays locked. In Mojo the type must list both targets from the start, and Mojo does not check the write to <code>a</code> at all.</p></header>
 
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
-<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item View = structure { target: *int; };
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item View<mark>[place]</mark> = structure { target: *int <mark>-&gt; place</mark>; };
 
 var a = 1;
 var b = 2;
@@ -1330,7 +1370,18 @@ fn main() {
     a = 5;
     let after = *view.target;
     println!(<i>&quot;{before} {after} {a}&quot;</i>);
-}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `a` because it is borrowed (line 9)</p></section>
+}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `a` because it is borrowed (line 9)</p><h4>With the fix <b class="good">Works</b></h4><pre><code>struct View<mark>&lt;'a&gt;</mark> { target: <mark>&amp;'a</mark> i32 }
+
+fn main() {
+    let mut a = 1;
+    let b = 2;
+    let view = View { target: &amp;a };
+    let before = *view.target;
+    let view = View { target: &amp;b };
+    a = 5;
+    let after = *view.target;
+    println!(<i>&quot;{before} {after} {a}&quot;</i>);
+}</code></pre></section>
 <section><h4>Mojo <b class="good">Works</b></h4><pre><code>struct View<mark>[origin: ImmOrigin]</mark>:
     var target: Pointer[Int<mark>, Self.origin</mark>]
 
@@ -1350,7 +1401,7 @@ def main():
 </article>
 
 <article id="06-one-of-two">
-<header><h3>The result may be one of two arguments</h3><p>Nobody knows which of the two <code>chosen</code> points to. All three signatures say it well: two arrows, one shared lifetime, or two origins. Mojo then still allows the write to <code>b</code>.</p></header>
+<header><h3>The result may be one of two arguments</h3><p>Nobody knows which of the two <code>chosen</code> points to. All three signatures say it well: two places, one shared lifetime, or two origins. Mojo then still allows the write to <code>b</code>.</p></header>
 
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
 <section><h4>Matcha <b class="good">Caught</b></h4><pre><code>item pick(left: *int, right: *int): *int <mark>-&gt; left.*, right.*</mark> =
@@ -1414,14 +1465,14 @@ free(^numbers);</code></pre><p class="message">L2 stable reader: 'numbers._' is 
 </article>
 
 <article id="08-storing-a-reference">
-<header><h3>A function stores a reference and does not say so</h3><p>The function stores <code>value</code> in <code>view</code>, and the signature does not say so. All three reject the function. The fix is one arrow, one lifetime at two places, or one origin at two places.</p></header>
+<header><h3>A function stores a reference and does not say so</h3><p>The function stores <code>value</code> in <code>view</code>, and the signature does not say so. All three reject the function. The fix is the same everywhere: one name at two places.</p></header>
 
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
-<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>item View = structure { target: *int; };
+<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>item View<mark>[place]</mark> = structure { target: *int <mark>-&gt; place</mark>; };
 
 item show(view: &amp;View, value: *int): unit = {
     view.*.target = value;
-};</code></pre><p class="message">L6 honest signature: a reference may point into 'value.*' after the call, which the signature does not say</p><h4>With the fix <b class="good">Works</b></h4><pre><code>item show(view: &amp;View <mark>{ target -&gt; value.* }</mark>, value: *int): unit = {
+};</code></pre><p class="message">L6 honest signature: a reference may point into 'value.*' after the call, which the signature does not say</p><h4>With the fix <b class="good">Works</b></h4><pre><code>item show<mark>[place]</mark>(view: &amp;View<mark>[place]</mark>, value: *int <mark>-&gt; place</mark>): unit = {
     view.*.target = value;
 };</code></pre></section>
 <section><h4>Rust <b class="good">Caught</b></h4><pre><code>struct View<mark>&lt;'a&gt;</mark> { target: <mark>&amp;'a</mark> i32 }
@@ -1483,15 +1534,15 @@ def main():
 <header><h3>A parser moves on while an earlier token is in use</h3><p><code>next</code> changes the parser, but the tokens are behind a read reference. So <code>first</code> stays valid. All three accept it.</p></header>
 
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
-<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Parser = structure { tokens: []int; position: int; };
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Parser<mark>[source]</mark> = structure { tokens: []int <mark>-&gt; source</mark>; position: int; };
 
-item next(parser: &amp;Parser): *int <mark>-&gt; parser.*.tokens[_]</mark> = {
+item next<mark>[source]</mark>(parser: &amp;Parser<mark>[source]</mark>): *int <mark>-&gt; source</mark> = {
     parser.*.position += 1;
     return *parser.*.tokens[parser.*.position];
 };
 
-val source = [1, 2, 3];
-var parser = Parser { tokens = source[..], position = 0 };
+val numbers = [1, 2, 3];
+var parser = Parser { tokens = numbers[..], position = 0 };
 val first = next(&amp;parser);
 val second = next(&amp;parser);
 val sum = first.* + second.*;</code></pre></section>
@@ -1598,12 +1649,12 @@ def main():
 </article>
 
 <article id="12-reference-inside-a-new-place">
-<header><h3>A new place in an arena keeps a reference</h3><p><code>link</code> is in the arena, and its <code>target</code> points to <code>a</code>. The Matcha signature uses the new notation from our reading test: the arrow is on the returned <code>Link</code>, not on the arena. Mojo lets the write to <code>a</code> through.</p></header>
+<header><h3>A new place in an arena keeps a reference</h3><p><code>link</code> is in the arena, and its <code>target</code> points to <code>a</code>. The Matcha signature says both in one line: <code>Link[value.*]</code> is in a new place of the arena. Mojo lets the write to <code>a</code> through.</p></header>
 
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
-<section><h4>Matcha <b class="good">Caught</b><span class="planned">new notation</span></h4><pre><code>item Link = structure { target: *int; };
+<section><h4>Matcha <b class="good">Caught</b></h4><pre><code>item Link<mark>[place]</mark> = structure { target: *int <mark>-&gt; place</mark>; };
 
-item remember(arena: *Arena, value: *int): *Link <mark>{ target -&gt; value.* }</mark> <mark>-&gt; new arena.*</mark> ! OutOfMemory =
+item remember(arena: *Arena, value: *int): *Link<mark>[value.*]</mark> <mark>-&gt; new arena.*</mark> ! OutOfMemory =
     try arena.*.create(Link { target = value });
 
 var a = 1;
@@ -1650,13 +1701,17 @@ def main():
 </article>
 
 <article id="13-every-node-in-a-list">
-<header><h3>A function changes one field of every node</h3><p>Only the names change, so <code>comment</code> does not depend on <code>fresh</code>. The obvious Rust version has one lifetime for both and rejects the program. The fix needs a second lifetime in the type. Matcha says it in the function, and <code>Node</code> stays plain.</p></header>
+<header><h3>A function changes one field of every node</h3><p>Only the names change, so <code>comment</code> does not depend on <code>fresh</code>. Matcha and the fixed Rust version say it the same way: the type has one name for the names and one for the comments. With a single lifetime, Rust rejects the program, and so would Matcha.</p></header>
 
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
-<section><h4>Matcha <b class="good">Works</b><span class="planned">new notation</span></h4><pre><code>item Node = moving structure { name: *int; comment: *int; next: Next; };
-item Next = moving union { End, More: Box&lt;Node&gt; };
+<section><h4>Matcha <b class="good">Works</b></h4><pre><code>item Node<mark>[names, comments]</mark> = moving structure {
+    name: *int <mark>-&gt; names</mark>;
+    comment: *int <mark>-&gt; comments</mark>;
+    next: Next<mark>[names, comments]</mark>;
+};
+item Next<mark>[names, comments]</mark> = moving union { End, More: Box&lt;Node<mark>[names, comments]</mark>&gt; };
 
-item rename(node: &amp;Node <mark>{ Node.name -&gt; text.* }</mark>, text: *int): unit = {
+item rename<mark>[names, comments]</mark>(node: &amp;Node<mark>[names, comments]</mark>, text: *int <mark>-&gt; names</mark>): unit = {
     node.*.name = text;
     match &amp;node.*.next {
         End =&gt; {}
@@ -1668,9 +1723,9 @@ val old = 1;
 var fresh = 2;
 val second = Node { name = *old, comment = *old, next = Next.End };
 var first = Node { name = *old, comment = *old, next = Next.More(try Box(second, allocator)) };
-defer free(^first);
 rename(&amp;first, *fresh);
 val comment = first.comment;
+free(^first);
 fresh = 3;
 val copy = comment.*;</code></pre></section>
 <section><h4>Rust <b class="strict">Rejected</b></h4><pre><code>struct Node<mark>&lt;'t&gt;</mark> { name: <mark>&amp;'t</mark> i32, comment: <mark>&amp;'t</mark> i32, next: Option&lt;Box&lt;Node<mark>&lt;'t&gt;</mark>&gt;&gt; }
@@ -1744,22 +1799,30 @@ def main():
 </article>
 
 <article id="14-only-this-node">
-<header><h3>A function changes only one node</h3><p><code>setName</code> changes one node, and the next one keeps its old name. With the new rule, <code>{ name -&gt; … }</code> means only this node. Today's checker still rejects the program. Rust has no way to say it, because both nodes have the same type.</p></header>
+<header><h3>A function changes only one node</h3><p><code>setName</code> changes one node, and the next one keeps its old name. No signature can say &quot;only this node&quot;, because all nodes share the place <code>names</code>. So Matcha and Rust reject a safe program. That is the price of names that hold at any depth. Mojo accepts it, but it does not check the write to <code>fresh</code> at all.</p></header>
 
 <div class="codes" tabindex="0" role="group" aria-label="Code in Matcha, Rust and Mojo">
-<section><h4>Matcha <b class="wait">Not yet</b><span class="planned">new notation</span></h4><pre><code>item setName(node: &amp;Node <mark>{ name -&gt; text.* }</mark>, text: *int): unit = {
+<section><h4>Matcha <b class="strict">Rejected</b></h4><pre><code>item Node<mark>[names]</mark> = moving structure { name: *int <mark>-&gt; names</mark>; next: Next<mark>[names]</mark>; };
+item Next<mark>[names]</mark> = moving union { End, More: Box&lt;Node<mark>[names]</mark>&gt; };
+
+item setName<mark>[names]</mark>(node: &amp;Node<mark>[names]</mark>, text: *int <mark>-&gt; names</mark>): unit = {
     node.*.name = text;
 };
 
-item nextName(node: *Node, fallback: *int): *int <mark>-&gt; node.*.next.More.*.name.*, fallback.*</mark> = match node.*.next {
+item nextName<mark>[names]</mark>(node: *Node<mark>[names]</mark>, fallback: *int <mark>-&gt; names</mark>): *int <mark>-&gt; names</mark> = match node.*.next {
     End =&gt; fallback,
     More(more) =&gt; more.*.get().*.name,
 };
 
+val old = 1;
+var fresh = 2;
+val second = Node { name = *old, next = Next.End };
+var first = Node { name = *old, next = Next.More(try Box(second, allocator)) };
 setName(&amp;first, *fresh);
 val name = nextName(*first, *old);
+free(^first);
 fresh = 3;
-val copy = name.*;</code></pre><p class="message">Safe, and meant to work. Today's checker still rejects it. L2 stable reader: 'fresh' is written, but a read reference to 'fresh' is still in use</p></section>
+val copy = name.*;</code></pre><p class="message">The program is safe. L2 stable reader: 'fresh' is written, but a read reference to 'fresh' is still in use</p></section>
 <section><h4>Rust <b class="strict">Rejected</b></h4><pre><code>struct Node<mark>&lt;'t&gt;</mark> { name: <mark>&amp;'t</mark> i32, next: Option&lt;Box&lt;Node<mark>&lt;'t&gt;</mark>&gt;&gt; }
 
 fn set_name<mark>&lt;'t&gt;</mark>(node: &amp;mut Node<mark>&lt;'t&gt;</mark>, text: <mark>&amp;'t</mark> i32) {
@@ -1854,7 +1917,23 @@ fn main() {
     pair.left = Tree::Leaf(0);
     let count = count_leaves(right);
     println!(<i>&quot;{count} {}&quot;</i>, count_leaves(&amp;pair.left));
-}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `pair.left` because it is borrowed (line 18)</p></section>
+}</code></pre><p class="message">The program is safe. error[E0506]: cannot assign to `pair.left` because it is borrowed (line 18)</p><h4>With the fix <b class="good">Works</b></h4><pre><code>enum Tree { Leaf(i32), Branch(Box&lt;Fork&gt;) }
+struct Fork { left: Tree, right: Tree }
+
+fn count_leaves(tree: &amp;Tree) -&gt; i32 {
+    match tree {
+        Tree::Leaf(_) =&gt; 1,
+        Tree::Branch(fork) =&gt; count_leaves(&amp;fork.left) + count_leaves(&amp;fork.right),
+    }
+}
+
+fn main() {
+    let mut pair = Fork { left: Tree::Leaf(1), right: Tree::Leaf(2) };
+    let right = &amp;pair.right;
+    pair.left = Tree::Leaf(0);
+    let count = count_leaves(right);
+    println!(<i>&quot;{count} {}&quot;</i>, count_leaves(&amp;pair.left));
+}</code></pre></section>
 <section><h4>Mojo <b class="good">Works</b></h4><pre><code>struct Tree(Movable):
     var leaf: Int
     var branch: List[Fork]
@@ -1933,7 +2012,7 @@ def main() raises:
 </div>
 <div class="band">
 <h2>How far to trust this</h2>
-<p class="lead"><span>An AI assistant wrote all versions. It knows Rust better than Mojo, so a Mojo expert may write some of it shorter. The versions were written with rustc 1.96 and Mojo 1.3. The Rust arena stands in for the crate <code>bumpalo</code> with the same signatures. “New notation” means that a Matcha signature uses ideas that the checker does not know yet.</span></p>
+<p class="lead"><span>An AI assistant wrote all versions. It knows Rust better than Mojo, so a Mojo expert may write some of it shorter. The versions were written with rustc 1.96 and Mojo 1.3. The Rust arena stands in for the crate <code>bumpalo</code> with the same signatures.</span></p>
 </div>
 </body>
 </html>

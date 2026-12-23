@@ -1,7 +1,7 @@
-item Node = moving structure { name: *int; next: Next; };
-item Next = moving union { End: int, More: Box<Node> };
-item setName(node: &Node { name -> text.* }, text: *int): unit = { node.*.name = text; };
-item nextName(from: *Node, fallback: *int): *int -> from.*.next.More.*.name.*, fallback.* = {
+item Node[names] = moving structure { name: *int -> names; next: Next[names]; };
+item Next[names] = moving union { End: int, More: Box<Node[names]> };
+item setName[names](node: &Node[names], text: *int -> names): unit = { node.*.name = text; };
+item nextName[names](from: *Node[names], fallback: *int -> names): *int -> names = {
     match from.*.next { End(end) => { } More(more) => { return more.*.*.name; } }
     return fallback;
 };

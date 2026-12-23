@@ -1,5 +1,5 @@
 // Rejected: the function stores a reader of `value` and returns a writer of the same place.
-item split(slot: &*int -> value.*, value: &int): &int -> value.* = {
+item split[slotTarget](slot: &(*int -> slotTarget), value: &int -> slotTarget): &int -> value.* = {
     slot.* = *value.*;
     return &value.*;
 };

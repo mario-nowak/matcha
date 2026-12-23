@@ -56,13 +56,13 @@ describe("lists and slices", () => {
     });
 
     it("accepts a reference into an element when checking a function that returns the first element of a slice", () => {
-        const result = checkSource(["item first(values: []Point): *Point -> values[_] = {", "    return *values[0];", "};", "var points = List(Point { x = 1, y = 1 });", "val chosen = first(items(points));", "val x = chosen.*.x;"]);
+        const result = checkSource(["item first(values: []Point): *Point -> values.* = {", "    return *values[0];", "};", "var points = List(Point { x = 1, y = 1 });", "val chosen = first(items(points));", "val x = chosen.*.x;"]);
 
         expect(result).toEqual({ accepted: true });
     });
 
     it("rejects with L2 when checking an append while a call result points into the list", () => {
-        const result = checkSource(["item first(values: []Point): *Point -> values[_] = {", "    return *values[0];", "};", "var points = List(Point { x = 1, y = 1 });", "val chosen = first(items(points));", "append(points, Point { x = 2, y = 2 });", "val x = chosen.*.x;"]);
+        const result = checkSource(["item first(values: []Point): *Point -> values.* = {", "    return *values[0];", "};", "var points = List(Point { x = 1, y = 1 });", "val chosen = first(items(points));", "append(points, Point { x = 2, y = 2 });", "val x = chosen.*.x;"]);
 
         expectRejection(result, "L2 stable reader", 6);
     });

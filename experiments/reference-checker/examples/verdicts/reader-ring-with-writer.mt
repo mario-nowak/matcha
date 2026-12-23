@@ -1,6 +1,6 @@
 // Rejected: a ring can lead on through a write reference, and `spin` writes the next ring.
-item Ring = moving structure { value: int; link: Link; };
-item Link = moving union { Stop: int, Read: *Ring, Write: &Ring };
+item Ring[read, write] = moving structure { value: int; link: Link[read, write]; };
+item Link[read, write] = moving union { Stop: int, Read: *Ring[read, write] -> read, Write: &Ring[read, write] -> write };
 item spin(ring: &Ring): unit = {
     ring.*.value = 9;
     match &ring.*.link { Stop(stop) => { } Read(read) => { } Write(write) => { spin(&write.*.*); } }

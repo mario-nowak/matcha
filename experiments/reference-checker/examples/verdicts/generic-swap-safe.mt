@@ -1,5 +1,5 @@
 // Accepted: two write references change places, and each of them keeps its target for itself.
-item swap<T>(a: &T -> b.*.*, spare.*, b: &T -> a.*.*, ^spare: T): T -> spare.*, a.*.*, b.*.* = {
+item swap<T>(a: &T, b: &T, ^spare: T): T = {
     val first = replace(&a.*, spare);
     val second = replace(&b.*, first);
     return replace(&a.*, second);

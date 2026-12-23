@@ -120,7 +120,7 @@ describe("frees", () => {
         });
 
         it("rejects with the type rule R40 when checking a generic call that gives a type parameter a file", () => {
-            const result = checkAutomatic(["item keep<T>(^value: T): T -> value.* = {", "    return value;", "};", "val f = open();", "val kept = keep(^f);", "close(kept);"]);
+            const result = checkAutomatic(["item keep<T>(^value: T): T = {", "    return value;", "};", "val f = open();", "val kept = keep(^f);", "close(kept);"]);
 
             expectTypeRejection(result, "R40");
         });

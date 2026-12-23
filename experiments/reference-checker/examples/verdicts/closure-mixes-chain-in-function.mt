@@ -1,6 +1,6 @@
 // Rejected: the same, when a function calls the closure.
-item Cell = moving structure { data: *int; next: Rest; };
-item Rest = moving union { End: int, More: &Cell };
+item Cell[data, more] = moving structure { data: *int -> data; next: Rest[data, more]; };
+item Rest[data, more] = moving union { End: int, More: &Cell[data, more] -> more };
 item run(action: &() => unit): unit = { action(); };
 var a = 1;
 var b = 2;

@@ -1,6 +1,6 @@
 // Rejected: a cursor walks along the chain, and then the first node is used around it.
-item Cell = moving structure { data: *int; next: Rest; };
-item Rest = moving union { End: int, More: &Cell };
+item Cell[data, more] = moving structure { data: *int -> data; next: Rest[data, more]; };
+item Rest[data, more] = moving union { End: int, More: &Cell[data, more] -> more };
 var a = 1;
 var b = 2;
 var c = 3;

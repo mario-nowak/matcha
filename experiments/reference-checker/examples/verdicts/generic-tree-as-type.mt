@@ -1,7 +1,7 @@
 // Rejected: `T` is a tree of write references.
-item Tree = moving union { Leaf: &int, Branch: Box<Fork> };
-item Fork = moving structure { left: Tree; right: Tree; };
-item pass<T>(^given: T): T -> given.* = { return given; };
+item Tree[place] = moving union { Leaf: &int -> place, Branch: Box<Fork[place]> };
+item Fork[place] = moving structure { left: Tree[place]; right: Tree[place]; };
+item pass<T>(^given: T): T = { return given; };
 var a = 1;
 var b = 2;
 val root = Tree.Branch(Box(Fork { left = Tree.Leaf(&a), right = Tree.Leaf(&b) }));

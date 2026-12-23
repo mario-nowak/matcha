@@ -1,6 +1,7 @@
-import { intType, isSameType, substituteType, type Access, type Arrow, type Expression, type FunctionDeclaration, type Place, type Statement, type Type } from "./ast.ts";
+import { intType, isSameType, substituteType, type Access, type Expression, type FunctionDeclaration, type Place, type Statement, type Type } from "./ast.ts";
 import { isMovingType, type Functions, type NameInfo, type Structures } from "./types.ts";
 import { findCapturedPlaces } from "./captures.ts";
+import { createSignature, splitTargets, type NamedTarget, type Signature, type SignatureReference } from "./signatures.ts";
 import { createPathTools, formatPath, getAccess, getFollowingStep, getPointedType, isOpaque, isPointer, isUnknown, leavesValue, parsePath, type Path, type PathTools, type PointerType, type TypedPath } from "./paths.ts";
 
 // The basic operations of the model. A statement becomes several of them, with a temporary such as `%3` for each value.
@@ -29,13 +30,12 @@ export type Operation =
     // `into` gets a closure that holds every reference in the temporaries.
     | { kind: "bundle"; into: Path; parts: string[] }
     // A call gives new references to its result and to places behind its arguments. Each one is a borrow through an
-    // argument: for `-> stock.*.count`, the result is a borrow of `%1.*.count`, where `%1` holds the argument.
-    // `mixed`: folded places behind the arguments. The function sees each of them as one place, so it may move a reference
-    // from one of the caller's places to another one.
-    | { kind: "call"; into: Path; arguments: string[]; results: CallReference[]; stores: CallReference[]; mixed: Path[]; canFail: boolean }
+    // argument: for `-> stock.*.count`, the result is a borrow of `%1.*.count`, where `%1` holds the argument. For a name
+    // such as `source`, it is a borrow of one of the places that the references with this name point at.
+    | { kind: "call"; into: Path; arguments: string[]; results: CallReference[]; stores: CallReference[]; canFail: boolean }
     // The function returns to its caller. `result` holds the value, and `promises` say where its references may point.
     // Without a result, the function failed.
-    | { kind: "leave"; result: string | null; promises: SignaturePromise[] }
+    | { kind: "leave"; result: string | null; promises: SignaturePromise[]; claims: SignatureClaim[] }
     // The names end with their block. `emptied`: a loop has taken every element out of this list.
     | { kind: "end"; names: string[]; emptied?: string }
     // A branch or a merge.
@@ -43,12 +43,17 @@ export type Operation =
 
 // The reference that a call puts into `into`. It borrows one of `sources`, and the signature does not say which one.
 // `names`: paths in the calling code that name the place `into` for sure.
-// `copied`: places that hold a reference which `into` may get as it is.
-export type CallReference = { into: Path; names: Path[]; access: Access; sources: Path[]; copied: Path[] };
+// `moved`: places that hold a reference which `into` may get instead, or a reference to a part of its target. The function
+// has moved this reference, so the place of the old one is not locked.
+export type CallReference = { into: Path; names: Path[]; access: Access; sources: Path[]; moved: { holder: Path; part: Path }[] };
 // What a signature allows: the reference in `holder` may point into the places. `isNew`: no old target is allowed.
 // `isFromCaptures`: it may also point at everything that the captured names reach.
-// `isForNewPlaces`: `holder` owns hidden places, and the promise counts for the references in the new ones.
-export type SignaturePromise = { holder: Path; allowed: Path[]; isNew: boolean; isFromCaptures: boolean; isForNewPlaces: boolean };
+// `claim`: the index of what the signature says about the same reference.
+export type SignaturePromise = { holder: Path; allowed: Path[]; isNew: boolean; isFromCaptures: boolean; claim: number };
+// What a signature says about a reference, wherever it is in memory: the places it may point into, and the claims for the
+// references in the value that it points at. `allowed` is null if the signature leaves the places out.
+// `handedOver`: the places among them that the caller has no other reference to after the call, because a parameter took it.
+export type SignatureClaim = { allowed: Path[] | null; handedOver: Path[]; isResult: boolean; parts: { path: Path; claim: number }[] };
 
 export type Step = { operation: Operation; line: number; successors: number[] };
 type ClosureExpression = Extract<Expression, { kind: "closure" }>;
@@ -59,116 +64,9 @@ export type ClosureBody = { expression: ClosureExpression; captured: Set<string>
 export type Graph = { closures: ClosureBody[]; steps: Step[]; entry: number; names: Map<string, NameInfo>; paths: PathTools };
 export type TypeInfo = { names: Map<string, NameInfo>; structures: Structures; functions: Functions };
 
-// The places that an arrow names, as paths that start at the parameter. In an arrow, `.*` follows a reference or a slice,
-// and enters a box. At the end, on a structure, it means everything that the references in it reach, through any number
-// of references.
-// The paths are folded, because the body knows the places behind a parameter only in folded form. So the caller must
-// count every place that the fold stands for.
-// `holder`: the type that the last step follows.
-type ArrowTarget = TypedPath & { holder: Type };
-
-function expandArrow(arrow: Arrow, declaration: FunctionDeclaration, paths: PathTools): ArrowTarget[] {
-    const [root, ...steps] = parsePath(arrow.path) as [string, ...string[]];
-    const parameter = declaration.parameters.find(({ name }) => name === root) as FunctionDeclaration["parameters"][number];
-    const fold = (path: Path): Path => paths.foldSteps(parameter.type, path);
-    const reached = new Map<string, ArrowTarget>();
-    const visitReached = ({ path, type }: TypedPath): void => {
-        for (const inner of paths.listInnerReferences(type)) {
-            const holder = inner.type as PointerType;
-            const target = { path: fold([...path, ...inner.path, getFollowingStep(holder)]), type: getPointedType(holder), holder };
-            if (!reached.has(formatPath(target.path))) {
-                reached.set(formatPath(target.path), target);
-                visitReached(target);
-            }
-        }
-    };
-    // A new place is always a hidden one. The fields of the owner are old places.
-    if (arrow.fresh) {
-        const owner = paths.getTypeAt(parameter.type, steps);
-
-        return paths.listHiddenPlaces(owner).map((hidden) => ({ path: [root, ...steps, ...hidden], type: paths.getTypeAt(owner, hidden), holder: parameter.type }));
-    }
-    let current: ArrowTarget = { path: [], type: parameter.type, holder: parameter.type };
-    for (const step of steps) {
-        const { path, type } = current;
-        if (step === "*" && type.kind === "structure") {
-            visitReached(current);
-
-            return [...reached.values()].map((target) => ({ ...target, path: [root, ...target.path] }));
-        }
-        const actualStep = step !== "*" ? step : isPointer(type) ? getFollowingStep(type) : "box";
-        current = { path: fold([...path, actualStep]), type: paths.getTypeAt(type, [actualStep]), holder: type };
-    }
-
-    return [{ ...current, path: [root, ...current.path] }];
-}
-
-// The arrows for the reference at `relative` inside a value.
-const selectArrows = (arrows: Arrow[], relative: Path): Arrow[] => arrows.filter(({ field }) => field === null || relative[0] === field);
-
-// Every reference that the signature speaks about: those in the result, and those behind write reference parameters.
-type SignatureReference = { parameter: string | null; relative: Path; type: PointerType; arrows: Arrow[] };
-
-function listSignatureReferences(declaration: FunctionDeclaration, paths: PathTools): SignatureReference[] {
-    // The references behind a write reference parameter that the function can change, at any depth.
-    const listBehind = (parameter: FunctionDeclaration["parameters"][number]): SignatureReference[] => {
-        const target = getPointedType(parameter.type as PointerType);
-        // `{ name -> text.* }` on a `&Node` covers the `name` of every `Node` further on, but nothing behind it.
-        const isField = (relative: Path, field: string): boolean =>
-            relative.some((step, index) => step === field && !leavesValue(relative.slice(index)) && isSameType(paths.getTypeAt(target, relative.slice(0, index)), target));
-        const found = new Map<string, SignatureReference>();
-        const visit = (path: Path, type: Type): void => {
-            for (const inner of paths.listInnerReferences(type)) {
-                const pointer = inner.type as PointerType;
-                const holder = paths.foldSteps(parameter.type, [...path, ...inner.path]);
-                if (found.has(formatPath(holder))) {
-                    continue;
-                }
-                const relative = holder.slice(1);
-                found.set(formatPath(holder), { parameter: parameter.name, relative, type: pointer, arrows: parameter.arrows.filter(({ field }) => field === null || isField(relative, field)) });
-                if (!isOpaque(pointer) && getAccess(pointer) === "write") {
-                    visit([...holder, getFollowingStep(pointer)], getPointedType(pointer));
-                }
-            }
-        };
-        visit(["*"], target);
-
-        return [...found.values()].filter(({ arrows }) => arrows.length > 0);
-    };
-
-    return [
-        ...paths.listInnerReferences(declaration.resultType).map((inner) => ({ parameter: null, relative: inner.path, type: inner.type as PointerType, arrows: selectArrows(declaration.resultArrows, inner.path) })),
-        ...declaration.parameters.flatMap((parameter) => (parameter.type.kind === "reference" && parameter.type.access === "write" && parameter.arrows.length > 0 ? listBehind(parameter) : [])),
-    ];
-}
-
-// The folded places behind a parameter that hold references and that the function may write.
-function listMixedPlaces(parameter: { type: Type }, paths: PathTools): Path[] {
-    const mixed = new Map<string, Path>();
-    const visited = new Set<string>();
-    const visit = (path: Path, type: Type, canWrite: boolean): void => {
-        if (visited.has(`${canWrite} ${formatPath(path)}`)) {
-            return;
-        }
-        visited.add(`${canWrite} ${formatPath(path)}`);
-        for (const inner of paths.listInnerReferences(type)) {
-            const holder = inner.type as PointerType;
-            const holderPath = paths.foldSteps(parameter.type, [...path, ...inner.path]);
-            if (canWrite && leavesValue(holderPath) && holderPath.some((step) => step.startsWith("~*"))) {
-                mixed.set(formatPath(holderPath), holderPath);
-            }
-            const target = paths.foldSteps(parameter.type, [...holderPath, getFollowingStep(holder)]);
-            visit(target, getPointedType(holder), getAccess(holder) === "write" && (canWrite || path.length === 0));
-        }
-    };
-    visit([], parameter.type, false);
-
-    return [...mixed.values()];
-}
-
-// The places that an arrow target stands for at a call. For `.*` on a value of `T`, these are the targets of the references
+// The places that a target stands for at a call. For `.*` on a value of `T`, these are the targets of the references
 // in it, as the actual type of `T` shows them.
-function listTargets(target: ArrowTarget, actualHolder: Type, paths: PathTools): TypedPath[] {
+function listActualTargets(target: NamedTarget, actualHolder: Type, paths: PathTools): TypedPath[] {
     if (target.holder.kind !== "parameter") {
         return [target];
     }
@@ -180,7 +78,7 @@ function listTargets(target: ArrowTarget, actualHolder: Type, paths: PathTools):
     });
 }
 
-// The paths from which a new reference of the type may come, for a place that an arrow names.
+// The paths from which a new reference of the type may come, for a place that a signature names.
 function listSources({ path, type }: TypedPath, pointer: PointerType, paths: PathTools): Path[] {
     if (isOpaque(pointer)) {
         return [path];
@@ -192,6 +90,24 @@ function listSources({ path, type }: TypedPath, pointer: PointerType, paths: Pat
     }
 
     return paths.listInnerPlacesOfType(type, wanted).map((inner) => [...path, ...inner]);
+}
+
+// A closure type as the signature of a function with these parameter names.
+export function declareClosureType({ parameters, result }: Extract<Type, { kind: "function" }>, names: string[]): FunctionDeclaration {
+    return {
+        name: "",
+        trusted: false,
+        typeParameters: [],
+        places: [],
+        parameters: parameters.map((type, index) => ({ name: names[index] as string, owned: true, type })),
+        resultType: result,
+        body: [],
+        result: null,
+        fallible: false,
+        line: 0,
+        resultLine: 0,
+        endLine: 0,
+    };
 }
 
 // The names that a list of statements declares, at any depth.
@@ -261,6 +177,72 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
         return [...listIndexOperations(place.of), ...(place.kind === "index" ? listOperations(place.index, [createTemporary(intType)]) : [])];
     };
 
+    // The references that a call makes: those in its result, and those behind its arguments that the function can change.
+    // `toArgument`: turns a path that starts at a parameter into one that starts at the temporary of the argument.
+    // `borrowedPlaces`: the place that an argument such as `&cursor` was written with.
+    // `getActualType`: replaces type parameters with the types of the call.
+    const listCallReferences = (signature: Signature, into: Path, toArgument: (path: Path) => Path, borrowedPlaces: Map<string, Path>, getActualType: (type: Type) => Type): { results: CallReference[]; stores: CallReference[] } => {
+        // A value of `T` can hold several references, as the type shows that this call gives `T`.
+        // `canBorrow`: the function can make a new way to the target. A result can be one. A reference that the caller already
+        // knows can only trade places with others of the same name.
+        const createReferences = (declaredType: PointerType, targets: NamedTarget[], place: Path, writtenPlace: Path | null, canBorrow: boolean): CallReference[] => {
+            // The function can only hand on a whole `T`. So a reference in the new value was at the same position before.
+            const { handedOn, others } = splitTargets(targets, declaredType);
+
+            return paths.listInnerReferences(getActualType(declaredType)).map((inner) => {
+                const type = inner.type as PointerType;
+                // A closure does not show what it holds. So a reference that comes out of it is a borrow through it.
+                const isMove = ({ reference, type: targetType }: NamedTarget): boolean => !canBorrow && reference !== null && !isUnknown(targetType);
+                // A read reference cannot become a write reference.
+                const possible = others.filter(({ reference }) => reference === null || isOpaque(reference.type) || isOpaque(type) || getAccess(type) === "read" || reference.canWriteTarget);
+
+                return {
+                    into: [...place, ...inner.path],
+                    names: writtenPlace ? [[...writtenPlace, ...inner.path]] : [],
+                    access: type.kind === "function" && !type.writes ? ("read" as const) : getAccess(type),
+                    moved: [
+                        ...handedOn.map(({ path }) => ({ holder: toArgument([...path.slice(0, -1), ...inner.path]), part: [] })),
+                        ...possible.filter(isMove).flatMap(({ reference, type: targetType }) => {
+                            const holder = toArgument((reference as SignatureReference).path);
+
+                            return isOpaque(type) ? [{ holder, part: [] }] : paths.listInnerPlacesOfType(getActualType(targetType), getPointedType(type)).map((part) => ({ holder, part }));
+                        }),
+                    ],
+                    sources: possible.filter((target) => !isMove(target)).flatMap((target) => listActualTargets(target, getActualType(target.holder), paths)).flatMap((source) => listSources({ path: source.path, type: getActualType(source.type) }, type, paths)).map(toArgument),
+                };
+            });
+        };
+        const inArguments = signature.parameters
+            .filter(({ isChangeable }) => isChangeable)
+            .flatMap((reference) => {
+                const { path, type } = reference;
+                const borrowed = path[1] === "*" ? borrowedPlaces.get(path[0] as string) : undefined;
+
+                return createReferences(type, signature.listTargets(reference), toArgument(path), borrowed ? [...borrowed, ...path.slice(2)] : null, false);
+            });
+        // The function may have made new places. The names on a reference that leads there say what is in them.
+        const inNewPlaces = [...signature.results, ...signature.parameters.filter(({ isReachedFromChange }) => isReachedFromChange)].flatMap((reference) =>
+            signature.listOwners(reference).flatMap((owner) => {
+                const cell = [...toArgument(owner), paths.getCellStep("any", getActualType(getPointedType(reference.type)))];
+
+                return signature.listParts(reference).flatMap((part) => createReferences(part.reference.type, signature.listTargets(part.reference), [...cell, ...part.path], null, reference.parameter === null));
+            }),
+        );
+
+        return {
+            results: signature.results.filter(({ path }) => !leavesValue(path)).flatMap((reference) => createReferences(reference.type, signature.listTargets(reference), [...into, ...reference.path], null, true)),
+            stores: [...inArguments, ...inNewPlaces],
+        };
+    };
+
+    const signatures = new Map<FunctionDeclaration, Signature>();
+    const getSignature = (callee: FunctionDeclaration): Signature => {
+        const signature = signatures.get(callee) ?? createSignature(callee, paths);
+        signatures.set(callee, signature);
+
+        return signature;
+    };
+
     const listCallOperations = (expression: Extract<Expression, { kind: "call" }>, into: Path): Operation[] => {
         const callee = types.functions.get(expression.callee);
         if (!callee) {
@@ -282,36 +264,7 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
             }),
         );
         const toArgument = ([root, ...steps]: Path): Path => [getTemporary(root as string), ...steps];
-        // What the function may have stored in new places. The caller can reach such a place through the result or
-        // through a stored reference, so only the types that these lead to matter.
-        const reachedTypes = [callee.resultType, ...callee.parameters.map((parameter) => parameter.type)].flatMap(paths.listReachedTypes);
-        const inNewPlaces = callee.parameters.flatMap((parameter) =>
-            parameter.type.kind !== "reference" || parameter.arrows.length === 0
-                ? []
-                : paths.listHiddenPlaces(parameter.type.target).flatMap((owner) =>
-                      reachedTypes.flatMap((type) => paths.listInnerReferences(type).map((inner) => ({ parameter: parameter.name, relative: [...owner, paths.getCellStep("any", getActualType(type)), ...inner.path], type: inner.type as PointerType, arrows: selectArrows(parameter.arrows, owner) }))),
-                  ),
-        );
-        const references = [...listSignatureReferences(callee, paths), ...inNewPlaces].flatMap(({ parameter, relative, type: declaredType, arrows }) => {
-            const targets = arrows.flatMap((arrow) => expandArrow(arrow, callee, paths));
-
-            // A value of `T` can hold several references, as the type shows that this call gives `T`.
-            return paths.listInnerReferences(getActualType(declaredType)).map((inner) => {
-                const type = inner.type as PointerType;
-                const steps = [...relative, ...inner.path];
-                // The function can only hand on a whole `T`. So a reference in the result was at the same position before.
-                const [handedOn, others] = [targets.filter(({ holder }) => holder.kind === "parameter" && isSameType(holder, declaredType)), targets.filter(({ holder }) => holder.kind !== "parameter" || !isSameType(holder, declaredType))];
-
-                return {
-                    isResult: parameter === null,
-                    into: parameter === null ? [...into, ...steps] : [getTemporary(parameter), "*", ...steps],
-                    names: borrowedPlaces.has(parameter ?? "") ? [[...(borrowedPlaces.get(parameter ?? "") as Path), ...steps]] : [],
-                    access: type.kind === "function" && !type.writes ? ("read" as const) : getAccess(type),
-                    copied: handedOn.map(({ path }) => toArgument([...path.slice(0, -1), ...inner.path])),
-                    sources: others.flatMap((target) => listTargets(target, getActualType(target.holder), paths)).flatMap((place) => listSources({ path: place.path, type: getActualType(place.type) }, type, paths)).map(toArgument),
-                };
-            });
-        });
+        const { results, stores } = listCallReferences(getSignature(callee), into, toArgument, borrowedPlaces, getActualType);
 
         return [
             ...expression.arguments.flatMap((argument, index) => listOperations(argument.value, [getTemporary((callee.parameters[index] as FunctionDeclaration["parameters"][number]).name)])),
@@ -319,9 +272,8 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                 kind: "call",
                 into,
                 arguments: [...temporaries.values()],
-                results: references.filter(({ isResult }) => isResult),
-                stores: references.filter(({ isResult }) => !isResult),
-                mixed: callee.parameters.flatMap((parameter) => listMixedPlaces(parameter, paths).map((path) => [getTemporary(parameter.name), ...path])),
+                results,
+                stores,
                 canFail: callee.fallible,
             },
         ];
@@ -330,7 +282,7 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
     // The checker knows what a trusted function does: it puts its value into a new hidden place of the owner.
     const listTrustedCallOperations = (expression: Extract<Expression, { kind: "call" }>, callee: FunctionDeclaration, into: Path): Operation[] => {
         const temporaries = callee.parameters.map((parameter) => createTemporary(substituteType(parameter.type, expression.typeArguments ?? new Map())));
-        const ownerIndex = callee.parameters.findIndex(({ name }) => callee.resultArrows[0]?.path === `${name}.*`);
+        const ownerIndex = callee.parameters.findIndex(({ name }) => (callee.resultType as Extract<Type, { kind: "reference" }>).places?.[0]?.path === `${name}.*`);
         const owner = [temporaries[ownerIndex] as string, "*"];
         const from = [temporaries[1 - ownerIndex] as string];
         const access = getAccess(callee.resultType as PointerType);
@@ -351,6 +303,9 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
         const access: Access = closureType.writes || (nameType.kind === "reference" && nameType.access === "write") ? "write" : "read";
         const closure = createTemporary({ kind: "reference", access, target: closureType });
         const passed = expression.arguments.map((argument, index) => ({ value: argument.value, type: closureType.parameters[index] as Type, temporary: createTemporary(closureType.parameters[index] as Type) }));
+        // The type of a closure names no places. But a structure may use one name for two of its references.
+        const signature = createSignature(declareClosureType(closureType, passed.map(({ temporary }) => temporary)), paths, true);
+        const borrowedPlaces = new Map(passed.flatMap(({ value, temporary }) => (value.kind === "borrow" ? [[temporary, toPath(value.place)] as const] : [])));
 
         return [
             ...passed.flatMap(({ value, temporary }) => listOperations(value, [temporary])),
@@ -367,12 +322,11 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
                         into: [...into, ...inner.path],
                         names: [],
                         access: type.kind === "function" && !type.writes ? "read" : getAccess(type),
-                        copied: [],
+                        moved: [],
                         sources: [reached, ...(closureType.owns ? [[closure, "*", "^own"]] : [])],
                     };
                 }),
-                stores: [],
-                mixed: passed.flatMap(({ type, temporary }) => listMixedPlaces({ type }, paths).map((path) => [temporary, ...path])),
+                stores: listCallReferences(signature, into, (path) => path, borrowedPlaces, (type) => type).stores,
                 canFail: false,
             },
         ];
@@ -516,25 +470,33 @@ export function buildOperations(body: Statement[], declaration: FunctionDeclarat
 
     // Leaves every block, from the inner one to the outer one. `result`: the temporary with the value of a `return`.
     const buildExit = (kind: "normal" | "error", frames: Frame[], line: number, result: string | null): number =>
-        frames.reduce((next, frame) => buildBlockEnd(kind, frame, line, next), declaration ? addStep({ kind: "leave", result, promises: listPromises(result) }, line, []) : addStep({ kind: "junction" }, line, []));
+        frames.reduce((next, frame) => buildBlockEnd(kind, frame, line, next), declaration ? addStep({ kind: "leave", result, ...listPromises(result) }, line, []) : addStep({ kind: "junction" }, line, []));
 
-    const listPromises = (result: string | null): SignaturePromise[] => {
-        const signature = declaration as FunctionDeclaration;
-        const listAllowed = (arrows: Arrow[]): Path[] => arrows.flatMap((arrow) => expandArrow(arrow, signature, paths)).map((place) => place.path);
-        const references = listSignatureReferences(signature, paths)
-            .filter(({ parameter }) => parameter !== null || result !== null)
-            .map(({ parameter, relative, arrows }) => ({
-                holder: parameter === null ? [result as string, ...relative] : [parameter, "*", ...relative],
-                allowed: listAllowed(arrows),
-                isNew: parameter === null,
-                isFromCaptures: parameter === null && captured !== undefined,
-                isForNewPlaces: false,
-            }));
-        const newPlaces = signature.parameters.flatMap((parameter) =>
-            parameter.type.kind === "reference" ? paths.listHiddenPlaces(parameter.type.target).map((owner) => ({ holder: [parameter.name, "*", ...owner], allowed: listAllowed(selectArrows(parameter.arrows, owner)), isNew: false, isFromCaptures: false, isForNewPlaces: true })) : [],
-        );
+    // What the signature of this body says. Every exit of the body uses it.
+    const ownSignature = declaration ? createSignature(declaration, paths, captured !== undefined) : null;
+    const listPromises = (result: string | null): { promises: SignaturePromise[]; claims: SignatureClaim[] } => {
+        const signature = ownSignature as Signature;
+        const references = [...signature.results, ...signature.parameters];
+        const listAllowed = (reference: SignatureReference): Path[] => signature.listTargets(reference).map(({ path }) => path);
+        const claims = references.map((reference) => ({
+            allowed: reference.names.size > 0 ? listAllowed(reference) : null,
+            handedOver: signature
+                .listTargets(reference)
+                .filter((target) => target.reference === null || !leavesValue(target.reference.path))
+                .map(({ path }) => path),
+            isResult: reference.parameter === null,
+            parts: signature.listParts(reference).map((part) => ({ path: part.path, claim: references.indexOf(part.reference) })),
+        }));
+        const promises = references.flatMap((reference, claim): SignaturePromise[] => {
+            const isResult = reference.parameter === null;
+            if (isResult ? result === null || leavesValue(reference.path) : !reference.isChangeable) {
+                return [];
+            }
 
-        return [...references, ...newPlaces];
+            return [{ holder: isResult ? [result as string, ...reference.path] : reference.path, allowed: listAllowed(reference), isNew: isResult, isFromCaptures: isResult && captured !== undefined, claim }];
+        });
+
+        return { promises, claims };
     };
 
     // `outer`: the blocks around this one. `first`: names that the block has before its first statement.

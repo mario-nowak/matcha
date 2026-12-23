@@ -64,9 +64,10 @@ val chained_reader = *direct_reader;   // **Point, chained_reader -> direct_read
 val reached_x = chained_reader.*.*.x;  // The last use. `direct_reader` and `cursor` are free again.
 
 // The chain rule holds for places, not only for names. A field that holds a reference is a place with an arrow.
-item PointPair = structure {
-    start: *Point;
-    end: *Point;
+// The type declares a name in brackets for the places of its references. See "Functions with references" below.
+item PointPair[starts, ends] = structure {
+    start: *Point -> starts;
+    end: *Point -> ends;
 };
 val corners = PointPair { start = *cursor, end = *origin }; // corners.start -> cursor, corners.end -> origin
 val viewer = *corners;                 // viewer -> corners
@@ -93,7 +94,7 @@ moveRight(&cursor);
 cursor.x = 0; // OK: the borrow ended with the call.
 
 // A function that returns a reference says which path it points into, with an arrow: `-> point.*.x`.
-// An arrow path is written like code: `.*` follows a reference.
+// The path is written like code: `.*` follows a reference.
 item getX(point: *Point): *int -> point.*.x = *point.*.x;
 val cursor_x_reader = getX(*cursor);
 // cursor.x = 2;                     // error: `cursor_x_reader` points into `cursor.x`
@@ -103,12 +104,12 @@ val copied_x = cursor_x_reader.*;    // The last use. `cursor` is free again.
 // The author chooses the precision. `-> point.*.x` leaves `cursor.y` free for the caller.
 // `-> point.*` blocks all of `cursor`, and the function can later point at another field without breaking callers.
 
-// With two reference parameters, the arrow names the one that the result points into.
+// With two reference parameters, the result names the one that it points into.
 item getXOfFirst(first: *Point, second: *Point): *int -> first.*.x = *first.*.x;
 var left = Point { x = 1, y = 1 };
 var right = Point { x = 2, y = 2 };
 val left_x_reader = getXOfFirst(*left, *right);
-right.x = 9;                       // OK: no arrow names `second`, so `right` is free after the call.
+right.x = 9;                       // OK: the result does not name `second`, so `right` is free after the call.
 // left.x = 9;                     // error: `left_x_reader` points into `left.x`
 val left_x = left_x_reader.*;      // The last use. `left` is free again.
 
@@ -118,34 +119,34 @@ val rightmost = getRightmost(*left, *right);
 // left.x = 0;                     // error: `rightmost` can point into `left` or `right`
 val rightmost_x = rightmost.*.x;   // The last use. `left` and `right` are free again.
 
-// A returned structure with reference fields has one arrow for each field.
-item makePair(first: *Point, second: *Point): PointPair { start -> first.*, end -> second.* } = .{ start = first, end = second };
+// `PointPair[starts, ends]` declares a name for the places of its references. A signature fills them in.
+item makePair(first: *Point, second: *Point): PointPair[first.*, second.*] = .{ start = first, end = second };
 val pair = makePair(*left, *right);
 // left.x = 3;                     // error: `pair.start` points into `left`
 // right.x = 3;                    // error: `pair.end` points into `right`
 val pair_start_x = pair.start.*.x; // The last use of `pair`. `left` and `right` are free again.
 
-// `.*` at the end of an arrow follows the reference field: the result points where the field points, not into the structure.
-item getStart(pair: *PointPair): *Point -> pair.*.start.* = pair.*.start;
+// A function can declare names too. Here, the result points where the field points, not into the structure.
+item getStart[starts, ends](pair: *PointPair[starts, ends]): *Point -> starts = pair.*.start;
 var other_pair = makePair(*left, *right);
 val start_reader = getStart(*other_pair);  // start_reader -> left
 other_pair = makePair(*right, *left);      // OK: `start_reader` does not point into `other_pair`.
 // left.x = 3;                             // error: `start_reader` points into `left`
 val start_x = start_reader.*.x;            // The last use. `left` is free again.
 
-// A function can store a reference into a `&` parameter. The arrow then stands on that parameter.
-item Selection = structure {
-    target: *Point;
+// A function can store a reference into a `&` parameter. Both references then have the same name.
+item Selection[points] = structure {
+    target: *Point -> points;
 };
-item select(selection: &Selection { target -> point.* }, point: *Point): unit = { selection.*.target = point; };
+item select[points](selection: &Selection[points], point: *Point -> points): unit = { selection.*.target = point; };
 var selection = Selection { target = *left };
 select(&selection, *right);
 // right.x = 4;                    // error: `selection.target` may point into `right` now
 // left.x = 4;                     // error: `selection.target` may still point into `left`
 val selected_x = selection.target.*.x; // The last use of `selection`. `left` and `right` are free again.
-// An arrow says where the field may point after the call. It adds a target and never replaces one,
-// because the body may store on some paths only. (Changed on 2026-12-20, see the prototype's FINDINGS.md.)
-// `append` on a `List` of references has the same form.
+// The same name twice means: the function may move references between these two places. The old target stays possible,
+// because the body may store on some paths only. Without a name, a function cannot keep the reference.
+// So the names of a signature say what a call can mix up. They hold at any depth, also for a list of nodes.
 
 // The arguments of one call follow the same rule: a place passed with `&` cannot be passed a second time.
 item copyX(target: &Point, source: *Point): unit = { target.*.x = source.*.x; };
@@ -162,7 +163,7 @@ moveRight(&left_writer.*);         // A new `&Point` for this call. `left_writer
 moveRight(left_writer);            // Moves `left_writer` into the call. It is consumed.
 // left_writer.*.x = 0;            // error: `left_writer` was moved into `moveRight`
 
-// A borrow passed to a call ends when the call returns. Afterwards, only what the result's arrows name stays locked.
+// A borrow passed to a call ends when the call returns. Afterwards, only the places that the result names stay locked.
 item endOf(segment: &Line): &Point -> segment.*.to = &segment.*.to;
 var path = Line { from = .{ x = 0, y = 0 }, to = .{ x = 1, y = 1 } };
 val path_writer = &path;
@@ -188,9 +189,9 @@ val second_value = second.*;       // The last use. All of `numbers` is free aga
 // Unions
 
 // A union holds one of several cases. `match` runs the arm of the active case. Each case needs one arm.
-item Marker = union {
+item Marker[points] = union {
     Radius: int,
-    Spot: *Point,
+    Spot: *Point -> points,
 };
 var marker = Marker.Spot(*cursor);
 match marker {
@@ -301,16 +302,17 @@ val square = try createSquare(allocator);
 // Recursive structures
 
 // A type can refer to itself through a reference or a box. A union ends the recursion.
-item Node = structure {
+// Types that contain each other share their names.
+item Node[nodes] = structure {
     value: int;
-    next: Link;
+    next: Link[nodes];
 };
-item Link = union {
+item Link[nodes] = union {
     End: int,
-    Next: *Node,
+    Next: *Node[nodes] -> nodes,
 };
-// `last` returns the first node or any node it leads to. `.*` at the end of an arrow follows every reference in turn.
-item last(node: *Node): *Node -> node.*, node.*.* = ...;
+// `last` returns the first node or any node that it leads to.
+item last[nodes](node: *Node[nodes] -> nodes): *Node[nodes] -> nodes = ...;
 // The compiler treats all deeper nodes as one place, like the elements of a list.
 
 // Arenas
@@ -327,7 +329,8 @@ far.*.x = near.*.x;                // Two values from one arena are two places, 
 
 // A function that returns a new value in an arena says so with `new`. Each call gets its own place.
 item makePoint(arena: *Arena, x: int): *Point -> new arena.* ! OutOfMemory = try arena.*.create(Point { x = x, y = 0 });
-// A plain `-> arena.*` means "somewhere in the arena", so all its results count as one place.
+// `-> arena.*` without `new` means "somewhere in the arena", so all its results count as one place.
+// If the new value holds references, the brackets say where they point: `*Link[value.*] -> new arena.*`.
 
 // Errors
 
@@ -383,13 +386,11 @@ runTwice(&addToTotal);             // `addToTotal` writes `total`, so it needs `
 // So a closure behind a reference can be called, but not copied out.
 // A closure value goes only where its type allows at least what it does: writing, owning, or both.
 
-// A function type that keeps a reference shows it with arrows, like a function signature. Preliminary.
-// The closure stores `item` into `list`: `(list: &List<*Point> -> item.*, item: *Point) => unit`
-// The closure stores `point` into its own captures: `(point: *Point) => unit { -> point.* }`
-// No arrow means the closure keeps nothing. Parameter names are needed only where an arrow uses them.
+// A function type cannot name places yet. So a closure cannot keep an argument, or store it into another one.
+// An arrow after the function type says where the captures point: `run: () => int -> captured`.
 
 // The result of a closure call always counts as pointing into the closure, if its type can hold a reference.
-// It may point into the captures, and the caller cannot see them. So no arrow is written for it.
+// It may point into the captures, and the caller cannot see them. So nothing is written for it.
 val owned_name = try String("Ada", allocator);
 val getName = [^owned_name] () => owned_name.asText(); // `() => text`
 val name_text = getName();         // name_text -> getName. `getName` is locked while `name_text` is in use.
@@ -425,32 +426,23 @@ val copied_title = try String(report.asText(), allocator); // Its own buffer. It
 // A generic function is checked once, before a type is filled in, so its signature is the full contract. Preliminary.
 // An unmarked `T` accepts any type, plain or moving, so the body may only move a `T`.
 // `T: Copyable` accepts only types that copy, so the body may copy a `T`.
-item first<T: Copyable>(items: []T): T -> items[_].* = items[0];
-// `-> items[_].*` means: the result points wherever the element points.
-// In an arrow, `.*` at the end reaches whatever a value's references point at, and everything those reach in turn:
-// the target of a reference, the targets of a structure's reference fields, and nothing for a value without references.
-// A plain arrow, such as `-> pair.*`, stays inside the value. It does not follow the references inside it.
+item first<T: Copyable>(items: []T): T = items[0];
+// `T` brings its places along, so the result needs no arrow. It works like a name for the places of a `T`.
 // With `T = Point`, the result points nowhere. With `T = *Point`, it points at the element's target. One signature fits both.
 val first_corner = first(points.items()); // `Point` copies, so nothing is blocked.
-// The full signature of `append` follows the same rule: `append<T>(self: &List<T> -> element.*, ^element: T)`.
+// `append` follows the same rule: `append<T>(self: &List<T>, ^element: T)`. After the call, an element may be the new one.
+// So does an opaque `Map`: `insert(self: &Map<K, V>, ^key: K, ^value: V)`. Its keys and values stay apart.
+item swap<T>(first: &T, second: &T): unit = ...;
 
-// A public signature can only name public fields in an arrow. A private part counts as the whole value.
-// An opaque `Map` therefore says `insert(self: &Map<K, V> -> key.*, value.*, ^key: K, ^value: V)`.
-// A lookup result then points at every key and value target. That is coarse, but sound.
+// A closure that gives a `U` may take it from its argument or from its captures. How `map` says that is open:
+// `map<T, U>(items: []T, transform: *(item: *T) => U, allocator: Allocator): List<U> ! OutOfMemory`
+// With `U = int`, the list points nowhere. With `U = text`, it may point into the items and into the closure.
 
-// An arrow on a `&` parameter describes what the parameter points at, because the parameter's own slot ends with the call.
-// So `first -> second.*.*` reads: the `T` behind `first` points wherever the `T` behind `second` points.
-item swap<T>(first: &T -> second.*.*, second: &T -> first.*.*): unit = ...;
-// The first `.*` follows `second`. The second `.*` reaches whatever the `T` points at, which is nothing if it holds no reference.
-
-// Arrows on a result whose type holds no reference are void. So one signature of `map` fits plain and reference results:
-// `map<T, U>(items: []T, transform: *(item: *T) => U -> item.*, allocator: Allocator): List<U> -> items[_], transform.* ! OutOfMemory`
-// With `U = int`, the list points nowhere. With `U = text`, it points into the items and into the closure.
-
-// A contract method has no body, so its signature says where its result may point.
-// `next(self: &Self): ?Item -> self.*.*` means: wherever the iterator points, but not into the iterator itself.
-// So a caller may call `next` again while it keeps an earlier result. A slice iterator fits:
-// `next(self: &SliceIterator<T>): ?*T -> self.*.items[_]`. An iterator that hands out references into itself does not fit.
+// A contract method has no body, so its signature says where its result may point. A slice iterator names its items:
+// `item SliceIterator<T>[elements] = structure { items: []T -> elements; position: int; };`
+// `next[elements](self: &SliceIterator<T>[elements]): ?*T -> elements`
+// So a caller may call `next` again while it keeps an earlier result.
+// Planned: methods inside the type. There, `Self` already has the names, so `next(self: &Self): ?*T -> elements` is enough.
 
 // Realizations
 
@@ -472,8 +464,6 @@ item swap<T>(first: &T -> second.*.*, second: &T -> first.*.*): unit = ...;
 //    Mojo has this. It can be added later without breaking code.
 // 2. Working out `moving` from the fields, so that only root types such as `Box` write the keyword.
 //    The explicit keyword is the stricter rule. It can be relaxed later.
-// 3. Type parameters as names for the parts of an opaque type: `self { K -> key.*, V -> value.* }`.
-//    It makes lookups in opaque containers precise. It can be added later without breaking code.
-// 4. Automatic frees for memory (open point 20.1). They only relax rules, so they can be added later
+// 3. Automatic frees for memory (open point 20.1). They only relax rules, so they can be added later
 //    without breaking code. Each `free` then stays valid as an early free.
-// 5. Arrows on a `*Arena` parameter, for a function that stores a reference to an outside place in the arena.
+// 4. Methods inside a type, and names for the places in a function type.

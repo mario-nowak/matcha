@@ -1,4 +1,4 @@
-// Rejected: `deep` may return a part of the left side, and the arrow names only the right one.
+// Rejected: `deep` may return a part of the left side, and the result names only the right one.
 item Tree = moving union { Leaf: int, Branch: Box<Fork> };
 item Fork = moving structure { left: Tree; right: Tree; };
 item rightOf(fork: *Fork): *Tree -> fork.*.right = { return *fork.*.right; };

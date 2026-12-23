@@ -1,6 +1,6 @@
-item Link = structure { target: *int; };
+item Link[place] = structure { target: *int -> place; };
 
-item remember(arena: *Arena, value: *int): *Link { target -> value.* } -> new arena.* ! OutOfMemory =
+item remember(arena: *Arena, value: *int): *Link[value.*] -> new arena.* ! OutOfMemory =
     try arena.*.create(Link { target = value });
 
 var a = 1;

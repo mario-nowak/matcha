@@ -651,5 +651,18 @@ trusted item create<T>(arena: *Arena, value: T): *T -> new arena.*;
 A function that changed a reference behind another reference could not say so. So a recursive function could not add types to a linked syntax tree. Now an arrow without a field covers everything that the function can change, and an arrow with a field covers this field of every value of the same type (section 6 of `path-model.md`).
 
 1. **One old verdict changed.** `stash(writers: &List<&*int> -> other.*, other: *int)` is an honest signature now. The program is still rejected, but in the caller.
-2. **The plain arrow alone was too coarse.** With several fields of the same type, all of them counted as changed (`examples/verdicts/deep-plain-arrow-is-coarse.mt`). The arrow with a field solves this.
+2. **The plain arrow alone was too coarse.** With several fields of the same type, all of them counted as changed (`examples/verdicts/deep-one-name-is-coarse.mt`). The arrow with a field solves this.
 3. `createDeepSource` in `src/growing-generator.ts` builds functions that change a chain at any depth, with arrows that are sometimes wrong. It finds both planted bugs within 200 programs.
+
+## Arrows and brackets, and a hole (2026-12-23)
+
+The notation changed. `->` says where a reference points, and `[...]` gives a type the places that it needs inside. Arrows on parameters, arrows with a field, and `.*` at the end of an arrow are gone. Section 6 of `path-model.md` has the rule.
+
+1. **A hole in the old checker.** A function moves a cursor to the next node of a list whose nodes own each other. The next node is a part of the first one, so the old check said "it still points where it pointed before", and the caller heard nothing. Then the caller could free the node under the cursor. See `examples/verdicts/name-cursor-moves-deeper.mt`. The hole was found while thinking about the new rule, not by an attack.
+2. **The first version of the new rule had a hole too.** All references in a tree share a name, so the check allowed a function to make a second way to a leaf. `examples/verdicts/tree-shares-a-leaf.mt` showed it at once. Now a function can move references inside one name, but it cannot make a second way to a place that the caller can still write.
+3. **A special case is gone.** The model had a rule of its own for functions that move references between the nodes of a chain. The names cover it.
+4. **More programs are possible.** A value parameter that holds a write reference can say that the function stores something behind it (`name-in-a-value-parameter.mt`). A function can unhook a node of a chain. A name can stand for an arena, so a function can hang a new node into an old one (`name-arena-links-into-a-node.mt`).
+5. **Some programs are lost.** A name covers the whole target of a reference. So a function that stores `source.*.total` locks all of `source.*` in the caller. A signature cannot say "only the first node" either, but the old checker could not do that in a chain.
+6. **The signatures of the five real programs got shorter,** and each one is exact. The syntax tree needs two names, `nodes` and `source`.
+7. **All old examples were translated by a script,** and their verdicts were compared. 144 of 149 had the same verdict for the same rule. The other five have a signature that means something else now.
+8. **No hole in 520,300 random programs** after the change: 160,300 from `scripts/hunt.mjs`, and 360,000 from `npm run fuzz`. Two planted bugs need many programs of the right kind, so `examples/verdicts` holds a small program for each.

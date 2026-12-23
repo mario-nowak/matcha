@@ -1,7 +1,11 @@
-item Node = moving structure { name: *int; comment: *int; next: Next; };
-item Next = moving union { End, More: Box<Node> };
+item Node[names, comments] = moving structure {
+    name: *int -> names;
+    comment: *int -> comments;
+    next: Next[names, comments];
+};
+item Next[names, comments] = moving union { End, More: Box<Node[names, comments]> };
 
-item rename(node: &Node { Node.name -> text.* }, text: *int): unit = {
+item rename[names, comments](node: &Node[names, comments], text: *int -> names): unit = {
     node.*.name = text;
     match &node.*.next {
         End => {}
@@ -13,8 +17,8 @@ val old = 1;
 var fresh = 2;
 val second = Node { name = *old, comment = *old, next = Next.End };
 var first = Node { name = *old, comment = *old, next = Next.More(try Box(second, allocator)) };
-defer free(^first);
 rename(&first, *fresh);
 val comment = first.comment;
+free(^first);
 fresh = 3;
 val copy = comment.*;

@@ -1,15 +1,15 @@
-item Json = moving union {
+item Json[source] = moving union {
     Null,
     Boolean: boolean,
     Number: int,
-    Text: text,
-    List: List<Json>,
-    Object: List<Member>,
+    Text: text -> source,
+    List: List<Json[source]>,
+    Object: List<Member[source]>,
 };
-item Member = moving structure { key: text; value: Json; };
+item Member[source] = moving structure { key: text -> source; value: Json[source]; };
 item JsonError = error { Unexpected: int, OutOfMemory };
 
-item Parser = structure { input: text; position: int; allocator: Allocator; };
+item Parser[source] = structure { input: text -> source; position: int; allocator: Allocator; };
 
 item peek(self: *Parser): byte = match {
     self.*.position < self.*.input.length => self.*.input.bytes()[self.*.position],
@@ -27,7 +27,7 @@ item expect(self: &Parser, character: byte): unit ! JsonError = {
     self.*.skip();
 };
 
-item parseText(self: &Parser): text -> self.*.input[_] ! JsonError = {
+item parseText[source](self: &Parser[source]): text -> source ! JsonError = {
     try self.*.expect('"');
     val start = self.*.position;
     while self.*.peek() != '"' {
@@ -39,7 +39,7 @@ item parseText(self: &Parser): text -> self.*.input[_] ! JsonError = {
     return self.*.input[start..end];
 };
 
-item parseNumber(self: &Parser): Json ! JsonError = {
+item parseNumber[source](self: &Parser[source]): Json[source] ! JsonError = {
     val start = self.*.position;
     var number = 0;
     while self.*.peek() >= '0' and self.*.peek() <= '9' {
@@ -50,7 +50,7 @@ item parseNumber(self: &Parser): Json ! JsonError = {
     return Json.Number(number);
 };
 
-item parseList(self: &Parser): Json -> self.*.input[_] ! JsonError = {
+item parseList[source](self: &Parser[source]): Json[source] ! JsonError = {
     try self.*.expect('[');
     var values = List<Json>.empty(self.*.allocator);
     errdefer free(^values);
@@ -64,7 +64,7 @@ item parseList(self: &Parser): Json -> self.*.input[_] ! JsonError = {
     return Json.List(values);
 };
 
-item parseObject(self: &Parser): Json -> self.*.input[_] ! JsonError = {
+item parseObject[source](self: &Parser[source]): Json[source] ! JsonError = {
     try self.*.expect('{');
     var members = List<Member>.empty(self.*.allocator);
     errdefer free(^members);
@@ -82,7 +82,7 @@ item parseObject(self: &Parser): Json -> self.*.input[_] ! JsonError = {
     return Json.Object(members);
 };
 
-item parseValue(self: &Parser): Json -> self.*.input[_] ! JsonError = {
+item parseValue[source](self: &Parser[source]): Json[source] ! JsonError = {
     self.*.skipWhitespace();
     return match self.*.peek() {
         '{' => try self.*.parseObject(),
@@ -92,7 +92,7 @@ item parseValue(self: &Parser): Json -> self.*.input[_] ! JsonError = {
     };
 };
 
-item find(json: *Json, name: text): ?*Json -> json.* = {
+item find[source](json: *Json[source], name: text): ?*Json[source] -> json.* = {
     match json.* {
         Object(members) => {
             for member in members.*.items() {
@@ -104,8 +104,7 @@ item find(json: *Json, name: text): ?*Json -> json.* = {
     return null;
 };
 
-// The text points into the input, not into the tree. So it can stay after the tree is freed.
-item getText(json: *Json): ?text -> json.*.Text[_] = match json.* {
+item getText[source](json: *Json[source]): ?text -> source = match json.* {
     Text(content) => content.*,
     else => null,
 };

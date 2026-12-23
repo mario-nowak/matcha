@@ -1,7 +1,7 @@
 // Rejected: `rename` also changes the comment of the next node, and the signature names only `name`.
-item Node = moving structure { name: *int; comment: *int; next: Next; };
-item Next = moving union { End: int, More: &Node };
-item rename(node: &Node { name -> text.* }, text: *int): unit = {
+item Node[name, comment, more] = moving structure { name: *int -> name; comment: *int -> comment; next: Next[name, comment, more]; };
+item Next[name, comment, more] = moving union { End: int, More: &Node[name, comment, more] -> more };
+item rename[name, comment, more](node: &Node[name, comment, more], text: *int -> name): unit = {
     match &node.*.next { End(e) => { } More(m) => { m.*.*.comment = text; } }
 };
 var old = 1;

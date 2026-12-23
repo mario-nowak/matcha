@@ -188,7 +188,7 @@ describe("general rules", () => {
         });
 
         it("keeps the old and the new target locked after a store in the function", () => {
-            const declarations = ["item select(slot: &*int -> other.*, other: *int): unit = { slot.* = other; };", "var a = 1;", "var b = 2;", "var chosen = *a;", "select(&chosen, *b);"];
+            const declarations = ["item select[slotTarget](slot: &(*int -> slotTarget), other: *int -> slotTarget): unit = { slot.* = other; };", "var a = 1;", "var b = 2;", "var chosen = *a;", "select(&chosen, *b);"];
 
             const results = ["a = 3;", "b = 3;"].map((write) => checkSource([...declarations, write, "val v = chosen.*;"]));
 
@@ -199,7 +199,7 @@ describe("general rules", () => {
         });
 
         it("accepts a second call that moves the same reference forward", () => {
-            const result = checkSource(["item advance(cursor: &&int -> cursor.*.*): unit = { cursor.* = &cursor.*.*; };", "var x = 1;", "var w = &x;", "advance(&w);", "advance(&w);", "w.* = 2;"]);
+            const result = checkSource(["item advance[cursorTarget](cursor: &(&int -> cursorTarget)): unit = { cursor.* = &cursor.*.*; };", "var x = 1;", "var w = &x;", "advance(&w);", "advance(&w);", "w.* = 2;"]);
 
             expect(result).toEqual({ accepted: true });
         });
@@ -276,7 +276,7 @@ describe("general rules", () => {
     });
 
     describe("unions", () => {
-        const shape = ["item Shape = union { Circle: int, Spot: *int };", "var shape = Shape.Circle(5);"];
+        const shape = ["item Shape[place] = union { Circle: int, Spot: *int -> place };", "var shape = Shape.Circle(5);"];
 
         it("accepts a write through the binding of a match", () => {
             const result = checkSource([...shape, "match &shape {", "    Circle(radius) => { radius.* = 6; }", "    Spot(spot) => { val seen = spot.*.*; }", "}", "shape = Shape.Circle(7);"]);
@@ -294,7 +294,7 @@ describe("general rules", () => {
         });
 
         it("keeps the target of a payload locked while the union is in use", () => {
-            const lines = ["item Shape = union { Circle: int, Spot: *int };", "var a = 1;", "val shape = Shape.Spot(*a);", "a = 2;", "match shape {", "    Circle(radius) => { }", "    Spot(spot) => { val seen = spot.*.*; }", "}"];
+            const lines = ["item Shape[place] = union { Circle: int, Spot: *int -> place };", "var a = 1;", "val shape = Shape.Spot(*a);", "a = 2;", "match shape {", "    Circle(radius) => { }", "    Spot(spot) => { val seen = spot.*.*; }", "}"];
 
             const result = checkSource(lines);
 
@@ -338,7 +338,7 @@ describe("general rules", () => {
         });
 
         it("rejects a function that hands out a reader and a writer of the same place", () => {
-            const lines = ["item split(slot: &*int -> value.*, value: &int): &int -> value.* = {", "    slot.* = *value.*;", "    return &value.*;", "};"];
+            const lines = ["item split[slotTarget](slot: &(*int -> slotTarget), value: &int -> slotTarget): &int -> value.* = {", "    slot.* = *value.*;", "    return &value.*;", "};"];
 
             const result = checkSource(lines);
 

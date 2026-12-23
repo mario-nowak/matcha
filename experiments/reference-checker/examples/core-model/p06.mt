@@ -1,6 +1,4 @@
-item S = moving structure {
-    f: &int;
-};
+item S[place] = moving structure { f: &int -> place; };
 var x = 1;
 var s = S { f = &x };
 val r = &s.f.*;

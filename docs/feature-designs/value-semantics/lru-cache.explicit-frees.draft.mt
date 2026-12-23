@@ -175,21 +175,21 @@ item Cache = moving structure {
 // # The server
 
 // The texts point into the read buffer.
-item Request = union {
-    Get: text,
-    Put: KeyValue,
+item Request[source] = union {
+    Get: text -> source,
+    Put: KeyValue[source],
 };
 
-item KeyValue = structure {
-    key: text;
-    value: text;
+item KeyValue[source] = structure {
+    key: text -> source;
+    value: text -> source;
 };
 
 item RequestError = error {
     BadRequest,
 };
 
-item parseRequest(bytes: []byte): Request -> bytes[_] ! RequestError = {
+item parseRequest(bytes: []byte): Request[bytes[_]] ! RequestError = {
     val line = validateText(bytes) catch {
         else => return .BadRequest
     };

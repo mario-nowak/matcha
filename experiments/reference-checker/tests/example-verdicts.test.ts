@@ -23,6 +23,8 @@ describe("example verdicts", () => {
         const verdict = checkProgram(parseProgram(source));
 
         expect(verdict.accepted, JSON.stringify(verdict)).toBe(isExpected);
+        // A typing mistake in an example would hide what it shows.
+        expect(verdict).not.toMatchObject({ law: "types" });
         expect(breaksInSomeRun(source)).toBe(source.startsWith("// Rejected"));
     });
 });

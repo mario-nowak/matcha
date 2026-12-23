@@ -1,6 +1,6 @@
 import { formatType, type Access, type FunctionDeclaration, type Program, type Statement, type Type } from "./ast.ts";
 import { checkTypes, mustConsume, type NameInfo } from "./types.ts";
-import { buildOperations, type CallReference, type ClosureBody, type Graph, type Operation, type Step } from "./operations.ts";
+import { buildOperations, type CallReference, type ClosureBody, type Graph, type Operation, type SignatureClaim, type Step } from "./operations.ts";
 import { callerRoot, formatPath, getAccess, getFollowingStep, getPointedType, isBehind, isCellStep, isFollowing, isOpaque, isPointer, isUnknown, isSinglePlace, leavesValue, mayTouch, parsePath, type Path, type PathTools, type PointerType } from "./paths.ts";
 
 // The checker for the model in docs/feature-designs/value-semantics/path-model.md.
@@ -88,32 +88,15 @@ const isTemporary = ([root]: Path): boolean => (root as string).startsWith("%");
 
 const isCurrent = (state: State, lock: Lock): boolean => lock.isPermanent === true || state.current.has(lock);
 
-// The reference that a place holds. In a new place that a function made, a reference may also point at another one of the same owner,
-// because the function may have linked them. The signature does not say so, but the caller must count on it.
-function getReference(state: State, cell: string, paths: PathTools): Reference | undefined {
-    const stored = state.references.get(toHolder(cell));
-    const path = parsePath(cell);
-    const position = path.reduce((last, step, index) => (step.startsWith("#any:") ? index : last), -1);
-    const type = position < 0 ? null : paths.getPathType(path);
-    if (type === null || !isPointer(type)) {
-        return stored;
-    }
-    const owner = path.slice(0, position);
-    const target = isOpaque(type) ? owner : [...owner, paths.getCellStep("any", getPointedType(type))];
-    const lock: Lock = linkLocks.get(`${getAccess(type)} ${formatPath(target)}`) ?? { access: getAccess(type), place: target, step: entryStep, isPermanent: true };
-    linkLocks.set(`${getAccess(type)} ${formatPath(target)}`, lock);
-    const link: Reference = { targets: new Set([formatPath(target)]), locks: new Set([lock]) };
-
-    return stored ? mergeReferences([stored, link]) : link;
-}
-const linkLocks = new Map<string, Lock>();
+// The reference that a place holds.
+const getReference = (state: State, cell: string): Reference | undefined => state.references.get(toHolder(cell));
 
 // The references inside the places, by their path inside the place. All places hold a value of the type.
 function readReferences(state: State, cells: Iterable<string>, type: Type, paths: PathTools): Map<string, Reference> {
     const value = new Map<string, Reference>();
     for (const cell of cells) {
         for (const inner of paths.listInnerReferences(type)) {
-            const reference = getReference(state, paths.toCell([...parsePath(cell), ...inner.path]), paths);
+            const reference = getReference(state, paths.toCell([...parsePath(cell), ...inner.path]));
             if (reference) {
                 addReference(value, formatPath(inner.path), reference);
             }
@@ -167,7 +150,7 @@ function resolvePath(state: State, path: Path, paths: PathTools): { cells: Set<s
         } else if (step.startsWith("~*")) {
             cells = followFold(state, cells, step, rest, routes, paths);
         } else {
-            const references = [...cells].flatMap((cell) => getReference(state, cell, paths) ?? []);
+            const references = [...cells].flatMap((cell) => getReference(state, cell) ?? []);
             routes.push(...references.map((reference) => ({ reference, rest })));
             cells = new Set(references.flatMap((reference) => [...reference.targets]));
         }
@@ -265,7 +248,7 @@ function listReached(state: State, cells: Iterable<string>, paths: PathTools): M
         const type = paths.getPathType(parsePath(cell));
         const holders = isUnknown(type) ? [cell] : paths.listInnerReferences(type).map((inner) => paths.toCell([...parsePath(cell), ...inner.path]));
         for (const holder of holders.map(toHolder)) {
-            const reference = getReference(state, holder, paths);
+            const reference = getReference(state, holder);
             if (reference) {
                 found.set(holder, reference);
                 pending.push(...reference.targets);
@@ -276,12 +259,32 @@ function listReached(state: State, cells: Iterable<string>, paths: PathTools): M
     return found;
 }
 
-// The reference that a call makes: a borrow of one of the sources, or one of the references in `copied`.
-// `copied`: a generic function hands on a value of `T` as it is. So its references stay the same, with their locks.
-const createCallReference = (state: State, { access, sources, copied }: CallReference, step: number, table: LockTable, paths: PathTools): Reference =>
+// A reference that was moved, and may now point at a part of its target. It keeps the names that it had for the target, so it
+// is no new way to it.
+function moveReference(state: State, reference: Reference, part: Path, access: Access, table: LockTable, paths: PathTools): Reference {
+    if (part.length === 0) {
+        return reference;
+    }
+    const hasPart = (place: Path): boolean => paths.hasPath(paths.getPathType(place), part);
+    const locks = [...reference.locks]
+        .filter(({ place }) => hasPart(place))
+        .map((held) => {
+            const lock = getLock(table, held.step, access, paths.fold([...held.place, ...part]));
+            if (isCurrent(state, held)) {
+                state.current.add(lock);
+            }
+
+            return lock;
+        });
+
+    return { targets: new Set([...reference.targets].map(parsePath).filter(hasPart).map((target) => paths.toCell([...target, ...part]))), locks: new Set(locks) };
+}
+
+// The reference that a call makes: a borrow of one of the sources, or one of the references that the function moved.
+const createCallReference = (state: State, { access, sources, moved }: CallReference, step: number, table: LockTable, paths: PathTools): Reference =>
     mergeReferences([
         ...sources.map((source) => createReference(state, access, source, step, table, paths)),
-        ...copied.flatMap((holder) => [...resolvePath(state, holder, paths).cells].flatMap((cell) => getReference(state, cell, paths) ?? [])),
+        ...moved.flatMap(({ holder, part }) => [...resolvePath(state, holder, paths).cells].flatMap((cell) => getReference(state, cell) ?? []).map((reference) => moveReference(state, reference, part, access, table, paths))),
     ]);
 
 // A closure that writes may move references between places that its body sees as one fold. The type does not show which
@@ -309,7 +312,7 @@ function mixBehindClosures(state: State, cells: Iterable<string>, paths: PathToo
                 }
             }
             for (const inner of paths.listInnerReferences(type)) {
-                pending.push(...(getReference(state, paths.toCell([...parsePath(place), ...inner.path]), paths)?.targets ?? []));
+                pending.push(...(getReference(state, paths.toCell([...parsePath(place), ...inner.path]))?.targets ?? []));
             }
         }
     }
@@ -434,11 +437,6 @@ function applyOperation(before: State, operation: Operation, step: number, table
             });
             const results = operation.results.map(createWrite);
             const stores = operation.stores.map(createWrite);
-            const mixed = operation.mixed.map((path) => {
-                const { cells } = resolvePath(state, path, paths);
-
-                return { cells, names: [], reference: mergeReferences([...cells].flatMap((cell) => state.references.get(cell) ?? [])) };
-            });
             const mixedByClosures = mixBehindClosures(state, operation.arguments, paths).map((item) => ({ ...item, names: [] }));
             operation.arguments.forEach((argument) => {
                 removeReferences(state, argument);
@@ -448,7 +446,7 @@ function applyOperation(before: State, operation: Operation, step: number, table
                 noteOwner(operation.into);
             }
             removeReferences(state, paths.toCell(operation.into));
-            for (const { cells, names, reference } of [...results, ...stores, ...mixed, ...mixedByClosures]) {
+            for (const { cells, names, reference } of [...results, ...stores, ...mixedByClosures]) {
                 writeReferences(state, cells, new Map([["", reference]]), paths, names, false);
             }
             break;
@@ -607,7 +605,7 @@ function listActiveLocks(state: State, used: Set<string>, paths: PathTools): Loc
         }
         reached.add(place);
         for (const cell of listInside(place)) {
-            const reference = getReference(state, cell, paths);
+            const reference = getReference(state, cell);
             if (reference) {
                 pending.push(...reference.targets);
                 addAll(active, reference.locks);
@@ -633,7 +631,7 @@ function isWritable(place: Path, { names, paths }: Graph): boolean {
 }
 
 // L6: when a function returns, each reference that the caller can see points where the signature allows it.
-// Without an arrow, a holder must keep a reference that the function found there. It may point at the same place as before
+// Without a promise, a holder must keep a reference that the function found there. It may point at the same place as before
 // and still be another reference, for example after `slice[1] = &slice[0].*;`, or if a fold stands for both targets.
 // The signature must also name every way to the target that can write. After `slot.* = b;`, the result `*slot.*.*` points
 // at `b.*`, but the caller can write that place through `slot` too.
@@ -644,52 +642,45 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
             promisedByHolder.set(holder, new Set());
         }
     }
-    // A reference in a new place may always point at another new place of the same owner.
-    const promisedByOwner = new Map<string, Set<string>>();
-    const getOwner = (holder: string): string | null => {
-        const position = parsePath(holder).findIndex(isCellStep);
-
-        return position < 0 ? null : formatPath(parsePath(holder).slice(0, position));
-    };
     const capturedPlaces = [...paths.captured].map((name) => paths.toCell([name]));
     const fromCaptures = new Set<string>();
-    for (const { holder, allowed, isNew, isFromCaptures, isForNewPlaces } of operation.promises) {
-        if (isForNewPlaces) {
-            for (const owner of resolvePath(entryState, holder, paths).cells) {
-                promisedByOwner.set(owner, new Set([...(promisedByOwner.get(owner) ?? []), ...allowed.flatMap((path) => [...resolvePath(entryState, path, paths).cells])]));
-            }
-            continue;
-        }
+    // A fold has one step for each type of a cycle. So the parts of `~*Cell` are not inside it by name, but at `~*Rest`.
+    const listWithParts = (cell: string): string[] => [cell, ...paths.listInnerNodes(paths.getPathType(parsePath(cell))).map((node) => paths.toCell([...parsePath(cell), ...node.path]))];
+    const resolveAllowed = (allowed: Path[]): string[] => allowed.flatMap((path) => [...resolvePath(entryState, path, paths).cells].flatMap(listWithParts));
+    // The places in memory that the signature speaks about, each with the claim for it.
+    const pending: { cell: string; claim: number }[] = [];
+    // For a reference behind a parameter: the places to which the function may have made a new way.
+    const handedOverByHolder = new Map<string, Set<string>>();
+    for (const { holder, allowed, isNew, isFromCaptures, claim } of operation.promises) {
         if (isFromCaptures) {
             fromCaptures.add(paths.toCell(holder));
         }
-        const places = allowed.flatMap((path) => [...resolvePath(entryState, path, paths).cells]);
+        const places = resolveAllowed(allowed);
         for (const cell of isNew ? [paths.toCell(holder)] : resolvePath(entryState, holder, paths).cells) {
             promisedByHolder.set(cell, new Set([...(promisedByHolder.get(cell) ?? []), ...places]));
-        }
-    }
-    for (const holder of state.references.keys()) {
-        const owner = isInside(holder, callerRoot) ? getOwner(holder) : null;
-        if (owner !== null) {
-            promisedByHolder.set(holder, new Set([owner, ...(promisedByOwner.get(owner) ?? [])]));
+            if (!isNew) {
+                handedOverByHolder.set(cell, new Set([...(handedOverByHolder.get(cell) ?? []), ...resolveAllowed((operation.claims[claim] as SignatureClaim).handedOver)]));
+            }
+            pending.push({ cell, claim });
         }
     }
     const reject = (place: string, problem: string): never => {
         throw new Rejection("L6 honest signature", line, `${problem} '${place.replace(`${callerRoot}.`, "")}' after the call, which the signature does not say`);
     };
-    for (const [holder, promised] of promisedByHolder) {
+    const isInPlace = (target: string, place: string): boolean => {
+        // `action.?` stands for everything behind the closure, so also for `action.~*int`.
+        const behind = place.endsWith(".?") ? place.slice(0, -2) : null;
+        if (behind !== null && isInside(target, behind)) {
+            return target !== behind && isFollowing(parsePath(target.slice(behind.length + 1))[0] as string);
+        }
+
+        return isInside(target, place) && !leavesValue(parsePath(target.slice(place.length + 1)));
+    };
+    // `handedOver`: null if the reference may be a new way to every promised place.
+    const checkHolder = (holder: string, promised: Set<string>, handedOver: Set<string> | null): void => {
         const reference = state.references.get(holder);
         const original = entryState.references.get(holder);
         const known = original?.targets ?? new Set<string>();
-        const isInPlace = (target: string, place: string): boolean => {
-            // `action.?` stands for everything behind the closure, so also for `action.~*int`.
-            const behind = place.endsWith(".?") ? place.slice(0, -2) : null;
-            if (behind !== null && isInside(target, behind)) {
-                return target !== behind && isFollowing(parsePath(target.slice(behind.length + 1))[0] as string);
-            }
-
-            return isInside(target, place) && !leavesValue(parsePath(target.slice(place.length + 1)));
-        };
         const isIn = (target: string, places: Set<string>): boolean =>
             (places === promised && fromCaptures.has(holder) && capturedPlaces.some((place) => isInside(target, place))) || [...places].some((place) => isInPlace(target, place));
         const target = [...(reference?.targets ?? [])].find((candidate) => !isIn(candidate, promised) && !isIn(candidate, known));
@@ -698,11 +689,14 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
         }
         const unannounced = [...known].filter((place) => !isIn(place, promised));
         const isForeign = (lock: Lock): boolean => {
-            if (!isCurrent(state, lock) || lock.place[0] !== callerRoot || original?.locks.has(lock) || isIn(paths.toCell(lock.place), promised)) {
+            if (!isCurrent(state, lock) || lock.place[0] !== callerRoot || original?.locks.has(lock)) {
                 return false;
             }
             if (lock.step !== entryStep && canWriteThrough(lock.place, paths)) {
-                return true;
+                return !isIn(paths.toCell(lock.place), handedOver ?? promised);
+            }
+            if (isIn(paths.toCell(lock.place), promised)) {
+                return false;
             }
             // A reference from another holder, and a new reader. The new reader is no news if both places are one for the
             // caller too, such as two elements of a list. That does not hold for a fold.
@@ -713,6 +707,36 @@ function checkPromises(operation: Extract<Operation, { kind: "leave" }>, line: n
         const foreign = [...(reference?.locks ?? [])].find(isForeign);
         if (foreign) {
             reject(formatPath(foreign.place), "the caller may reach a reference another way, through");
+        }
+    };
+    promisedByHolder.forEach((promised, holder) => checkHolder(holder, promised, handedOverByHolder.get(holder) ?? null));
+    // The names in a signature hold at any depth. The caller has never seen the new places that the function made, so it can
+    // only know from the names what is in them. For its own places the names must be right too, or the signature would lie.
+    const visited = new Set<string>();
+    while (pending.length > 0) {
+        const { cell, claim } = pending.pop() as { cell: string; claim: number };
+        if (visited.has(`${cell} ${claim}`)) {
+            continue;
+        }
+        visited.add(`${cell} ${claim}`);
+        const { isResult, parts } = operation.claims[claim] as SignatureClaim;
+        for (const target of getReference(state, cell)?.targets ?? []) {
+            const isNewPlace = parsePath(target).some(isCellStep);
+            const type = paths.getPathType(parsePath(target));
+            for (const part of parts.filter(({ path }) => paths.hasPath(type, path))) {
+                const holder = toHolder(paths.toCell([...parsePath(target), ...part.path]));
+                const { allowed, handedOver } = operation.claims[part.claim] as SignatureClaim;
+                const places = resolveAllowed(allowed ?? []);
+                if (!isNewPlace) {
+                    const wrong = [...(allowed === null ? [] : (getReference(state, holder)?.targets ?? []))].find((candidate) => !places.some((place) => isInPlace(candidate, place)));
+                    if (wrong !== undefined) {
+                        reject(wrong, `a reference behind ${isResult ? "the result" : "a parameter"} may point into`);
+                    }
+                } else {
+                    checkHolder(holder, new Set(places), isResult ? null : new Set(resolveAllowed(handedOver)));
+                }
+                pending.push({ cell: holder, claim: part.claim });
+            }
         }
     }
 }
@@ -831,15 +855,15 @@ function checkBody(graph: Graph, entryState: State, mustRelease: MustRelease): V
     return { accepted: true };
 }
 
-// A closure body is checked like a function body without arrows.
+// A closure body is checked like the body of a function that names no places.
 function declareClosure({ expression, resultType }: ClosureBody): FunctionDeclaration {
     return {
         name: `the closure on line ${expression.line}`,
         trusted: false,
         typeParameters: [],
-        parameters: expression.parameters.map((parameter) => ({ ...parameter, owned: true, arrows: [] })),
+        places: [],
+        parameters: expression.parameters.map((parameter) => ({ ...parameter, owned: true })),
         resultType,
-        resultArrows: [],
         body: expression.body,
         result: expression.result,
         fallible: false,

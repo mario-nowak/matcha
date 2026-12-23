@@ -1,6 +1,6 @@
 // Rejected: a function puts a second reference to the left leaf into the right side.
-item Tree = moving union { Leaf: &int, Branch: Box<Fork> };
-item Fork = moving structure { left: Tree; right: Tree; };
+item Tree[place] = moving union { Leaf: &int -> place, Branch: Box<Fork[place]> };
+item Fork[place] = moving structure { left: Tree[place]; right: Tree[place]; };
 item share(tree: &Tree): unit = {
     match &tree.* {
         Leaf(leaf) => { }

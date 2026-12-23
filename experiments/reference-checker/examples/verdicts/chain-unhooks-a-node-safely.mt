@@ -1,7 +1,7 @@
 // Accepted: the same without the write to `b`.
-item Node = structure { data: *int; next: Link; };
-item Link = union { End: int, Next: *Node };
-item skip(first: &Node { next -> first.*.* }): unit = {
+item Node[data, next] = structure { data: *int -> data; next: Link[data, next]; };
+item Link[data, next] = union { End: int, Next: *Node[data, next] -> next };
+item skip[data](first: &Node[data, data]): unit = {
     match first.*.next {
         End(stop) => { }
         Next(second) => { first.*.next = second.*.*.next; }

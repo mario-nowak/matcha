@@ -9,7 +9,8 @@ Date: 2026-12-21.
 1. For references, locks, arrows and frees, `path-model.md` applies. Where this document says something else, it is out of date.
 2. The rules about types and syntax still apply. They are the ones with `checker type` in their examples.
 3. Section 5 describes the old checker. Its last version is `src/checker.ts` at commit `afbfd51` of [pull request 77](https://github.com/mario-nowak/matcha/pull/77).
-4. The verdicts of all examples are up to date. Where an example is accepted now, the text around it still explains the old rejection.
+4. **The notation changed on 2026-12-23.** The examples use the new one, with arrows and brackets, as in section 6 of `path-model.md`. The text still explains arrows on parameters, arrows with a field, and `.*` at the end of an arrow. None of them exists anymore.
+5. The verdicts of all examples are up to date. Where an example is accepted now, the text around it still explains the old rejection.
 
 This document states Matcha's reference rules as they applied on 2026-12-21. It has two audiences:
 
@@ -396,8 +397,8 @@ reader[0] = 5;
 
 ```matcha
 // Accepted.
-item Lever = moving structure {
-    handle: &int;
+item Lever[place] = moving structure {
+    handle: &int -> place;
     spare: int;
 };
 var target = 1;
@@ -406,8 +407,8 @@ val lever = Lever { handle = &target, spare = 2 };
 
 ```matcha
 // Rejected on line 2: MV1 (checker type R18).
-item Lever = structure {
-    handle: &int;
+item Lever[place] = structure {
+    handle: &int -> place;
     spare: int;
 };
 var target = 1;
@@ -449,8 +450,8 @@ first.* = 3;
 
 ```matcha
 // Accepted.
-item Lever = moving structure {
-    handle: &int;
+item Lever[place] = moving structure {
+    handle: &int -> place;
     spare: int;
 };
 var target = 1;
@@ -462,8 +463,8 @@ taken.* = 5;
 
 ```matcha
 // Rejected on line 8: MV3 (checker L5).
-item Lever = moving structure {
-    handle: &int;
+item Lever[place] = moving structure {
+    handle: &int -> place;
     spare: int;
 };
 var target = 1;
@@ -601,8 +602,8 @@ val v = second.*.*;
 
 ```matcha
 // Rejected on line 7: US2 (checker L2).
-item Holder = structure {
-    seen: *int;
+item Holder[place] = structure {
+    seen: *int -> place;
 };
 var target = 1;
 val holder = Holder { seen = *target };
@@ -620,8 +621,8 @@ Copying `holder` reads the reference in `holder.seen`.
 
 ```matcha
 // Accepted.
-item Lever = moving structure {
-    handle: &int;
+item Lever[place] = moving structure {
+    handle: &int -> place;
     spare: int;
 };
 var target = 1;
@@ -630,8 +631,8 @@ val lever = Lever { handle = &target, spare = 2 };
 
 ```matcha
 // Rejected on line 7: US3 (checker L1).
-item Lever = moving structure {
-    handle: &int;
+item Lever[place] = moving structure {
+    handle: &int -> place;
     spare: int;
 };
 var target = 1;
@@ -998,9 +999,9 @@ item noArrow(input: *int): *int = {
 
 ```matcha
 // Rejected on line 21: FN2 (checker L2).
-item Shape = union {
+item Shape[place] = union {
     Circle: int,
-    Spot: *int
+    Spot: *int -> place
 };
 item spotOf(given: *Shape, fallback: *int): *int -> given.*.Spot.*, fallback.* = {
     var found = fallback;
@@ -1052,11 +1053,11 @@ item Point = structure {
     x: int;
     y: int;
 };
-item Pair = structure {
-    start: *Point;
-    end: *Point;
+item Pair[start, end] = structure {
+    start: *Point -> start;
+    end: *Point -> end;
 };
-item getStart(pair: *Pair): *Point -> pair.* = {
+item getStart(pair: *Pair): *Point -> pair.*.end.* = {
     return pair.*.start;
 };
 ```
@@ -1121,11 +1122,11 @@ item Point = structure {
     x: int;
     y: int;
 };
-item Pair = structure {
-    start: *Point;
-    end: *Point;
+item Pair[start, end] = structure {
+    start: *Point -> start;
+    end: *Point -> end;
 };
-item getStart(pair: *Pair): *Point -> pair.*.* = {
+item getStart[start](pair: *Pair[start, start]): *Point -> start = {
     return pair.*.start;
 };
 var a = Point { x = 1, y = 2 };
@@ -1142,11 +1143,11 @@ item Point = structure {
     x: int;
     y: int;
 };
-item Pair = structure {
-    start: *Point;
-    end: *Point;
+item Pair[start, end] = structure {
+    start: *Point -> start;
+    end: *Point -> end;
 };
-item getStart(pair: *Pair): *Point -> pair.*.* = {
+item getStart[start](pair: *Pair[start, start]): *Point -> start = {
     return pair.*.start;
 };
 var a = Point { x = 1, y = 2 };
@@ -1174,10 +1175,10 @@ item Point = structure {
     x: int;
     y: int;
 };
-item Selection = structure {
-    target: *Point;
+item Selection[place] = structure {
+    target: *Point -> place;
 };
-item select(selection: &Selection { target -> point.* }, point: *Point): unit = {
+item select[place](selection: &Selection[place], point: *Point -> place): unit = {
     selection.*.target = point;
 };
 ```
@@ -1188,8 +1189,8 @@ item Point = structure {
     x: int;
     y: int;
 };
-item Selection = structure {
-    target: *Point;
+item Selection[place] = structure {
+    target: *Point -> place;
 };
 item select(selection: &Selection, point: *Point): unit = {
     selection.*.target = point;
@@ -1202,10 +1203,10 @@ item Point = structure {
     x: int;
     y: int;
 };
-item Selection = structure {
-    target: *Point;
+item Selection[place] = structure {
+    target: *Point -> place;
 };
-item select(selection: &Selection { target -> point.* }, point: *Point): unit = {
+item select[place](selection: &Selection[place], point: *Point -> place): unit = {
     selection.*.target = point;
 };
 var left = Point { x = 1, y = 1 };
@@ -1220,8 +1221,8 @@ After the call, `chosen.target` may still point at `left`.
 
 ```matcha
 // Accepted.
-item Lever = moving structure {
-    handle: &*int;
+item Lever[handle, handleTarget] = moving structure {
+    handle: &(*int -> handleTarget) -> handle;
 };
 item touch(^lever: Lever): unit = {
     lever.handle.* = lever.handle.*;
@@ -1235,8 +1236,8 @@ val v = slot.*;
 
 ```matcha
 // Rejected on line 8: FN5 (checker L3).
-item Lever = moving structure {
-    handle: &*int;
+item Lever[handle, handleTarget] = moving structure {
+    handle: &(*int -> handleTarget) -> handle;
 };
 item stash(^lever: Lever): unit = {
     val local = 5;
@@ -1248,10 +1249,10 @@ item stash(^lever: Lever): unit = {
 
 ```matcha
 // Rejected on line 7: FN5 (checker L6).
-item Lever = moving structure {
-    handle: &*int;
+item Lever[handle, handleTarget] = moving structure {
+    handle: &(*int -> handleTarget) -> handle;
 };
-item stash(lever: &Lever { handle -> other.* }, other: *int): unit = {
+item stash(lever: &Lever, other: *int): unit = {
     lever.*.handle.* = other;
 };
 ```
@@ -1265,8 +1266,8 @@ The arrow allows a new target for `lever.*.handle`. The store changes the place 
 
 ```matcha
 // Accepted.
-item Holder = structure {
-    seen: *int;
+item Holder[place] = structure {
+    seen: *int -> place;
 };
 item look(given: *Holder): int = {
     return given.*.seen.*;
@@ -1279,8 +1280,8 @@ target = 2;
 
 ```matcha
 // Rejected on line 10: FN6 (checker L2).
-item Holder = structure {
-    seen: *int;
+item Holder[place] = structure {
+    seen: *int -> place;
 };
 item look(given: *Holder): int = {
     return given.*.seen.*;
@@ -1714,8 +1715,8 @@ var retarget = () => {
 
 ```matcha
 // Rejected on line 10: CL4 (checker L3).
-item Lever = moving structure {
-    handle: &*int;
+item Lever[handle, handleTarget] = moving structure {
+    handle: &(*int -> handleTarget) -> handle;
 };
 var a = 1;
 var slot = *a;
@@ -1808,7 +1809,7 @@ item keep(list: &List<(int) => int>, ^value: (int) => int): unit = {
 
 ```matcha
 // Rejected on line 14: CL6 (checker L2).
-item keep(list: &List<(int) => int> -> value.*, ^value: (int) => int): unit = {
+item keep[listTarget](list: &List<(int) => int -> listTarget>, ^value: (int) => int -> listTarget): unit = {
     append(list.*, value);
 };
 var sum = 0;
@@ -1840,7 +1841,7 @@ The arrow `-> value.*` gives the elements of `actions` the loans of the closure 
 
 ```matcha
 // Accepted.
-item first<T: Copyable>(values: []T): T -> values[_].* = {
+item first<T: Copyable>(values: []T): T = {
     return values[0];
 };
 var numbers = List(1, 2);
@@ -1849,14 +1850,14 @@ val head = first(items(numbers));
 
 ```matcha
 // Rejected on line 3: GN1 (checker L5).
-item first<T>(values: []T): T -> values[_].* = {
+item first<T>(values: []T): T = {
     return values[0];
 };
 ```
 
 ```matcha
 // Rejected on line 6: GN1 (checker type R35).
-item first<T: Copyable>(values: []T): T -> values[_].* = {
+item first<T: Copyable>(values: []T): T = {
     return values[0];
 };
 var boxes = List(Box(1), Box(2));
@@ -1873,7 +1874,7 @@ val head = first(items(boxes));
 
 ```matcha
 // Accepted.
-item first<T: Copyable>(values: []T): T -> values[_].* = {
+item first<T: Copyable>(values: []T): T = {
     return values[0];
 };
 var a = 1;
@@ -1886,7 +1887,7 @@ a = 3;
 
 ```matcha
 // Rejected on line 9: GN2 (checker L2).
-item first<T: Copyable>(values: []T): T -> values[_].* = {
+item first<T: Copyable>(values: []T): T = {
     return values[0];
 };
 var a = 1;
@@ -1919,7 +1920,7 @@ apply(*addToSum, 1);
 
 ```matcha
 // Rejected on line 6: GN3 (checker type).
-item pass<T>(^value: T): T -> value.* = {
+item pass<T>(^value: T): T = {
     return value;
 };
 var a = 1;
@@ -1928,7 +1929,7 @@ val r = pass(^&a);
 
 ```matcha
 // Rejected on line 12: GN3 (checker type).
-item put<T>(^value: T, slot: &T -> value.*): unit = {
+item put<T>(^value: T, slot: &T): unit = {
     val old = replace(&slot.*, value);
 };
 var reader = (k: int) => {
@@ -2228,10 +2229,10 @@ item fake(cells: *Arena, given: *Point): *Point -> new cells.* = {
 
 ```matcha
 // Accepted.
-item Link = structure {
-    target: *int;
+item Link[place] = structure {
+    target: *int -> place;
 };
-item remember(cells: &Arena -> value.*, value: *int): *Link -> new cells.* = {
+item remember(cells: &Arena, value: *int): *Link[value.*] -> new cells.* = {
     return create(*cells.*, Link { target = value });
 };
 var arena = Arena { used = 0 };
@@ -2242,10 +2243,10 @@ val v = link.*.target.*;
 
 ```matcha
 // Rejected on line 6: AR3 (checker L6).
-item Link = structure {
-    target: *int;
+item Link[place] = structure {
+    target: *int -> place;
 };
-item remember(cells: &Arena, value: *int): *Link -> new cells.* = {
+item remember(cells: &Arena, value: *int): *Link[new cells.*] -> new cells.* = {
     return create(*cells.*, Link { target = value });
 };
 ```
@@ -2388,9 +2389,9 @@ item run(): unit ! = {
 
 ```matcha
 // Accepted.
-item Shape = union {
+item Shape[place] = union {
     Circle: int,
-    Spot: *int
+    Spot: *int -> place
 };
 var a = 1;
 var shape = Shape.Spot(*a);
@@ -2401,9 +2402,9 @@ val copy = shape;
 
 ```matcha
 // Rejected on line 7: UN1 (checker type R49).
-item Shape = union {
+item Shape[place] = union {
     Circle: int,
-    Spot: *int
+    Spot: *int -> place
 };
 var shape = Shape.Circle(5);
 val radius = shape.Circle;
@@ -2420,9 +2421,9 @@ val radius = shape.Circle;
 
 ```matcha
 // Accepted.
-item Shape = union {
+item Shape[place] = union {
     Circle: int,
-    Spot: *int
+    Spot: *int -> place
 };
 var shape = Shape.Circle(5);
 match &shape {
@@ -2437,9 +2438,9 @@ match &shape {
 
 ```matcha
 // Rejected on line 9: UN2 (checker L2).
-item Shape = union {
+item Shape[place] = union {
     Circle: int,
-    Spot: *int
+    Spot: *int -> place
 };
 var shape = Shape.Circle(5);
 match shape {
@@ -2455,12 +2456,12 @@ match shape {
 
 ```matcha
 // Accepted.
-item Shape = union {
+item Shape[place] = union {
     Circle: int,
-    Spot: *int
+    Spot: *int -> place
 };
-item Figure = structure {
-    shape: Shape;
+item Figure[place] = structure {
+    shape: Shape[place];
     count: int;
 };
 var figure = Figure { shape = Shape.Circle(5), count = 0 };
@@ -2490,13 +2491,13 @@ match keeper.*.shape {
 
 ```matcha
 // Accepted.
-item Tree = moving union {
-    Leaf: *int,
-    Branch: Box<Fork>
+item Tree[place] = moving union {
+    Leaf: *int -> place,
+    Branch: Box<Fork[place]>
 };
-item Fork = moving structure {
-    left: Tree;
-    right: Tree;
+item Fork[place] = moving structure {
+    left: Tree[place];
+    right: Tree[place];
 };
 var a = 1;
 var b = 2;
@@ -2508,13 +2509,13 @@ b = 3;
 
 ```matcha
 // Rejected on line 14: RC1 (checker L2).
-item Tree = moving union {
-    Leaf: *int,
-    Branch: Box<Fork>
+item Tree[place] = moving union {
+    Leaf: *int -> place,
+    Branch: Box<Fork[place]>
 };
-item Fork = moving structure {
-    left: Tree;
-    right: Tree;
+item Fork[place] = moving structure {
+    left: Tree[place];
+    right: Tree[place];
 };
 var a = 1;
 var b = 2;
@@ -2533,15 +2534,15 @@ The reference to `b` sits in a fork two levels deep. All forks count as one plac
 
 ```matcha
 // Accepted.
-item Node = structure {
+item Node[place] = structure {
     value: int;
-    next: Link;
+    next: Link[place];
 };
-item Link = union {
+item Link[place] = union {
     End: int,
-    Next: *Node
+    Next: *Node[place] -> place
 };
-item last(node: *Node): *Node -> node.*, node.*.* = {
+item last[place](node: *Node[place]): *Node -> node.*, place = {
     var current = node;
     match node.*.next {
         End(stop) => {
@@ -2561,15 +2562,15 @@ tail.value = 5;
 
 ```matcha
 // Rejected on line 24: RC2 (checker L2).
-item Node = structure {
+item Node[place] = structure {
     value: int;
-    next: Link;
+    next: Link[place];
 };
-item Link = union {
+item Link[place] = union {
     End: int,
-    Next: *Node
+    Next: *Node[place] -> place
 };
-item last(node: *Node): *Node -> node.*, node.*.* = {
+item last[place](node: *Node[place]): *Node -> node.*, place = {
     var current = node;
     match node.*.next {
         End(stop) => {
@@ -2894,10 +2895,10 @@ The stored references may be write references, so the arena's hidden holder has 
 
 ```matcha
 // Accepted. The old checker rejected it on line 11 (AR3).
-item Link = structure {
-    target: *int;
+item Link[place] = structure {
+    target: *int -> place;
 };
-item remember(cells: &Arena -> value.*, value: *int): *Link -> new cells.* = {
+item remember(cells: &Arena, value: *int): *Link[value.*] -> new cells.* = {
     return create(*cells.*, Link { target = value });
 };
 var arena = Arena { used = 0 };

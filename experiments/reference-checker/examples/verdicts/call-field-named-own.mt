@@ -1,6 +1,6 @@
 // Rejected: `walk` stores `own` in the room. A field may have any name, also one that the checker uses inside.
-item Room = moving structure { data: *int; };
-item House = moving structure { near: &Room; own: *int; };
+item Room[place] = moving structure { data: *int -> place; };
+item House[near, nearInner, own] = moving structure { near: &Room[nearInner] -> near; own: *int -> own; };
 item walk(house: &House): unit = { house.*.near.*.data = house.*.own; };
 var x = 1;
 var y = 2;

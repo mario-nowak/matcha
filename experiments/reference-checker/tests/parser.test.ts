@@ -20,7 +20,7 @@ describe("parser", () => {
     });
 
     it("returns the same text when printing a parsed program with structures and fields", () => {
-        const source = ["item Point = structure { x: int; y: int; };", "item Lever = moving structure { handle: &int; spare: int; };", "var line = Point { x = 1, y = 2 };", "val reader = *line.x;", "line.y = reader.* + 1;"].join("\n");
+        const source = ["item Point = structure { x: int; y: int; };", "item Lever[place] = moving structure { handle: &int -> place; spare: int; };", "var line = Point { x = 1, y = 2 };", "val reader = *line.x;", "line.y = reader.* + 1;"].join("\n");
 
         const printed = formatProgram(parseProgram(source));
 
@@ -30,11 +30,11 @@ describe("parser", () => {
     it("returns the same text when printing a parsed program with functions, arrows and calls", () => {
         const source = [
             "item Point = structure { x: int; y: int; };",
-            "item Selection = structure { target: *Point; };",
+            "item Selection[place] = structure { target: *Point -> place; };",
             "item getX(point: *Point): *int -> point.*.x = {",
             "    return *point.*.x;",
             "};",
-            "item select(selection: &Selection { target -> point.* }, point: *Point): unit = {",
+            "item select[place](selection: &Selection[place], point: *Point -> place): unit = {",
             "    selection.*.target = point;",
             "};",
             "item pick(first: *Point, second: *Point): *Point -> first.*, second.* = {",

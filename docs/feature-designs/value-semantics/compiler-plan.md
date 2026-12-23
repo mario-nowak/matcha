@@ -1,6 +1,6 @@
 # Plan: from the prototype to the real compiler
 
-Date: 2026-12-20. Updated on 2026-12-22 for the path model. Status: the hybrid restart is decided. The stages are a proposal.
+Date: 2026-12-20. Updated on 2026-12-23 for the path model and the notation with arrows and brackets. Status: the hybrid restart is decided. The stages are a proposal.
 
 ## Where the compiler is today
 
@@ -19,7 +19,7 @@ How far it is from the draft:
 | Draft (`learning-matcha-systems-draft2.mt`) | Compiler today |
 |---|---|
 | Plain structures copy on assignment | Structures are heap objects with identity. `val alias = original` aliases the same object, and `==` compares identity. |
-| `*T`, `&T`, `[]T`, `.*`, arrows | No references. `*` is only multiplication, and arrays are written `T[]`. |
+| `*T`, `&T`, `[]T`, `.*`, arrows and brackets for places | No references. `*` is only multiplication, and arrays are written `T[]`. |
 | Explicit frees, allocators, arenas | Boehm GC (`runtime/matcha_runtime.zig`, `-lgc`) |
 | `Box`, `List`, closures, generics, `!`/`try` | None of them. Arrays and strings are built in. |
 | A checker over a control-flow graph | No IR with basic blocks. Diagnostics have one span and stop at the first error. |
@@ -85,7 +85,7 @@ Each stage ends with working programs, e2e tests, and the differential test agai
    - Syntax and types for `*T`, `&T`, `*x`, `&x` and `.*`.
    - `*` is a prefix in expression position and multiplication between operands, so the parser can tell them apart.
 3. **The core of the checker** (model sections 1 to 5): locals, branches, loops and fields, with the rules L1 to L5. Diagnostics get a second span ("still in use here").
-4. **Functions with arrows** (section 6): a call is a borrow through its arguments. L6 checks each function body against its signature.
+4. **Signatures with places** (section 6): `-> stock.*.count`, `View[source]`, and names on types and functions. A call is a borrow through its arguments, and a function may move references inside one name. L6 checks each function body against its signature.
 5. **Heap memory, explicit from the start** (sections 7, 11 and 12): allocators, `Box`, `List`, slices, `String`, `free`, `defer`, files and arenas. L7 checks that nothing is forgotten.
 6. **Errors, unions and recursive types** (sections 8 and 11): `!`, `try`, `errdefer`, `match`, and the folds that keep recursive paths finite. After this stage, the JSON parser and 1BRC run, and the old path goes.
 7. **Closures and generics** (sections 9 and 10).
@@ -103,7 +103,7 @@ The checker sees only a few basic operations. The MIR must contain them, or the 
 | Operations | Stage |
 |---|---|
 | `borrow`, `copy`, `move`, `store`, the end of names, branches and merges | 3 |
-| `call` with its arrows, `leave` at each return | 4 |
+| `call` with the places of its signature, `leave` at each return | 4 |
 | `take` (for `replace` and `drain`), `make`, `release`, `create` | 5 |
 | `attempt` after each call that can fail | 6 |
 | `bundle` for closures | 7 |

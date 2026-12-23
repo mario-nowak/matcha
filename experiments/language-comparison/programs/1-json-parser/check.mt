@@ -1,30 +1,30 @@
 explicit frees;
 // The same parser, but the texts of the tree point into the input. Nothing is copied.
-item Json = moving union { Null: int, Boolean: int, Number: int, Text: []int, Values: List<Json>, Object: List<Member> };
-item Member = moving structure { key: []int; value: Json; };
-item Parser = structure { input: []int; position: int; };
+item Json[source] = moving union { Null: int, Boolean: int, Number: int, Text: []int -> source, Values: List<Json[source]>, Object: List<Member[source]> };
+item Member[source] = moving structure { key: []int -> source; value: Json[source]; };
+item Parser[source] = structure { input: []int -> source; position: int; };
 
-item emptyMembers(source1: []int): List<Member> -> source1[_] = { return List(Member { key = source1, value = Json.Null(0) }); };
+item emptyMembers(source1: []int): List<Member[source1[_]]> = { return List(Member { key = source1, value = Json.Null(0) }); };
 
 item peek(p1: *Parser): int = { return p1.*.input[p1.*.position]; };
 item skip(p2: &Parser): unit = { p2.*.position = p2.*.position + 1; };
 item skipWhitespace(p4: &Parser): unit = { while ? { skip(&p4.*); } };
 
-item parseText(p5: &Parser): []int -> p5.*.input[_] ! = {
+item parseText[source](p5: &Parser[source]): []int -> source ! = {
     skip(&p5.*);
     while ? { skip(&p5.*); if ? { fail; } }
     return p5.*.input;
 };
 
 // Finding 1: a number holds no text, but the signature cannot say "points nowhere". So the arrow claims too much.
-item parseNumber(p7: &Parser): Json -> p7.*.input[_] ! = {
+item parseNumber[source](p7: &Parser[source]): Json[source] ! = {
     val start1 = p7.*.position;
     while ? { skip(&p7.*); }
     if ? { fail; }
     return Json.Number(start1);
 };
 
-item parseList(p8: &Parser): Json -> p8.*.input[_] ! = {
+item parseList[source](p8: &Parser[source]): Json[source] ! = {
     skip(&p8.*);
     var values = List(Json.Null(0)); // The prototype has no empty list.
     errdefer free(values);
@@ -36,7 +36,7 @@ item parseList(p8: &Parser): Json -> p8.*.input[_] ! = {
     return Json.Values(values);
 };
 
-item parseMember(p9: &Parser): Member -> p9.*.input[_] ! = {
+item parseMember[source](p9: &Parser[source]): Member[source] ! = {
     val key1 = try parseText(&p9.*);
     skipWhitespace(&p9.*);
     if ? { fail; }
@@ -44,7 +44,7 @@ item parseMember(p9: &Parser): Member -> p9.*.input[_] ! = {
     return Member { key = key1, value = value1 };
 };
 
-item parseObject(p10: &Parser): Json -> p10.*.input[_] ! = {
+item parseObject[source](p10: &Parser[source]): Json[source] ! = {
     skip(&p10.*);
     var members = emptyMembers(p10.*.input);
     errdefer free(members);
@@ -56,7 +56,7 @@ item parseObject(p10: &Parser): Json -> p10.*.input[_] ! = {
     return Json.Object(members);
 };
 
-item parseValue(p11: &Parser): Json -> p11.*.input[_] ! = {
+item parseValue[source](p11: &Parser[source]): Json[source] ! = {
     skipWhitespace(&p11.*);
     val character3 = peek(*p11.*);
     if ? { return try parseObject(&p11.*); }
@@ -67,7 +67,7 @@ item parseValue(p11: &Parser): Json -> p11.*.input[_] ! = {
     return try parseNumber(&p11.*);
 };
 
-item parse(input1: []int): Json -> input1[_] ! = {
+item parse(input1: []int): Json[input1[_]] ! = {
     var parser = Parser { input = input1, position = 0 };
     val json1 = try parseValue(&parser);
     errdefer free(json1);
@@ -90,7 +90,7 @@ item find(json3: *Json, name1: []int): *Json -> json3.* ! = {
 };
 
 // The title points into the input, not into the tree. So it can stay when the tree is freed.
-item readTitle(json5: *Json, fallback: []int): []int -> json5.*.Text[_], fallback[_] = {
+item readTitle[source](json5: *Json[source], fallback: []int -> source): []int -> source = {
     match json5.* {
         Null(k1) => { }
         Boolean(k2) => { }
@@ -102,7 +102,7 @@ item readTitle(json5: *Json, fallback: []int): []int -> json5.*.Text[_], fallbac
     return fallback;
 };
 
-item setText(json4: &Json -> text2[_], text2: []int): unit ! = {
+item setText[source](json4: &Json[source], text2: []int -> source): unit ! = {
     match &json4.* {
         Null(m1) => { }
         Boolean(m2) => { }

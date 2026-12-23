@@ -1,5 +1,5 @@
-// Rejected: a swap needs arrows on both parameters.
-item swap<T>(a: &T, b: &T, ^spare: T): T -> spare.*, a.*.*, b.*.* = {
+// Rejected: the function can move each `T` to each other place of a `T`. So `one` may write `y`.
+item swap<T>(a: &T, b: &T, ^spare: T): T = {
     val first = replace(&a.*, spare);
     val second = replace(&b.*, first);
     return replace(&a.*, second);

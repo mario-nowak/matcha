@@ -1,5 +1,7 @@
-import { formatType, intType, isSameType, substituteType, type Expression, type FunctionDeclaration, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
+import { formatType, intType, isSameType, substituteType, type Expression, type FunctionDeclaration, type NamedPlace, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type } from "./ast.ts";
 import { writesCaptures } from "./captures.ts";
+import { createPathTools } from "./paths.ts";
+import { createSignature } from "./signatures.ts";
 
 export type NameInfo = { type: Type; mutable: boolean; line: number };
 
@@ -234,182 +236,6 @@ export function findCaptures(closure: Extract<Expression, { kind: "closure" }>, 
     }
 
     return captures;
-}
-
-// The type one path segment further: `*` follows a reference, `box` enters the value a box owns, anything else is a field.
-// R54: a summary segment such as `**` or `box**` has the type of the step it repeats.
-function stepType(type: Type, segment: string, structures: Structures): Type {
-    if (segment.endsWith("**")) {
-        return stepType(type, segment === "**" ? "*" : segment.slice(0, -2), structures);
-    }
-    if (segment === "*" && type.kind === "reference") {
-        return type.target;
-    }
-    if (segment === "box" && type.kind === "box") {
-        return type.target;
-    }
-    if (segment === "*" && type.kind === "slice") {
-        return type.element;
-    }
-    if (segment === "_" && type.kind === "list") {
-        return type.element;
-    }
-
-    // A closure has no visible fields. Its captures sit at `closure.name` but have no type here.
-    return getFieldType(type, segment, structures) ?? { kind: "unit" };
-}
-
-// The steps that leave a value's own memory, or enter memory a value owns on the heap: `*` follows a reference or a
-// slice, `box` enters a box, `_` enters the elements of a list. Only these steps can close a cycle of types (R54).
-type IndirectionKind = "*" | "box" | "_";
-
-function getIndirectionKind(type: Type, segment: string): IndirectionKind | null {
-    const base = segment === "**" ? "*" : segment.endsWith("**") ? segment.slice(0, -2) : segment;
-    if (base === "*" && (type.kind === "reference" || type.kind === "slice")) {
-        return "*";
-    }
-    if (base === "box" && type.kind === "box") {
-        return "box";
-    }
-    if (base === "_" && type.kind === "list") {
-        return "_";
-    }
-
-    return null;
-}
-
-// No place of a program needs a path this long: R54 summarizes every recursion, so a path only grows with the nesting of
-// its types. A longer path shows a bug in the checker that could make a path grow without end, and with it a search over
-// paths or the fixpoint over states (see "A checker that did not terminate" in FINDINGS.md).
-export const maxPathSegments = 64;
-
-// R54: a summary segment stands for one or more repetitions of its step: `**` for references, `box**` and `_**` inline.
-function isSummarySegment(segment: string): boolean {
-    return segment.endsWith("**");
-}
-
-function getSummarySegment(kind: IndirectionKind): string {
-    return kind === "*" ? "**" : `${kind}**`;
-}
-
-const inlineRecursion = new WeakMap<Structures, Map<string, boolean>>();
-
-// R54: a type is inline-recursive if a value of it can hold another value of it in its own memory, through boxes and lists.
-function isInlineRecursive(type: Type, structures: Structures): boolean {
-    const cache = inlineRecursion.get(structures) ?? new Map<string, boolean>();
-    inlineRecursion.set(structures, cache);
-    const key = formatType(type);
-    const cached = cache.get(key);
-    if (cached !== undefined) {
-        return cached;
-    }
-    const visited = new Set<string>();
-    const listInlineParts = (current: Type): Type[] => {
-        switch (current.kind) {
-            case "box":
-                return [current.target];
-            case "list":
-                return [current.element];
-            case "structure":
-                return (structures.get(current.name)?.fields ?? []).map((field) => field.type);
-            default:
-                return [];
-        }
-    };
-    const pending = listInlineParts(type);
-    let result = false;
-    while (pending.length > 0 && !result) {
-        const current = pending.pop() as Type;
-        const currentKey = formatType(current);
-        if (currentKey === key) {
-            result = true;
-        } else if (!visited.has(currentKey)) {
-            visited.add(currentKey);
-            pending.push(...listInlineParts(current));
-        }
-    }
-    cache.set(key, result);
-
-    return result;
-}
-
-// R54: keeps a path finite where it runs through a recursive type. `root` is the type of the path's first place.
-// 1. A step through a reference that enters a type that already occurs earlier on the path becomes the summary `**`.
-//    It stands for that place and every place of the same type behind it, as in `node.*.next.Next.**`.
-// 2. A step into a box or a list that enters an inline-recursive type becomes the summary `box**` or `_**` right away.
-//    A value of such a type can move anywhere, so its summary must not depend on how deep the value sits.
-// 3. A step that enters the type of a summary earlier on the path ends in that summary: the deeper part is the summary
-//    itself. An inline summary only takes steps that stay in its own memory, without a reference step in between.
-export function normalizeSegments(root: Type, segments: string[], structures: Structures): string[] {
-    const output: string[] = [];
-    // `types[i]` is the type of the place that the first `i` output segments name.
-    const types: Type[] = [root];
-    for (const segment of segments) {
-        const current = types[types.length - 1] as Type;
-        const kind = getIndirectionKind(current, segment);
-        if (kind === null) {
-            output.push(segment);
-            types.push(stepType(current, segment, structures));
-            continue;
-        }
-        const entered = stepType(current, kind, structures);
-        const summary = getSummarySegment(kind);
-        let absorbedAt = -1;
-        for (let index = output.length - 1; index >= 0; index -= 1) {
-            const earlier = output[index] as string;
-            if (kind !== "*" && (earlier === "*" || earlier === "**")) {
-                break;
-            }
-            if (earlier === summary && isSameType(types[index + 1] as Type, entered)) {
-                absorbedAt = index;
-                break;
-            }
-        }
-        if (absorbedAt >= 0) {
-            output.length = absorbedAt + 1;
-            types.length = absorbedAt + 2;
-            continue;
-        }
-        const isRepeated = kind === "*" ? types.some((earlier) => isSameType(earlier, entered)) : isInlineRecursive(entered, structures);
-        output.push(isSummarySegment(segment) || isRepeated ? summary : kind);
-        types.push(entered);
-    }
-    if (output.length > maxPathSegments) {
-        throw new Error(`internal: a path has more than ${maxPathSegments} segments: ${output.join(".")}`);
-    }
-
-    return output;
-}
-
-// The paths inside a value of this type that hold references, relative to the value. "" is the value itself.
-// R54: a path into a recursive type ends in a summary, so the list stays finite.
-export function listReferencePaths(type: Type, structures: Structures, prefix = ""): string[] {
-    const paths: string[] = [];
-    const visited = new Set<string>();
-    const visit = (segments: string[], current: Type): void => {
-        const key = segments.join(".");
-        if (visited.has(key)) {
-            return;
-        }
-        visited.add(key);
-        // A value of a type parameter may be a reference, so it counts as one. R56: so does a closure, whose captures
-        // point outside it.
-        if (current.kind === "reference" || current.kind === "parameter" || current.kind === "slice" || current.kind === "function") {
-            paths.push(key);
-            return;
-        }
-        const steps = current.kind === "box" ? ["box"] : current.kind === "list" ? ["_"] : current.kind === "structure" ? (structures.get(current.name) as StructureDeclaration).fields.map((field) => field.name) : [];
-        for (const step of steps) {
-            const next = normalizeSegments(type, [...segments, step], structures);
-            // A shorter path ended in a summary that the search has already entered.
-            if (next.length > segments.length) {
-                visit(next, stepType(current, next[next.length - 1] as string, structures));
-            }
-        }
-    };
-    visit([], type);
-
-    return paths.map((path) => (prefix === "" ? path : path === "" ? prefix : `${prefix}.${path}`));
 }
 
 export function getFieldType(type: Type, field: string, structures: Structures): Type | undefined {
@@ -658,7 +484,7 @@ export function checkTypes(program: Program): TypeResult {
                     return getGenericCallType(expression, declared, line);
                 }
                 const calleeType = declared ? null : getCalledClosureType(expression.callee, line);
-                const parameters: Parameter[] = declared ? declared.parameters : (calleeType as Extract<Type, { kind: "function" }>).parameters.map((type, index) => ({ name: `#${index}`, owned: false, type, arrows: [] }));
+                const parameters: Parameter[] = declared ? declared.parameters : (calleeType as Extract<Type, { kind: "function" }>).parameters.map((type, index) => ({ name: `#${index}`, owned: false, type }));
                 const calleeName = declared ? declared.name : expression.callee;
                 if (parameters.length !== expression.arguments.length) {
                     throw new TypeError(line, `'${calleeName}' takes ${parameters.length} arguments`);
@@ -895,68 +721,6 @@ export function checkTypes(program: Program): TypeResult {
         (scopes[scopes.length - 1] as Set<string>).add(name);
     };
 
-    // An arrow path starts at a parameter and follows at least one reference: `point.*.x`.
-    // `.*` on a structure, at the end, means: wherever the references inside it point.
-    const checkArrowPath = (path: string, parameters: Parameter[], line: number): void => {
-        const [root, ...segments] = path.split(".");
-        const parameter = parameters.find((candidate) => candidate.name === root);
-        if (!parameter) {
-            throw new TypeError(line, `arrow '${path}' must start at a parameter`);
-        }
-        let type = parameter.type;
-        let followsReference = false;
-        for (const [index, segment] of segments.entries()) {
-            if (segment === "*" && (type.kind === "parameter" || type.kind === "function")) {
-                // `.*` on a value of a type parameter: wherever its references point. R56: on a closure, wherever its captures point.
-                if (index !== segments.length - 1) {
-                    throw new TypeError(line, `arrow '${path}' cannot continue after a type parameter or a closure`);
-                }
-                followsReference = true;
-            } else if (segment === "*" && type.kind === "slice") {
-                type = type.element;
-                followsReference = true;
-            } else if (segment === "*" && type.kind === "box") {
-                // The value in a box belongs to the box. Following it does not leave the parameter.
-                type = type.target;
-            } else if (segment === "*") {
-                if (type.kind === "reference") {
-                    type = type.target;
-                } else if (type.kind !== "structure" || index !== segments.length - 1) {
-                    throw new TypeError(line, `arrow '${path}' follows a value that is not a reference`);
-                }
-                followsReference = true;
-            } else {
-                const fieldType = getFieldType(type, segment, structures);
-                if (!fieldType) {
-                    throw new TypeError(line, `arrow '${path}' names the unknown field '${segment}'`);
-                }
-                type = fieldType;
-            }
-        }
-        if (!followsReference) {
-            throw new TypeError(line, `R21: arrow '${path}' points into the parameter itself, which ends with the call`);
-        }
-    };
-
-    // R21: every reference in the result needs an arrow that says where it may point.
-    const checkResultArrows = (declaration: FunctionDeclaration): void => {
-        for (const arrow of declaration.resultArrows) {
-            checkArrowPath(arrow.path, declaration.parameters, declaration.line);
-            if (arrow.fresh) {
-                checkFreshArrow(declaration, arrow.path);
-            }
-            if (arrow.field !== null && !getFieldType(declaration.resultType, arrow.field, structures)) {
-                throw new TypeError(declaration.line, `the result has no field '${arrow.field}'`);
-            }
-        }
-        for (const relative of listReferencePaths(declaration.resultType, structures)) {
-            const isCovered = declaration.resultArrows.some((arrow) => arrow.field === null || relative === arrow.field || relative.startsWith(`${arrow.field}.`));
-            if (!isCovered) {
-                throw new TypeError(declaration.line, `R21: the result of '${declaration.name}' holds a reference${relative === "" ? "" : ` at '${relative}'`} without an arrow`);
-            }
-        }
-    };
-
     // Whether a value of the type owns hidden places, itself or in a field.
     const hasHiddenPlaces = (type: Type | undefined, visited = new Set<string>()): boolean => {
         if (type?.kind !== "structure" || visited.has(type.name)) {
@@ -967,34 +731,143 @@ export function checkTypes(program: Program): TypeResult {
         return (structures.get(type.name)?.fields ?? []).some((field) => hasHiddenPlaces(field.type, visited));
     };
 
-    // R44: `-> new owner.*` needs a parameter that refers to an owner of hidden places.
-    const checkFreshArrow = (declaration: FunctionDeclaration, path: string): void => {
-        const [root, first, ...fields] = path.split(".");
-        const type = declaration.parameters.find((candidate) => candidate.name === root)?.type;
-        const owner = first === "*" && type?.kind === "reference" ? fields.reduce((part: Type | undefined, field) => part && getFieldType(part, field, structures), type.target) : undefined;
-        if (!hasHiddenPlaces(owner)) {
-            throw new TypeError(declaration.line, `R44: 'new ${path}' needs the form 'new owner.*' or 'new owner.*.field', for a value in which a trusted function makes new places`);
+    // R21: a path starts at a parameter and follows at least one reference: `stock.*.count`.
+    const checkPlacePath = ({ path, fresh }: NamedPlace, declaration: FunctionDeclaration, line: number): void => {
+        const [root, ...segments] = path.split(".");
+        const parameter = declaration.parameters.find((candidate) => candidate.name === root);
+        if (!parameter) {
+            throw new TypeError(line, `R21: '${path}' is neither a name in the brackets of '${declaration.name}' nor a path that starts at a parameter`);
+        }
+        let type = parameter.type;
+        let followsReference = false;
+        for (const [index, segment] of segments.entries()) {
+            if (segment !== "*") {
+                const fieldType = getFieldType(type, segment, structures);
+                if (!fieldType) {
+                    throw new TypeError(line, `'${path}' names the unknown field '${segment}'`);
+                }
+                type = fieldType;
+                continue;
+            }
+            if (type.kind === "box") {
+                // The value in a box belongs to the box. Following it does not leave the parameter.
+                type = type.target;
+                continue;
+            }
+            // R56: on a closure, `.*` means wherever its captures point.
+            if (type.kind === "function" && index !== segments.length - 1) {
+                throw new TypeError(line, `'${path}' cannot continue after a closure`);
+            }
+            if (type.kind !== "function" && type.kind !== "reference" && type.kind !== "slice") {
+                throw new TypeError(line, `'${path}' follows a value that is not a reference`);
+            }
+            followsReference = true;
+            type = type.kind === "reference" ? type.target : type.kind === "slice" ? type.element : type;
+        }
+        if (!followsReference) {
+            throw new TypeError(line, `R21: '${path}' points into the parameter itself, which ends with the call`);
+        }
+        // R44: a new place needs a reference to an owner of hidden places.
+        const isOwnerPath = /^\w+\.\*(\.\w+)*$/.test(path) && parameter.type.kind === "reference" && hasHiddenPlaces(type);
+        if (fresh && !isOwnerPath) {
+            throw new TypeError(line, `R44: 'new ${path}' needs the form 'new owner.*' or 'new owner.*.field', for a value in which a trusted function makes new places`);
         }
     };
 
-    // R22: an arrow on a parameter says what the place behind a write reference may point into after the call.
-    const checkParameterArrows = (declaration: FunctionDeclaration, parameter: Parameter): void => {
-        if (parameter.arrows.length === 0) {
-            return;
-        }
-        const type = parameter.type;
-        // New places of an owner may keep references. That needs no write reference to the owner.
-        const isForNewPlaces = type.kind === "reference" && parameter.arrows.every(({ field }) => hasHiddenPlaces(field === null ? type.target : getFieldType(type.target, field, structures)));
-        if (type.kind !== "reference" || (type.access !== "write" && !isForNewPlaces)) {
-            throw new TypeError(declaration.line, `R22: only a write reference parameter can have arrows, not '${parameter.name}'`);
-        }
-        for (const arrow of parameter.arrows) {
-            if (arrow.fresh) {
-                throw new TypeError(declaration.line, `R44: only a result can have a 'new' arrow, not '${parameter.name}'`);
+    // Checks the arrows and brackets in a type. `needed`: where nothing may be left out. "inline" means in the value itself,
+    // but not behind its references.
+    // `checkPlace`: whether the declaration can use this name or path.
+    const checkNamedPlaces = (type: Type, needed: "everywhere" | "inline" | "nowhere", checkPlace: (place: NamedPlace) => void, what: string, line: number): void => {
+        switch (type.kind) {
+            case "reference":
+            case "slice":
+            case "function":
+                if (!type.places && needed !== "nowhere") {
+                    throw new TypeError(line, `R21: ${what} holds the reference ${formatType(type)} without an arrow`);
+                }
+                type.places?.forEach(checkPlace);
+                if (type.kind === "function") {
+                    [...type.parameters, type.result].forEach((part) => checkNamedPlaces(part, "nowhere", ({ path }) => {
+                        throw new TypeError(line, `R21: the closure type ${formatType(type)} cannot name '${path}'`);
+                    }, what, line));
+                } else {
+                    // The caller knows what is in a place of its own. For a new place, see `checkFunctionPlaces`.
+                    checkNamedPlaces(type.kind === "reference" ? type.target : type.element, needed === "everywhere" ? "everywhere" : "nowhere", checkPlace, what, line);
+                }
+                break;
+            case "box":
+                checkNamedPlaces(type.target, needed, checkPlace, what, line);
+                break;
+            case "list":
+                checkNamedPlaces(type.element, needed, checkPlace, what, line);
+                break;
+            case "structure": {
+                const count = structures.get(type.name)?.places.length ?? 0;
+                if (type.places ? type.places.length !== count : needed !== "nowhere" && count > 0) {
+                    throw new TypeError(line, `R21: ${what} must give ${type.name} ${count === 1 ? "one place" : `${count} places`} in brackets, not ${type.places?.length ?? 0}`);
+                }
+                type.places?.forEach(checkPlace);
+                break;
             }
-            checkArrowPath(arrow.path, declaration.parameters, declaration.line);
-            if (arrow.field !== null && !getFieldType(type.target, arrow.field, structures)) {
-                throw new TypeError(declaration.line, `'${parameter.name}' points at a value without the field '${arrow.field}'`);
+            default:
+                break;
+        }
+    };
+
+    const checkPlaceNames = (names: string[], owner: string, line: number): void => {
+        const repeated = names.find((name, index) => names.indexOf(name) !== index);
+        if (repeated !== undefined) {
+            throw new TypeError(line, `${owner} declares the place '${repeated}' twice`);
+        }
+    };
+
+    // R22: a type names the place of every reference in it.
+    const checkStructurePlaces = (declaration: StructureDeclaration): void => {
+        checkPlaceNames(declaration.places, `'${declaration.name}'`, declaration.line);
+        const unused = new Set(declaration.places);
+        for (const field of declaration.fields) {
+            const checkPlace = ({ path, fresh }: NamedPlace): void => {
+                if (fresh || !declaration.places.includes(path)) {
+                    throw new TypeError(declaration.line, `R22: '${declaration.name}' does not declare the place '${path}'`);
+                }
+                unused.delete(path);
+            };
+            checkNamedPlaces(field.type, "everywhere", checkPlace, `the type '${declaration.name}'`, declaration.line);
+        }
+        for (const name of unused) {
+            throw new TypeError(declaration.line, `R22: no reference in '${declaration.name}' uses the place '${name}'`);
+        }
+    };
+
+    // R21: a parameter can only use names. A name that no parameter uses says nothing.
+    const checkFunctionPlaces = (declaration: FunctionDeclaration): void => {
+        const { name, places, parameters, resultType, line } = declaration;
+        checkPlaceNames([...places, ...parameters.map((parameter) => parameter.name)], `'${name}'`, line);
+        const unused = new Set(places);
+        for (const parameter of parameters) {
+            const checkPlace = ({ path, fresh }: NamedPlace): void => {
+                if (fresh || !places.includes(path)) {
+                    throw new TypeError(line, `R21: the parameter '${parameter.name}' can only use a name in the brackets of '${name}', not '${path}'`);
+                }
+                unused.delete(path);
+            };
+            checkNamedPlaces(parameter.type, "nowhere", checkPlace, `the parameter '${parameter.name}'`, line);
+        }
+        for (const place of unused) {
+            throw new TypeError(line, `R21: no parameter of '${name}' uses the place '${place}'`);
+        }
+        const checkPlace = (place: NamedPlace): void => {
+            if (place.fresh || !places.includes(place.path)) {
+                checkPlacePath(place, declaration, line);
+            }
+        };
+        checkNamedPlaces(resultType, "inline", checkPlace, `the result of '${name}'`, line);
+        // The caller has never seen a new place. So the signature must say where the references in it point.
+        const signature = createSignature(declaration, createPathTools(names, structures));
+        for (const reference of signature.results.filter((candidate) => signature.listOwners(candidate).length > 0)) {
+            const part = signature.listParts(reference).find((candidate) => candidate.reference.names.size === 0);
+            if (part) {
+                throw new TypeError(line, `R21: the result of '${name}' can lead to a new ${formatType(reference.type.kind === "reference" ? reference.type.target : reference.type)}, so it must say where the reference '${part.path.join(".")}' in it points`);
             }
         }
     };
@@ -1019,9 +892,8 @@ export function checkTypes(program: Program): TypeResult {
                 if (!declaration.trusted) {
                     declareName(parameter.name, { type: parameter.type, mutable: false, line: declaration.line });
                 }
-                checkParameterArrows(declaration, parameter);
             }
-            checkResultArrows(declaration);
+            checkFunctionPlaces(declaration);
             if (declaration.trusted) {
                 scopes.pop();
                 continue;
@@ -1084,8 +956,9 @@ export function checkTypes(program: Program): TypeResult {
             structures.set(declaration.name, declaration);
         }
         for (const declaration of program.structures) {
+            declaration.fields.forEach((field) => checkTypeExists(field.type, declaration.line));
+            checkStructurePlaces(declaration);
             for (const field of declaration.fields) {
-                checkTypeExists(field.type, declaration.line);
                 checkNotInline(declaration.name, field.type, declaration.line);
                 if (containsFile(field.type, structures)) {
                     const where = declaration.union ? "a union case" : "a structure field";

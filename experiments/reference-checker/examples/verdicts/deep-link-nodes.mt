@@ -1,7 +1,7 @@
 // Accepted: a function links nodes one by one.
-item Node = moving structure { value: int; next: Next; };
-item Next = moving union { End: int, More: &Node };
-item setNext(node: &Node { next -> after.* }, after: &Node): unit = { node.*.next = Next.More(after); };
+item Node[place] = moving structure { value: int; next: Next[place]; };
+item Next[place] = moving union { End: int, More: &Node[place] -> place };
+item setNext[place](node: &Node[place], after: &Node[place] -> place): unit = { node.*.next = Next.More(after); };
 var third = Node { value = 3, next = Next.End(0) };
 var second = Node { value = 2, next = Next.End(0) };
 var first = Node { value = 1, next = Next.End(0) };

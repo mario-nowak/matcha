@@ -1,5 +1,5 @@
 // Rejected: `T` is a write reference, and it still locks `x` after a generic function handed it on.
-item pass<T>(^given: T): T -> given.* = { return given; };
+item pass<T>(^given: T): T = { return given; };
 var x = 1;
 val w = &x;
 val moved = pass(^w);

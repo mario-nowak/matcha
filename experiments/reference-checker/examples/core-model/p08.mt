@@ -1,7 +1,4 @@
-item Pair = structure {
-    a: int;
-    b: int;
-};
+item Pair = structure { a: int; b: int; };
 item touch(r: &int): int = {
     r.* = 1;
     return 0;

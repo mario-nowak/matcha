@@ -30,7 +30,7 @@ const structuresArbitrary = fc.array(fc.array(fc.record({ kind: fc.nat({ max: 4 
         new Map(
             declarations.map((fields, owner) => [
                 `S${owner}`,
-                { name: `S${owner}`, moving: true, union: false, line: 1, fields: fields.map(({ kind, target }, index) => ({ name: `f${index}`, type: createFieldType(owner, declarations.length, kind, target) })) },
+                { name: `S${owner}`, places: [], moving: true, union: false, line: 1, fields: fields.map(({ kind, target }, index) => ({ name: `f${index}`, type: createFieldType(owner, declarations.length, kind, target) })) },
             ]),
         ),
 );

@@ -1,9 +1,9 @@
-// Accepted: the arrow holds for the `type` of every node, also behind references.
+// Accepted: `types` stands for the type of every node, also behind references.
 item Type = structure { id: int; };
-item Node = moving structure { type: *Type; form: Form; };
-item Form = moving union { Leaf: int, Add: Pair };
-item Pair = moving structure { left: &Node; right: &Node; };
-item annotate(node: &Node { type -> known.* }, known: *Type): unit = {
+item Node[types, nodes] = moving structure { type: *Type -> types; form: Form[types, nodes]; };
+item Form[types, nodes] = moving union { Leaf: int, Add: Pair[types, nodes] };
+item Pair[types, nodes] = moving structure { left: &Node[types, nodes] -> nodes; right: &Node[types, nodes] -> nodes; };
+item annotate[types, nodes](node: &Node[types, nodes], known: *Type -> types): unit = {
     node.*.type = known;
     match &node.*.form {
         Leaf(leaf) => { }

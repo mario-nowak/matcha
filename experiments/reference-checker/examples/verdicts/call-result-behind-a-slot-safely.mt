@@ -1,5 +1,5 @@
 // Accepted: the signature names both ways, and the caller writes after the last read.
-item hand(slot: &&int -> b.*, b: &int): *int -> b.*, slot.*.* = {
+item hand[slotTarget](slot: &(&int -> slotTarget), b: &int -> slotTarget): *int -> b.*, slot.*.* = {
     slot.* = b;
     return *slot.*.*;
 };

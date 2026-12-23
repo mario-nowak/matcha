@@ -1,5 +1,5 @@
 // Rejected: a function stores the closure in a list, and the list then locks `x`.
-item keep(kept: &List<() => int> -> value.*, ^value: () => int): unit = { append(kept.*, value); };
+item keep[keptTarget](kept: &List<() => int -> keptTarget>, ^value: () => int -> keptTarget): unit = { append(kept.*, value); };
 var x = 1;
 var y = 2;
 val first = () => { return y; };

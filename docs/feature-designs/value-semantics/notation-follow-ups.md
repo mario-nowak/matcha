@@ -1,76 +1,47 @@
 # Follow-ups on the notation for references
 
-Date: 2026-12-23. Status: open thoughts, nothing here is decided. Start with "Where to continue".
+Date: 2026-12-23. The notation is decided, and the prototype checker uses it. This page lists what is still open.
 
-## Where we stand
+## The decision
 
-1. **The model works.** The checker finds no hole, and an arena is an ordinary library type.
-2. **The notation reads well in functions.** That is the result of a reading test with 16 snippets.
-3. **It gets long when data holds references,** as in a syntax tree. That is the open problem.
+1. `->` says where a reference points: `*int -> source`, `&int -> stock.*.count`, `*Link[value.*] -> new arena.*`.
+2. `[...]` gives a type the places that it needs inside. Types and functions declare such names in brackets.
+3. Arrows on parameters with a field, such as `{ target -> value.* }`, are gone.
+4. A reference to a reference needs parentheses: `*(*int -> names) -> nodes`. This is rare. In the twenty comparison programs and in draft 2 it never occurs, and once in the older drafts: `Array: [](*Node[nodes, source] -> nodes) -> nodes`.
 
-## Where to continue
+Section 6 of `path-model.md` has the rules.
 
-Test one thing in the prototype: **origins on types, and a reference that gets a new target.**
+### What was considered
 
-```matcha
-item Node[names, comments] = moving structure { name: *int -> names; comment: *int -> comments; };
-item rename[names, comments](node: &Node[names, comments], text: *int -> names): unit = { node.*.name = text; };
-```
+1. **Brackets for everything:** `*[left.*, right.*] int`. Rejected, because the place separates the star from the type.
+2. **A chain of arrows:** `**int -> near -> old`. Rejected, because it does not compose. If a type goes into another one, the result must contain it unchanged.
+3. **A word instead of the arrow:** `*int in source`. It reads well, but `in new arena.*` sounds as if the arena is new.
+4. **Places at the end of the signature,** with `where`. It makes each signature longer, and it does not work in a type.
 
-First, all names point to `old`. After `rename(&first, *fresh)`, one points to `fresh`. So `names` must grow from `old` to "`old` or `fresh`". Rust is strict here, because a lifetime is a fixed part of the type. If it works in the prototype, the combination below is promising. If not, origins do not help.
+A reference has a star, a type and a place. A notation cannot have the star next to the type, compose, and never need parentheses. We gave up the last one, because it almost never matters.
 
-## The idea that looks best now: combine both
+## Open points
 
-1. **Functions name concrete places,** as they do now: `-> stock.*.count`. Eleven of the twenty comparison programs need nothing else.
-2. **Only types that hold references get origins.** The type carries them once, and signatures stay short:
-
-```matcha
-arrows    item check(node: &Node { Node.type -> scope.*.* }, scope: &Scope { Symbol.name -> node.*.*, Symbol.type -> scope.*.* }): *Type -> scope.*.* ! TypeError
-origins   item check[names, types](node: &Node[names, types], scope: &Scope[names, types]): *Type -> types ! TypeError[names]
-```
-
-Open points of this idea:
-
-1. **The arrow would have two meanings.** `view: &View -> value.*` means "points there after the call". `text: *int -> names` means "points there already".
-2. **There is more notation in total,** because each type repeats `[names, types]`. About a third of it is repetition. A type inside another one could take over the same names: `form: Form` instead of `form: Form[names, types]`.
-3. **An alternative with less change:** a type gives its references a group name, such as `structure { … } refs { names = Form.Name, Call.callee }`. A signature then says `{ names -> parser.*.source[_] }`.
-
-## Findings of the reading test
-
-1. **The arrow stands at the wrong place** for a new value in an arena. Not the arena points to `value`, but the returned `Link`: `*Link { target -> value.* } -> new arena.*`.
-2. **Depth must be visible.** `{ name -> … }` covers only this node. `{ Node.name -> … }` covers every node. The checker reads the first one as the second one today.
-3. **An arrow without a field must not include deeper nodes.** The checker does that today.
-4. **`moving` does not say whether a value must be freed.** It only says that it cannot be copied.
-5. **`*` and `&` were mixed up once.** In Zig, `*T` can be written. In Matcha it is read-only.
-6. **`new arena.*` stays as it is.** Leaving out `.*` was considered and rejected, because `arena` is only the pointer.
-
-## Points of an independent reader
-
-A fresh session read the comparison without knowing our opinions.
-
-1. **Errors can hold references, and no signature says so.** `return .UnknownName(name)` keeps a text. We never thought about this. Origins solve it with `TypeError[names]`.
-2. **A missing arrow is unclear.** Sometimes it is an error, sometimes it means "points nowhere", and sometimes the checker works it out.
-3. **Arrows show private fields.** Renaming `entries` changes a public signature.
-4. **`.*.*` is unclear.** Is it "everything behind it", or two steps?
+1. **Methods inside a type.** `Self` then already has the names, so `next(self: &Self): *int -> source` needs no brackets of its own. This removes most of the repetition. The prototype has no methods, so it is not tested.
+2. **Errors that hold references.** `return .UnknownName(name)` keeps a text. The error type is a type like any other, so `TypeError[names]` says it. The prototype has no values in errors, so it is not tested.
+3. **Function types cannot name places.** So a closure cannot store an argument. `map` needs a way to say that its result may come from the closure.
+4. **Private fields.** A name in brackets does not show which field it belongs to. A path such as `cache.*.entries.*` still does.
 5. **`^` is not used in the same way everywhere.** `append(^value)` has it, `Json.List(values)` does not.
+6. **Is an arena an allocator?** Then a list can be in an arena, but each function that allocates must say what its result depends on. See `deep-references.md`.
+7. **`defer free(^x)` keeps references in `x` in use** until the end of the block, although a free does not follow them. So the checker rejects some safe programs. This may be needlessly strict.
 
-## Other open questions
+## Findings of the reading tests
 
-1. **Is an arena an allocator?** Then a list can be in an arena, but each function that allocates must say what its result depends on. See `deep-references.md`.
-2. **`defer free(^x)` keeps references in `x` in use** until the end of the block, although a free does not follow them. So the checker rejects safe programs, such as snippet 13 with a `defer free`. This may be needlessly strict.
-
-## Known mistakes in the comparison pages
-
-The files are in `experiments/language-comparison/`.
-
-1. `lookUp` in the Matcha type checker searches from the front. It must search from the back, as Rust and Mojo do.
-2. The fixed Rust cache also has a changed `main`. The page does not say so. With the original `main`, it still does not compile.
-3. Snippet 13 in Matcha is rejected because of its `defer free`.
-4. Snippets 3, 5, 14 and 15 do not show a way around the Rust errors.
-5. In snippets 5 and 14, "Works" for Mojo looks better than it is, because Mojo does not check these writes at all.
+1. **The names of places can mislead.** `Node[names, comments]` was once read as "the place inside the node where the comments are". It means the place that the comments point to, outside of the node.
+2. **The bodies read calmly.** The density is in the signatures.
+3. **`moving` does not say whether a value must be freed.** It only says that it cannot be copied.
+4. **`*` and `&` were mixed up once.** In Zig, `*T` can be written. In Matcha it is read-only.
+5. **`create(self: *Self, …)` was a surprise,** because `create` changes the arena. `&` would promise less: it allows a change of everything in the arena, so an older value could not stay in use.
 
 ## Pages
 
+The comparison with Rust and Mojo is in `experiments/language-comparison/`. The published pages still show the old notation:
+
 1. With opinions: https://claude.ai/artifact/XiCEw6sQGTZZ6imPBvjaS5
 2. Neutral: https://claude.ai/artifact/9NXWiPApekKPGGhJJfsK6y
-3. With a column for origins, whose verdicts are only predictions: https://claude.ai/artifact/FNrJWXddz6nCqxRvyrPu8R
+3. With a column for origins: https://claude.ai/artifact/FNrJWXddz6nCqxRvyrPu8R

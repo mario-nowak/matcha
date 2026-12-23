@@ -1,12 +1,12 @@
-item Parser = structure { tokens: []int; position: int; };
+item Parser[source] = structure { tokens: []int -> source; position: int; };
 
-item next(parser: &Parser): *int -> parser.*.tokens[_] = {
+item next[source](parser: &Parser[source]): *int -> source = {
     parser.*.position += 1;
     return *parser.*.tokens[parser.*.position];
 };
 
-val source = [1, 2, 3];
-var parser = Parser { tokens = source[..], position = 0 };
+val numbers = [1, 2, 3];
+var parser = Parser { tokens = numbers[..], position = 0 };
 val first = next(&parser);
 val second = next(&parser);
 val sum = first.* + second.*;

@@ -1,37 +1,43 @@
-item Type = structure { name: text; size: int; };
-item Symbol = structure { name: text; type: *Type; };
-item Scope = moving structure { symbols: List<Symbol>; depth: int; };
+item Type = moving structure { name: String; size: int; };
+item Symbol[names, types] = structure { name: text -> names; type: *Type -> types; };
+item Scope[names, types] = moving structure { symbols: List<Symbol[names, types]>; depth: int; };
 
-item Node = moving structure { type: ?*Type; form: Form; };
-item Form = moving union {
-    Name: text,
-    Add: Pair,
-    Let: Let,
+item Node[names, types] = moving structure { type: ?*Type -> types; form: Form[names, types]; };
+item Form[names, types] = moving union {
+    Name: text -> names,
+    Add: Pair[names, types],
+    Let: Let[names, types],
 };
-item Pair = moving structure { left: Box<Node>; right: Box<Node>; };
-item Let = moving structure { name: text; value: Box<Node>; body: Box<Node>; };
-item TypeError = error { UnknownName: text, Mismatch, OutOfMemory };
+item Pair[names, types] = moving structure { left: Box<Node[names, types]>; right: Box<Node[names, types]>; };
+item Let[names, types] = moving structure {
+    name: text -> names;
+    value: Box<Node[names, types]>;
+    body: Box<Node[names, types]>;
+};
+item TypeError[names] = error { UnknownName: text -> names, Mismatch, OutOfMemory };
 
-item declare(self: &Scope { Symbol.name -> name[_], Symbol.type -> type.* }, name: text, type: *Type): unit ! OutOfMemory = {
+item declare[names, types](self: &Scope[names, types], name: text -> names, type: *Type -> types): unit ! OutOfMemory = {
     try self.*.symbols.append(Symbol { name = name, type = type });
 };
 
-// The arrow means: wherever the symbols of the scope point.
-item lookUp(self: *Scope, name: text): *Type -> self.*.* ! TypeError = {
-    for symbol in self.*.symbols.items() {
-        if symbol.*.name == name { return symbol.*.type; }
+item lookUp[names, types](self: *Scope[names, types], name: text -> names): *Type -> types ! TypeError[names] = {
+    val symbols = self.*.symbols.items();
+    var index = symbols.length;
+    // From the back, because an inner name hides an outer one.
+    while index > 0 {
+        index -= 1;
+        if symbols[index].name == name { return symbols[index].type; }
     }
     return .UnknownName(name);
 };
 
-// Afterwards, each node of the tree may point to a type that the scope knows, and the scope keeps names from the tree.
-item check(node: &Node { Node.type -> scope.*.* }, scope: &Scope { Symbol.name -> node.*.*, Symbol.type -> scope.*.* }): *Type -> scope.*.* ! TypeError = {
+item check[names, types](node: &Node[names, types], scope: &Scope[names, types]): *Type -> types ! TypeError[names] = {
     val type = match &node.*.form {
         Name(name) => try scope.*.lookUp(name.*),
         Add(pair) => {
             val left = try check(pair.*.left.getMutable(), &scope.*);
             val right = try check(pair.*.right.getMutable(), &scope.*);
-            if left.*.name != right.*.name { return .Mismatch; }
+            if left.*.name.asText() != right.*.name.asText() { return .Mismatch; }
             left
         }
         Let(let) => {

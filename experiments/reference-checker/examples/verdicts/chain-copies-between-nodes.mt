@@ -1,6 +1,6 @@
 // Rejected: a function copies a reference from the third node to the second one. For the function, both are one place.
-item Cell = moving structure { data: *int; next: Rest; };
-item Rest = moving union { End: int, More: &Cell };
+item Cell[data, more] = moving structure { data: *int -> data; next: Rest[data, more]; };
+item Rest[data, more] = moving union { End: int, More: &Cell[data, more] -> more };
 item copyDown(first: &Cell): unit = {
     match &first.*.next {
         End(stop) => { }

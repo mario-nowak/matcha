@@ -1,6 +1,4 @@
-item Holder = moving structure {
-    inner: Box<int>;
-};
+item Holder = moving structure { inner: Box<int>; };
 item leak(^h: Holder): *int -> h.inner.* = {
     return *h.inner.*;
 };

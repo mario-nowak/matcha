@@ -1,22 +1,22 @@
 explicit frees;
 item Byte = structure { code: int; };
 item Type = structure { size: int; };
-item Symbol = structure { name: []Byte; type: *Type; };
-item Scope = moving structure { symbols: List<Symbol>; depth: int; };
-item MaybeType = union { NoType: int, SomeType: *Type };
-item Node = moving structure { type: MaybeType; form: Form; };
-item Form = moving union { Name: []Byte, Add: Pair, Let: Binding };
-item Pair = moving structure { left: Box<Node>; right: Box<Node>; };
-item Binding = moving structure { name: []Byte; value: Box<Node>; body: Box<Node>; };
+item Symbol[names, types] = structure { name: []Byte -> names; type: *Type -> types; };
+item Scope[names, types] = moving structure { symbols: List<Symbol[names, types]>; depth: int; };
+item MaybeType[types] = union { NoType: int, SomeType: *Type -> types };
+item Node[names, types] = moving structure { type: MaybeType[types]; form: Form[names, types]; };
+item Form[names, types] = moving union { Name: []Byte -> names, Add: Pair[names, types], Let: Binding[names, types] };
+item Pair[names, types] = moving structure { left: Box<Node[names, types]>; right: Box<Node[names, types]>; };
+item Binding[names, types] = moving structure { name: []Byte -> names; value: Box<Node[names, types]>; body: Box<Node[names, types]>; };
 
-item declare(scope1: &Scope -> name1[_], type1.*, name1: []Byte, type1: *Type): unit = { append(scope1.*.symbols, Symbol { name = name1, type = type1 }); };
-item lookUp(scope2: *Scope, name2: []Byte): *Type -> scope2.*.* ! = {
+item declare[names, types](scope1: &Scope[names, types], name1: []Byte -> names, type1: *Type -> types): unit = { append(scope1.*.symbols, Symbol { name = name1, type = type1 }); };
+item lookUp[names, types](scope2: *Scope[names, types], name2: []Byte -> names): *Type -> types ! = {
     for symbol1 in items(scope2.*.symbols) { if ? { return symbol1.*.type; } }
     fail;
     val all1 = items(scope2.*.symbols);
     return all1[0].type;
 };
-item check(node1: &Node -> scope3.*.*, node1.*.*, scope3: &Scope -> node1.*.*, scope3.*.*): *Type -> scope3.*.*, node1.*.* ! = {
+item check[names, types](node1: &Node[names, types], scope3: &Scope[names, types]): *Type -> types ! = {
     match &node1.*.form {
         Name(name3) => { val type2 = try lookUp(*scope3.*, name3.*); node1.*.type = MaybeType.SomeType(type2); return type2; }
         Add(pair1) => {

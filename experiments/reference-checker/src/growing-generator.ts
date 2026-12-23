@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { arenaLibrary } from "./library.ts";
+import { chooseOwnName, createPlaceNamer, createRandomChooser } from "./random-places.ts";
 
 // Random programs for the model: numbers, structures, references, branches, loops, blocks, functions, boxes,
 // lists, unions, trees and chains of nodes.
@@ -73,6 +74,7 @@ const structureFields: Partial<Record<TypeName, [string, TypeName][]>> = {
     Cell: [["data", "ReadInt"], ["next", "Rest"]],
 };
 const movingTypes: TypeName[] = ["WriteShape", "Tree", "Fork", "BoxFork", "WriteTree", "WriteBoxFork", "WriteNode", "WriteReadNode", "Cell", "Rest", "WriteCell", "WriteWriteCell", "BoxInt", "BoxWriter", "Numbers", "Writers", "Readers", "WriteBoxInt", "WriteNumbers", "WriteWriters", "WriteSlice", "WriterSlice", "Bag", "Pair", "Nest", "WriteNest", "WriteInt", "WritePoint", "WriteWriter", "WriteReader", "WritePair", "WriteView"];
+// The types without their places. `createPlaceNamer` adds them.
 const declarations = ["item Point = structure { a: int; b: int; };", "item Pair = moving structure { f: &int; g: &int; };", "item View = structure { u: *int; v: *int; };", "item Nest = moving structure { i: View; o: &View; w: &int; };", "item Bag = moving structure { n: List<int>; b: Box<int>; ws: List<&int>; };", "item Shape = union { Circle: int, Spot: *int };", "item Tree = moving union { Leaf: &int, Branch: Box<Fork> };", "item Fork = moving structure { left: Tree; right: Tree; };", "item Node = structure { data: *int; next: Link; };", "item Link = union { End: int, Next: *Node };", "item Cell = moving structure { data: *int; next: Rest; };", "item Rest = moving union { Stop: int, More: &Cell };", "item Room = moving structure { data: *int; next: Door; };", "item Door = moving union { Stop: int, More: &Hall };", "item Hall = moving structure { data: *int; next: Exit; };", "item Exit = moving union { Stop: int, More: &Room };"];
 // The pool. A later entry may use the names of an earlier one.
 const pool: [string, TypeName, string][] = [
@@ -136,21 +138,6 @@ function formatTypeName(type: TypeName): string {
     const element = listTypes[type];
 
     return boxed ? `Box<${formatTypeName(boxed)}>` : element ? `List<${formatTypeName(element)}>` : (typeTexts[type] ?? type);
-}
-
-// The references directly inside a value, by field. "" is the value itself.
-function listReferenceFields(type: TypeName): [string, TypeName][] {
-    if (referenceTypes[type] || sliceTypes[type]) {
-        return [["", type]];
-    }
-    // Arrows of a chain name the field of the first node. A single arrow covers every reference in a tree.
-    const chained: Partial<Record<TypeName, [string, TypeName][]>> = { Node: [["data", "ReadInt"], ["next", "ReadNode"]], Cell: [["data", "ReadInt"], ["next", "WriteCell"]], Shape: [["", "ReadInt"]], Tree: [["", "WriteInt"]] };
-    if (chained[type]) {
-        return chained[type] as [string, TypeName][];
-    }
-    const inner = boxTypes[type] ?? listTypes[type];
-
-    return inner ? listReferenceFields(inner) : (structureFields[type] ?? []).filter(([, fieldType]) => referenceTypes[fieldType]);
 }
 
 export type CoreProgram = { source: string; choices: boolean[] };
@@ -454,7 +441,8 @@ function createSource(numbers: number[], isKept: StatementFilter): string {
 
     // Most programs have a theme, so that their few names meet more often and fit the functions.
     const theme = roll(4) > 0 ? pick(themes) : null;
-    let lines = [...declarations];
+    const namer = createPlaceNamer(declarations, roll, createRandomChooser(roll));
+    let lines = [...namer.declarations];
     // Adds a statement if `isKept` allows it. `wrap` puts the statements into a whole program.
     const grow = (statements: string[], create: () => string[], wrap: (statements: string[]) => string[]): string[] => {
         const namesBefore = names;
@@ -471,50 +459,22 @@ function createSource(numbers: number[], isKept: StatementFilter): string {
         lines = grow(lines, create, (extended) => extended);
     };
 
-    // An arrow to a place behind a parameter that can hold a value of the type, such as `f1a.*.a`. Sometimes the arrow names
-    // the whole place around it, or everything that a structure reaches.
-    const createArrow = (target: TypeName): string | null => {
-        // An arrow has no index: it names an element of a slice with `.*`, and an element of a list by the list itself.
-        const places = listPlaces()
-            .filter((place) => (place.type === target || listTypes[place.type] === target || boxTypes[place.type] === target) && /[*[]/.test(place.text))
-            .map((place) => ({ text: place.text.replace(/\[\d\]/g, ".*") }));
-        // An arrow can name a union case, and everything that a chain or a tree reaches.
+    // The paths from a parameter to a place that can hold a value of the type, such as `f1a.*.a`. Sometimes a path names the
+    // whole place around it.
+    const listResultPaths = (target: string): string[] => {
+        // A path has no index: it names an element of a slice with `.*`, and an element of a list by the list itself.
+        const paths = listPlaces()
+            .filter((place) => [place.type, listTypes[place.type], boxTypes[place.type]].some((type) => type !== undefined && formatTypeName(type) === target) && /[*[]/.test(place.text))
+            .map((place) => place.text.replace(/\[\d\]/g, ".*"));
+        // A path can name a union case.
         for (const { name, type } of names) {
             const pointed = referenceTypes[type]?.target;
-            if (pointed === "Node" || pointed === "Cell" || pointed === "Tree" || pointed === "Shape") {
-                places.push({ text: `${name}.*.*` });
-            }
             if ((pointed === "Node" || pointed === "Cell") && target === pointed) {
-                places.push({ text: `${name}.*.next.${pointed === "Node" ? "Next" : "More"}.*` });
+                paths.push(`${name}.*.next.${pointed === "Node" ? "Next" : "More"}.*`);
             }
         }
-        if (places.length === 0) {
-            return null;
-        }
-        const { text } = pick(places);
-        const choice = roll(6);
-        if (choice === 1 && /\*\.\w+$/.test(text)) {
-            return text.replace(/\.\w+$/, "");
-        }
-        if (choice === 2 && /\.\w+\.\*$/.test(text)) {
-            return text.replace(/\.\w+\.\*$/, ".*");
-        }
 
-        return text;
-    };
-    // Arrows for every reference inside a value of the type, or null if some reference has no possible target.
-    const createArrows = (type: TypeName): string | null => {
-        const parts = listReferenceFields(type).map(([field, fieldType]) => {
-            const target = (referenceTypes[fieldType]?.target ?? sliceTypes[fieldType]?.element) as TypeName;
-            const arrows = Array.from({ length: 1 + (roll(3) === 1 ? 1 : 0) }, () => createArrow(target));
-
-            return arrows.includes(null) ? null : field === "" ? `-> ${arrows.join(", ")}` : arrows.map((arrow) => `${field} -> ${arrow}`).join(", ");
-        });
-        if (parts.includes(null)) {
-            return null;
-        }
-
-        return structureFields[type] ? ` { ${parts.join(", ")} }` : ` ${parts[0]}`;
+        return paths.flatMap((path) => [path, path, ...(/\*\.\w+$/.test(path) ? [path.replace(/\.\w+$/, "")] : [])]);
     };
     // The statements of a walk into a chain: each step binds the next node. `nodes` are the nodes that the walk has reached.
     const createChainWalk = (nodes: string[], stopName: string, moreName: string, sign: string, depth: number): string[] => {
@@ -584,15 +544,9 @@ function createSource(numbers: number[], isKept: StatementFilter): string {
         });
         names = parameters.map((parameter) => ({ name: parameter.name, type: parameter.type, isMutable: false }));
         const result = pick(theme && roll(2) > 0 ? theme.results : resultTypes);
-        const resultArrows = result === "unit" ? "" : createArrows(result);
-        const parameterTexts = parameters.map((parameter) => {
-            const reference = referenceTypes[parameter.type];
-            const canStore = reference?.sign === "&" && listReferenceFields(reference.target).length > 0 && roll(6) > 0;
-
-            return `${parameter.isOwned ? "^" : ""}${parameter.name}: ${formatTypeName(parameter.type)}${(canStore && createArrows((reference as { target: TypeName }).target)) || ""}`;
-        });
-        const resultText = result === "unit" ? "unit" : formatTypeName(result);
-        const header = `item ${name}(${parameterTexts.join(", ")}): ${resultText}${resultArrows} = {`;
+        const parameterTexts = parameters.map((parameter) => `${parameter.isOwned ? "^" : ""}${parameter.name}: ${formatTypeName(parameter.type)}`);
+        const signature = namer.nameSignature(`item ${name}(${parameterTexts.join(", ")}): ${result === "unit" ? "unit" : formatTypeName(result)}`, listResultPaths);
+        const header = `${signature} = {`;
         const wrap = (ending: string[]) => (body: string[]): string[] => [...lines, header, ...body.map((line) => `    ${line}`), ...ending, "};"];
         const generated: GeneratedFunction = { name, parameters, result };
         const callees = functions;
@@ -602,7 +556,7 @@ function createSource(numbers: number[], isKept: StatementFilter): string {
             return value === null ? null : value === "" ? [] : [`    return ${value};`];
         };
         let ending: string[] | null = null;
-        for (let attempt = 0; attempt < 6 && ending === null && resultArrows !== null; attempt += 1) {
+        for (let attempt = 0; attempt < 6 && ending === null && signature !== null; attempt += 1) {
             const candidate = createEnding();
             ending = candidate !== null && isKept(wrap(candidate)([]).join("\n")) ? candidate : null;
         }
@@ -691,12 +645,11 @@ function createChainSource(numbers: number[], isKept: StatementFilter): string {
     const [middleNode, middleLink] = isAlternating ? ["Hall", "Exit"] : [node, link];
     const matchSign = isMutable ? "&" : "";
 
+    const namer = createPlaceNamer(declarations, roll, createRandomChooser(roll));
     const createFunction = (): { lines: string[]; result: string; hasExtra: boolean } => {
         const result = pick(["unit", "unit", "*int", `${sign}${node}`]);
         const hasExtra = roll(2) === 0;
-        const numberArrows = ["a.*.data.*", `a.*.next.${more}.*.data.*`, "a.*.*", ...(hasExtra ? ["b.*"] : [])];
-        const nodeArrows = [...(isAlternating ? [] : [`a.*.next.${more}.*`]), "a.*.*"];
-        const fields = [...(roll(2) === 0 ? [`data -> ${pick(numberArrows)}`] : []), ...(roll(3) === 0 ? [`next -> ${pick(nodeArrows)}`] : [])];
+        const listPaths = (target: string): string[] => (target === "int" ? ["a.*.data.*", `a.*.next.${more}.*.data.*`, ...(hasExtra ? ["b.*"] : [])] : ["a.*", ...(isAlternating ? [] : [`a.*.next.${more}.*`])]);
         const returnValues = (nodes: string[]): string[] => (result === "*int" ? nodes.flatMap((name) => [`${name}.data`, `*${name}.data.*`]) : result === "unit" ? [] : nodes.map((name) => `${sign}${name}`));
         const createWalk = (nodes: string[], depth: number): string[] => {
             const lines = Array.from({ length: roll(3) }, () => {
@@ -722,17 +675,16 @@ function createChainSource(numbers: number[], isKept: StatementFilter): string {
             return [...lines, pick([...(hasExtra && isMutable ? [`${cursor}.*.data = b;`] : []), ...returnValues([`${cursor}.*`]).map((value) => `return ${value};`), "x0 = 1;"]).replace("x0 = 1;", `val ${createName()} = ${cursor}.*.data;`)];
         };
         const walk = [...(roll(3) === 0 ? createLoop() : []), ...createWalk(["a.*"], 1 + roll(3))];
-        const arrows = result === "unit" ? "" : ` -> ${pick(result === "*int" ? numberArrows : [...nodeArrows, "a.*"])}`;
         const ending = result === "unit" ? [] : [`return ${result === "*int" ? pick(["a.*.data", ...(hasExtra ? ["b"] : [])]) : `${sign}a.*`};`];
 
-        return { lines: [`item walk(a: &${node}${fields.length > 0 ? ` { ${fields.join(", ")} }` : ""}${hasExtra ? ", b: *int" : ""}): ${result}${arrows} = {`, ...[...walk, ...ending].map((line) => `    ${line}`), "};"], result, hasExtra };
+        return { lines: [`${namer.nameSignature(`item walk(a: &${node}${hasExtra ? ", b: *int" : ""}): ${result}`, listPaths)} = {`, ...[...walk, ...ending].map((line) => `    ${line}`), "};"], result, hasExtra };
     };
 
     let made = createFunction();
-    for (let attempt = 0; attempt < 12 && !isKept([...declarations, ...made.lines].join("\n")); attempt += 1) {
+    for (let attempt = 0; attempt < 12 && !isKept([...namer.declarations, ...made.lines].join("\n")); attempt += 1) {
         made = createFunction();
     }
-    let lines = [...declarations, ...made.lines, "var x = 1;", "var y = 2;", "var z = 3;", "var u = 4;"];
+    let lines = [...namer.declarations, ...made.lines, "var x = 1;", "var y = 2;", "var z = 3;", "var u = 4;"];
     const add = (...added: string[]): boolean => {
         const extended = [...lines, ...added];
         const isAccepted = isKept(extended.join("\n"));
@@ -782,7 +734,7 @@ function createClosureSource(numbers: number[], isKept: StatementFilter): string
         "item askWriter(ask2: &() => &int): &int -> ask2.*, ask2.*.* = { return ask2(); };",
         "item askNumber(ask3: &() => int, ask4: *int): int = { val ask5 = ask3(); return ask4.* + ask5; };",
         "item askTwice(ask6: &() => *int): int = { val ask7 = ask6(); val ask8 = ask7.*; val ask9 = ask6(); return ask9.*; };",
-        "item keepReader(keep1: &List<() => *int> -> keep2.*, ^keep2: () => *int): unit = { append(keep1.*, keep2); };",
+        "item keepReader[keep1Target](keep1: &List<() => *int -> keep1Target>, ^keep2: () => *int -> keep1Target): unit = { append(keep1.*, keep2); };",
         "item passReader(^pass1: () => *int): () => *int -> pass1.* = { return pass1; };",
         "item makeReader(make1: *int): () => *int -> make1.* = { return () => { return *make1.*; }; };",
     ];
@@ -924,20 +876,20 @@ function createGenericSource(numbers: number[], isKept: StatementFilter): string
     const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
     const createName = (): string => `n${(nameCount += 1)}`;
     const functions = [
-        "item Pair = structure { f: *int; g: *int; };",
-        "item Two = moving structure { f: &int; g: &int; };",
-        "item pass<T>(^pass1: T): T -> pass1.* = { return pass1; };",
-        "item copy<T: Copyable>(copy1: *T): T -> copy1.*.* = { return copy1.*; };",
-        "item take<T>(take1: &T -> take2.*, ^take2: T): T -> take1.*.* = { return replace(&take1.*, take2); };",
-        "item swap<T>(swap1: &T -> swap2.*.*, swap3.*, swap2: &T -> swap1.*.*, ^swap3: T): T -> swap1.*.*, swap2.*.*, swap3.* = { val swap4 = replace(&swap1.*, swap3); val swap5 = replace(&swap2.*, swap4); return replace(&swap1.*, swap5); };",
-        "item put<T>(put1: &List<T> -> put2.*, ^put2: T): unit = { append(put1.*, put2); };",
-        "item first<T: Copyable>(first1: []T): T -> first1[_].* = { return first1[0]; };",
+        "item Pair[f, g] = structure { f: *int -> f; g: *int -> g; };",
+        "item Two[f, g] = moving structure { f: &int -> f; g: &int -> g; };",
+        "item pass<T>(^pass1: T): T = { return pass1; };",
+        "item copy<T: Copyable>(copy1: *T): T = { return copy1.*; };",
+        "item take<T>(take1: &T, ^take2: T): T = { return replace(&take1.*, take2); };",
+        "item swap<T>(swap1: &T, swap2: &T, ^swap3: T): T = { val swap4 = replace(&swap1.*, swap3); val swap5 = replace(&swap2.*, swap4); return replace(&swap1.*, swap5); };",
+        "item put<T>(put1: &List<T>, ^put2: T): unit = { append(put1.*, put2); };",
+        "item first<T: Copyable>(first1: []T): T = { return first1[0]; };",
         "item choose<T>(choose1: *T, choose2: *T): *T -> choose1.*, choose2.* = { if ? { return choose2; } return choose1; };",
         "item edit<T>(edit1: &T): &T -> edit1.* = { return &edit1.*; };",
-        "item wrap<T>(^wrap1: T): Box<T> -> wrap1.* = { return Box(wrap1); };",
-        "item other<T, U>(^other1: T, ^other2: U): U -> other2.* = { return other2; };",
-        "item twice<T>(^twice1: T): T -> twice1.* = { return pass(^twice1); };",
-        "item set<T: Copyable>(set1: &T -> set2.*.*, set2: *T): unit = { if ? { set1.* = set2.*; } };",
+        "item wrap<T>(^wrap1: T): Box<T> = { return Box(wrap1); };",
+        "item other<T, U>(^other1: T, ^other2: U): U = { return other2; };",
+        "item twice<T>(^twice1: T): T = { return pass(^twice1); };",
+        "item set<T: Copyable>(set1: &T, set2: *T): unit = { if ? { set1.* = set2.*; } };",
     ];
     let lines = [...functions, "var x = 1;", "var y = 2;", "var z = 3;"];
     const add = (...added: string[]): boolean => {
@@ -1101,7 +1053,7 @@ function createFreeSource(numbers: number[], isKept: StatementFilter): string {
         "item second(^second1: Box<int>, second2: int): Box<int> = { return second1; };",
         "item join(^join1: Box<int>, ^join2: Box<int>): Both = { return Both { left = join1, right = join2 }; };",
         "item look(look1: *Box<int>): *int -> look1.* = { return *look1.*.*; };",
-        "item hand<T>(^hand1: T): T -> hand1.* = { return hand1; };",
+        "item hand<T>(^hand1: T): T = { return hand1; };",
         "item run(given: *int): unit ! = {",
     ];
     const after = ["};", "var x = 1;", "try run(*x);", "try run(*x);"];
@@ -1204,26 +1156,34 @@ function createArenaSource(numbers: number[], isKept: StatementFilter): string {
     const createName = (): string => `n${(nameCount += 1)}`;
     const functions = [
         ...arenaLibrary,
-        "item Node = structure { data: *int; next: Next; };",
-        "item Next = union { End: int, More: *Node };",
-        "item Hold = moving structure { w: &int; };",
-        "item Pool = moving structure { inner: Arena; count: int; seen: *int; };",
+        "item Node[data, more] = structure { data: *int -> data; next: Next[data, more]; };",
+        "item Next[data, more] = union { End: int, More: *Node[data, more] -> more };",
+        "item Hold[place] = moving structure { w: &int -> place; };",
+        "item Pool[place] = moving structure { inner: Arena; count: int; seen: *int -> place; };",
         "item make(make1: *Arena): &int -> new make1.* = { return createMutable(*make1.*, 1); };",
-        "item node(node1: *Arena -> node2.*, node2: *int): &Node -> new node1.* = { return createMutable(*node1.*, Node { data = node2, next = Next.End(0) }); };",
-        "item push(push1: *Arena -> push2.*, push2.*.*, push3.*, push2: *Node, push3: *int): *Node -> new push1.* = { return create(*push1.*, Node { data = push3, next = Next.More(push2) }); };",
-        "item build(build1: *Arena -> build2.*, build2: *int): *Node -> new build1.* = { if ? { return create(*build1.*, Node { data = build2, next = Next.End(0) }); } val build3 = build(build1, build2); return create(*build1.*, Node { data = build2, next = Next.More(build3) }); };",
-        "item hold(hold1: *Arena -> hold2.*, hold2: &int): &Hold -> new hold1.* = { return createMutable(*hold1.*, Hold { w = hold2 }); };",
-        "item link(link1: &Node { next -> link2.*, data -> link1.*.data.* }, link2: *Node): unit = { if ? { link1.*.next = Next.More(link2); } };",
-        "item grow(grow1: &Node { next -> grow2.*, data -> grow1.*.data.* }, grow2: *Arena -> grow3.*, grow3: *int): unit = { grow1.*.next = Next.More(create(*grow2.*, Node { data = grow3, next = Next.End(0) })); };",
-        "item last(last1: *Node): *Node -> last1.*, last1.*.* = { match last1.*.next { End(last2) => { } More(last3) => { return last(last3.*); } } return last1; };",
-        "item keep<T: Copyable>(keep1: *Arena -> keep2.*, keep2: T): *T -> new keep1.* = { return create(*keep1.*, keep2); };",
+        "item node(node1: *Arena, node2: *int): &Node[node2.*, new node1.*] -> new node1.* = { return createMutable(*node1.*, Node { data = node2, next = Next.End(0) }); };",
+        "item either(either1: *Arena, either2: *int, either3: *int): *Node[either3.*, new either1.*] -> new either1.* = { return create(*either1.*, Node { data = either3, next = Next.End(0) }); };",
+        "item push[data, more](push1: *Arena, push2: *Node[data, more] -> more, push3: *int -> data): *Node[data, more] -> new push1.* = { return create(*push1.*, Node { data = push3, next = Next.More(push2) }); };",
+        "item build(build1: *Arena, build2: *int): *Node[build2.*, new build1.*] -> new build1.* = { if ? { return create(*build1.*, Node { data = build2, next = Next.End(0) }); } val build3 = build(build1, build2); return create(*build1.*, Node { data = build2, next = Next.More(build3) }); };",
+        "item hold(hold1: *Arena, hold2: &int): &Hold[hold2.*] -> new hold1.* = { return createMutable(*hold1.*, Hold { w = hold2 }); };",
+        "item link[data, more](link1: &Node[data, more], link2: *Node[data, more] -> more): unit = { if ? { link1.*.next = Next.More(link2); } };",
+        "item grow[data, more](grow1: &Node[data, more], grow2: *Arena -> more, grow3: *int -> data): unit = { grow1.*.next = Next.More(create(*grow2.*, Node { data = grow3, next = Next.End(0) })); };",
+        "item last[data, more](last1: *Node[data, more]): *Node -> last1.*, more = { match last1.*.next { End(last2) => { } More(last3) => { return last(last3.*); } } return last1; };",
+        "item keep<T: Copyable>(keep1: *Arena, keep2: T): *T -> new keep1.* = { return create(*keep1.*, keep2); };",
     ];
-    // Some functions lose an arrow. An honest checker rejects them, and then the program does without them.
+    // Some functions get a random signature. An honest checker rejects the wrong ones, and then the program has the right one.
+    const namer = createPlaceNamer(["item Node = structure { data: *int; next: Next; };", "item Next = union { End: int, More: *Node };", "item Hold = moving structure { w: &int; };"], roll, chooseOwnName);
     const honest = functions.reduce((kept: string[], line) => {
-        const [first, ...others] = line.match(/(?<=\*Arena -> |, )\w+(?:\.\*)+(?=[,)])/g) ?? [];
-        const changed = first && roll(4) === 0 ? line.replace(others.length > 0 ? `, ${pick(others)}` : ` -> ${first},`, others.length > 0 ? "" : ",") : line;
+        const [, name, generics, parameters = "", result, body] = line.match(/^item (\w+)(<[^>]*>)?(?:\[[^\]]*\])?\((.*?)\): (.*?) = (\{.*)$/) ?? [];
+        if (!name || roll(3) > 0) {
+            return [...kept, line];
+        }
+        const dropPlaces = (text: string): string => text.replace(/\[[\w ,.*]*\]/g, "").replace(/ -> (new )?\w+(\.\*)*(, \w+(?![\w:]))*/g, "");
+        const owner = parameters.match(/^\w+/)?.[0];
+        const others = [...parameters.matchAll(/, (\w+): \*int/g)].map((match) => `${match[1]}.*`);
+        const changed = namer.nameSignature(`item ${name}${generics ?? ""}(${dropPlaces(parameters)}): ${dropPlaces(result as string)}`, (target) => (target === "int" && name !== "make" && generics === undefined ? others : [`new ${owner}.*`]));
 
-        return changed === line || isKept([...kept, changed].join("\n")) ? [...kept, changed] : kept;
+        return [...kept, changed !== null && isKept([...kept, `${changed} = ${body}`].join("\n")) ? `${changed} = ${body}` : line];
     }, []);
     let lines = [...honest, "var x = 1;", "var y = 2;", "var z = 3;", "var a = Arena { used = 0 };", "var b = Arena { used = 0 };", "var p = Pool { inner = Arena { used = 0 }, count = 0, seen = *z };"];
     const add = (...added: string[]): boolean => {
@@ -1263,7 +1223,7 @@ function createArenaSource(numbers: number[], isKept: StatementFilter): string {
                 break;
             case 4:
             case 5:
-                declare(readNodes, pick([`push(*${arena()}, ${nodeReference()}, *${number()})`, `build(*${arena()}, *${number()})`, `create(*${arena()}, Node { data = *${number()}, next = Next.More(${nodeReference()}) })`, `last(${nodeReference()})`]));
+                declare(readNodes, pick([`push(*${arena()}, ${nodeReference()}, *${number()})`, `either(*${arena()}, *${number()}, *${number()})`, `build(*${arena()}, *${number()})`, `create(*${arena()}, Node { data = *${number()}, next = Next.More(${nodeReference()}) })`, `last(${nodeReference()})`]));
                 break;
             case 6:
                 add(`link(&${anyOf(writeNodes)}.*, ${nodeReference()});`);
@@ -1314,20 +1274,20 @@ function createViewSource(numbers: number[], isKept: StatementFilter): string {
     const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
     const createName = (): string => `n${(nameCount += 1)}`;
     const functions = [
-        "item View = moving structure { cells: []int; seen: *int; slot: &int; count: int; };",
-        "item Outer = moving structure { view: *View; count: int; };",
-        "item Keeper = moving structure { view: &View; count: int; };",
-        "item Node = structure { value: int; next: Next; };",
-        "item Next = union { End: int, More: *Node };",
-        "item Ring = moving structure { value: int; link: Link; };",
-        "item Link = moving union { Stop: int, Read: *Ring, Write: &Ring };",
+        "item View[cells, seen, slot] = moving structure { cells: []int -> cells; seen: *int -> seen; slot: &int -> slot; count: int; };",
+        "item Outer[view, cells, seen, slot] = moving structure { view: *View[cells, seen, slot] -> view; count: int; };",
+        "item Keeper[view, cells, seen, slot] = moving structure { view: &View[cells, seen, slot] -> view; count: int; };",
+        "item Node[place] = structure { value: int; next: Next[place]; };",
+        "item Next[place] = union { End: int, More: *Node[place] -> place };",
+        "item Ring[read, write] = moving structure { value: int; link: Link[read, write]; };",
+        "item Link[read, write] = moving union { Stop: int, Read: *Ring[read, write] -> read, Write: &Ring[read, write] -> write };",
         "item step(step1: &View): *int -> step1.*.cells.* = { step1.*.count = step1.*.count + 1; return *step1.*.cells[0]; };",
         "item look(look1: &View): *int -> look1.*.seen.* = { step(&look1.*); return look1.*.seen; };",
         "item poke(poke1: &View): unit = { poke1.*.count = 1; if ? { poke1.*.slot.* = 5; } };",
-        "item turn(turn1: &View { cells -> turn2.*, seen -> turn3.* }, turn2: []int, turn3: *int): unit = { if ? { turn1.*.cells = turn2; } turn1.*.seen = turn3; };",
+        "item turn[cells, seen, slot](turn1: &View[cells, seen, slot], turn2: []int -> cells, turn3: *int -> seen): unit = { if ? { turn1.*.cells = turn2; } turn1.*.seen = turn3; };",
         "item count(count1: &Outer): *int -> count1.*.view.*.slot.* = { count1.*.count = 3; return *count1.*.view.*.slot.*; };",
         "item keep(keep1: &Keeper): *int -> keep1.*.view.*.slot.* = { poke(&keep1.*.view.*); return *keep1.*.view.*.slot.*; };",
-        "item cut(cut1: &Node { next -> cut2.* }, cut2: *Node): unit = { cut1.*.value = 9; cut1.*.next = Next.More(cut2); };",
+        "item cut[place](cut1: &Node[place], cut2: *Node[place] -> place): unit = { cut1.*.value = 9; cut1.*.next = Next.More(cut2); };",
         "item spin(spin1: &Ring): unit = { spin1.*.value = 9; match &spin1.*.link { Stop(spin2) => { } Read(spin3) => { } Write(spin4) => { spin(&spin4.*.*); } } };",
     ];
     let lines = [...functions, "var x = 1;", "var y = 2;", "var z = 3;", "var a = List(1, 2);", "var b = List(3, 4);", "var d = Node { value = 1, next = Next.End(0) };", "var e = Node { value = 2, next = Next.End(0) };", "var r = *z;"];
@@ -1428,8 +1388,8 @@ function createViewSource(numbers: number[], isKept: StatementFilter): string {
     return lines.join("\n");
 }
 
-// One function with a random body and random arrows. The caller then looks at everything that the function could reach.
-// An arrow that the body needs and the checker does not ask for shows up as a read of a changed number.
+// One function with a random body and random names. The caller then looks at everything that the function could reach.
+// A name that the body needs and the checker does not ask for shows up as a read of a changed number.
 function createSignatureSource(numbers: number[], isKept: StatementFilter): string {
     let position = 0;
     let nameCount = 0;
@@ -1440,18 +1400,8 @@ function createSignatureSource(numbers: number[], isKept: StatementFilter): stri
     const field = pick(["mine", "own", "box", "_"]);
     const isOwned = roll(4) === 0;
     const house = isOwned ? "a" : "a.*";
-    const listArrows = (places: string[], targets: string[]): string => {
-        const arrows = places.flatMap((place) => targets.filter(() => roll(2) === 0).map((target) => `${place} -> ${target}`));
-
-        return arrows.length > 0 ? ` { ${arrows.join(", ")} }` : "";
-    };
-    const houseArrows = isOwned ? "" : listArrows(["near", field], ["b.*", "c.*"]);
-    const roomArrows = listArrows(["data"], ["c.*"]);
-    const types = [
-        "item Room = moving structure { data: *int; };",
-        `item House = moving structure { near: &Room; ${field}: *int; };`,
-        `item walk(${isOwned ? "^a: House" : `a: &House${houseArrows}`}, b: &Room${roomArrows}, c: *int): unit = {`,
-    ];
+    const namer = createPlaceNamer(["item Room = moving structure { data: *int; };", `item House = moving structure { near: &Room; ${field}: *int; };`], roll, createRandomChooser(roll));
+    const types = [...namer.declarations, `${namer.nameSignature(`item walk(${isOwned ? "^a: House" : "a: &House"}, b: &Room, c: *int): unit`, () => [])} = {`];
     const call = isOwned ? "walk(^home, &other, *z);" : "walk(&home, &other, *z);";
     const main = ["};", "var x = 1;", "var y = 2;", "var z = 3;", "var room = Room { data = *y };", "var other = Room { data = *y };", `var home = House { near = &room, ${field} = *x };`, call];
     let body: string[] = [];
@@ -1469,6 +1419,7 @@ function createSignatureSource(numbers: number[], isKept: StatementFilter): stri
             `${house}.near.*.data = ${reader()};`,
             `${house}.near.*.data = ${reader()};`,
             `${house}.near = &b.*;`,
+            `${house}.near.*.data = ${reader()}; ${house}.near = &b.*;`,
             `${house}.${field} = ${reader()};`,
             `b.*.data = ${reader()};`,
             `val ${name} = replace(&${house}.near, &b.*);`,
@@ -1497,14 +1448,14 @@ function createTreeSource(numbers: number[], isKept: StatementFilter): string {
     const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
     const createName = (): string => `n${(nameCount += 1)}`;
     const side = (): string => pick(["left", "right"]);
-    const types = ["item Tree = moving union { Leaf: *int, Branch: Box<Fork> };", "item Fork = moving structure { left: Tree; right: Tree; };"];
+    const namer = createPlaceNamer(["item Tree = moving union { Leaf: *int, Branch: Box<Fork> };", "item Fork = moving structure { left: Tree; right: Tree; };"], roll, chooseOwnName);
+    const types = namer.declarations;
     const createFunction = (name: string): { header: string; end: string; isWriter: boolean } => {
         const isWriter = roll(2) === 0;
         const [access, borrow] = isWriter ? ["&", "&"] : ["*", "*"];
-        const arrows = pick([["a.*.left"], ["a.*.right"], ["a.*.left", "a.*.right"], ["a.*"]]).map((arrow) => arrow.replace("a", `${name}a`));
-        const stores = isWriter ? pick(["", ` { left -> ${name}c.* }`, ` { left -> ${name}c.*, right -> ${name}c.* }`, ` { left -> ${name}a.*.right.* }`]) : "";
+        const signature = namer.nameSignature(`item ${name}(${name}a: ${access}Fork, ${name}c: *int): ${access}Tree`, () => [`${name}a.*.left`, `${name}a.*.right`, `${name}a.*`]);
 
-        return { header: `item ${name}(${name}a: ${access}Fork${stores}, ${name}c: *int): ${access}Tree -> ${arrows.join(", ")} = {`, end: `return ${borrow}${name}a.*.${side()}; };`, isWriter };
+        return { header: `${signature} = {`, end: `return ${borrow}${name}a.*.${side()}; };`, isWriter };
     };
     // A function that breaks its own signature would make every program wrong.
     const functions = ["f", "g"].map((name) => ({ name, body: [] as string[], ...createFunction(name) })).filter(({ header, end }) => isKept([...types, header, end].join("\n")));
@@ -1590,31 +1541,23 @@ function createTreeSource(numbers: number[], isKept: StatementFilter): string {
     return format();
 }
 
-// Functions that change references at any depth: in a chain of nodes, and in a structure that leads to the chain. Their arrows
-// have a field or not, and some are wrong. The caller looks at every node afterwards.
+// Functions that change references at any depth: in a chain of nodes, and in a structure that leads to the chain. Their names
+// are random, and some are wrong. The caller looks at every node afterwards.
 function createDeepSource(numbers: number[], isKept: StatementFilter): string {
     let position = 0;
     let nameCount = 0;
     const roll = (count: number): number => (numbers[position++] ?? 0) % count;
     const pick = <T>(items: T[]): T => items[roll(items.length)] as T;
     const createName = (): string => `n${(nameCount += 1)}`;
-    const listArrows = (fields: string[], targets: string[]): string => {
-        const chosen = targets.filter((_, index) => index === 0 || roll(2) === 0);
-        if (roll(2) === 0) {
-            return ` -> ${chosen.join(", ")}`;
-        }
-
-        return ` { ${fields.filter((_, index) => index === 0 || roll(2) === 0).flatMap((field) => chosen.map((target) => `${field} -> ${target}`)).join(", ")} }`;
-    };
-    const types = [
-        "item Node = moving structure { name: *int; mark: *int; w: &int; next: Next; };",
-        "item Next = moving union { End: int, More: &Node };",
-        "item Wrap = moving structure { node: &Node; name: *int; look: *Node; };",
-    ];
     const isWrap = roll(3) === 0;
     const root = isWrap ? "a.*.node.*" : "a.*";
-    const nodeArrows = listArrows(pick([["name", "mark"], ["mark", "name"], ["next", "name"], ["w", "name"]]), pick([["b.*", "a.*.name.*"], ["b.*", "a.*.mark.*"], ["c.*"], ["b.*", "c.*"], ["b.*", "a.*.*"]]));
-    const header = `item change(a: &${isWrap ? "Wrap" : "Node"}${isWrap ? listArrows(["node", "name"], pick([["b.*", "a.*.name.*"], ["b.*", "a.*.*"], ["b.*", "c.*"]])) : nodeArrows}, b: *int, c: &int): unit = {`;
+    const namer = createPlaceNamer(
+        ["item Node = moving structure { name: *int; mark: *int; w: &int; next: Next; };", "item Next = moving union { End: int, More: &Node };", "item Wrap = moving structure { node: &Node; name: *int; look: *Node; };"],
+        roll,
+        createRandomChooser(roll),
+    );
+    const types = namer.declarations;
+    const header = `${namer.nameSignature(`item change(a: &${isWrap ? "Wrap" : "Node"}, b: *int, c: &int): unit`, () => [])} = {`;
     const node = (name: string, next: string, color: string, own: string): string => `var ${name} = Node { name = *${color}, mark = *${color}, w = &${own}, next = ${next} };`;
     const main = [
         "};", "var x = 1;", "var y = 2;", "var z = 3;", "var o1 = 1;", "var o2 = 2;", "var o3 = 3;", "var o4 = 4;", "var o5 = 5;", "var o6 = 6;",

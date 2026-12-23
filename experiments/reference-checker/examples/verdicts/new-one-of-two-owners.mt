@@ -1,4 +1,4 @@
-// Accepted: the arrow names the owner exactly. So the other one can be replaced.
+// Accepted: the result names the owner exactly. So the other one can be replaced.
 item Shelf = moving structure { slots: List<int>; count: int; };
 trusted item put<T>(shelf: *Shelf, thing: T): &T -> new shelf.*;
 item Two = moving structure { left: Shelf; right: Shelf; };

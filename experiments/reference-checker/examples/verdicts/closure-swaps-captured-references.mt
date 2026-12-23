@@ -1,5 +1,5 @@
 // Rejected: a closure cannot change where a captured reference points.
-item Pair = structure { f: *int; g: *int; };
+item Pair[f, g] = structure { f: *int -> f; g: *int -> g; };
 var a = 1;
 var b = 2;
 var pair = Pair { f = *a, g = *b };

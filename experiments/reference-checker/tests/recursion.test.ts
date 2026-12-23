@@ -34,7 +34,7 @@ const build = [
 ];
 
 describe("recursion", () => {
-    it("accepts the result when checking a recursive function with a new arrow and a base case", () => {
+    it("accepts the result when checking a recursive function with a `new` result and a base case", () => {
         const result = checkExplicit([...build, "val pool = Arena { used = 0 };", "val point = build(*pool);", "val x = point.*.x;", "free(pool);"]);
 
         expect(result).toEqual({ accepted: true });

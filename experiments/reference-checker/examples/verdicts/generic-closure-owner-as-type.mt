@@ -1,5 +1,5 @@
 // Rejected: `T` is a closure that owns a box, and the result points into that box.
-item pass<T>(^given: T): T -> given.* = { return given; };
+item pass<T>(^given: T): T = { return given; };
 var x = 1;
 var seen = *x;
 {

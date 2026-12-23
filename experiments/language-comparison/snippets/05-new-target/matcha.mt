@@ -1,4 +1,4 @@
-item View = structure { target: *int; };
+item View[place] = structure { target: *int -> place; };
 
 var a = 1;
 var b = 2;

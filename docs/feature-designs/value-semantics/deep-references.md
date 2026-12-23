@@ -1,18 +1,19 @@
-# Open question: references deep inside a structure
+# References deep inside a structure
 
-Date: 2026-12-23. Status: solved for changes behind write references, see "The decision". The rest of the document is the way there.
+Date: 2026-12-23. Status: decided. Candidate C, with concrete places in results. The rest of the document is the way there.
 
 ## The decision (2026-12-23)
 
-The rule is in section 6 of `path-model.md`. It needs no new notation.
+The rule is in section 6 of `path-model.md`.
 
-1. **An arrow without a field covers everything that the function can change behind the parameter.** The type decides which references it can mean. This is candidate A below.
-2. **An arrow with a field covers this field of every value of the same type.** So `annotate(node: &Node { type -> known.* }, …)` holds for each node of the tree. This idea came up while testing A. It solves the main weakness of A: with several fields of the same type, the plain arrow means all of them.
+1. **Types that hold references declare names for their places:** `item Node[names, comments] = structure { name: *int -> names; … }`.
+2. **Functions use the same names:** `item rename[names, comments](node: &Node[names, comments], text: *int -> names)`. A name holds at any depth, so a recursive function needs nothing special.
+3. **Results can also use a path,** such as `&int -> stock.*.count`. Rust cannot say that.
+4. Inside a function, a place is not a fixed part of the type. The checker follows it from line to line.
 
-No old example got a worse verdict. Two things stay open:
+The question that decided it was the test under candidate C: after `set(&house, *x)`, the place must grow from `y` to "`x` or `y`". It does. The checker already kept a set of places for each reference, so a name needed no new idea.
 
-1. **A structure that is passed by value** and holds a write reference, such as `^house: House`, cannot have arrows. Pass `&House` instead.
-2. **An old target stays possible.** After `set(&house, *x)`, the caller still counts on the old target of `data`, because the function may store on some paths only. This holds for all arrows.
+An earlier decision of the same day was candidate A, with arrows that cover everything behind a parameter. It worked in the checker, but signatures for data with many references became long and hard to read.
 
 ## The problem
 
@@ -41,7 +42,7 @@ room.*.data = *x;
 
 ## The candidates
 
-Only A is tested in the prototype.
+The examples in this section use the notation of that time.
 
 ### A. A plain arrow covers everything behind it
 
@@ -105,9 +106,9 @@ The programs are in `experiments/reference-checker/examples/programs/`. They hav
 | Recursive function that sets the type of each node, the nodes own their children | accepted |
 | The same function, but the nodes refer to each other, as in an arena | accepted since the decision above. Before, no signature helped (point 4) |
 
-1. **A signature cannot say "points nowhere".** `parseNumber` returns a `Json` without any text. The type can hold a reference, so an arrow is required, and it must name something.
-2. **An arrow on a `*Arena` parameter was not allowed.** So no function could make a node that keeps a reference to the source text. This is solved: a read reference to the owner of new places may have arrows, see section 12 of `path-model.md`.
-3. **A signature cannot name what the elements of a list point to.** Only `-> scope.*.*` works, and it covers every reference in `scope`.
+1. **A signature cannot say "points nowhere".** `parseNumber` returns a `Json` without any text. The type can hold a reference, so the signature must still name a place.
+2. **A function could not make a node in an arena that keeps a reference to the source text.** This is solved: the brackets of the result say it, as in `*Expression[new arena.*, source] -> new arena.*`.
+3. **A signature could not name what the elements of a list point to.** This is solved: `Scope[nodes, source]` does.
 4. **Changing linked nodes in a recursive function** is the problem of this document. The decision above solves it.
 
 ## Settled on the way

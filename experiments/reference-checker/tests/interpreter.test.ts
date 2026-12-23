@@ -204,7 +204,7 @@ describe("interpreter", () => {
         });
 
         it("reports a shared write when a reference field of a copied structure is followed after its target was written", () => {
-            const lines = ["item Holder = structure { target: *int; spare: int; };", "var a = 1;", "val holder = Holder { target = *a, spare = 2 };", "val copy = holder;", "a = 3;", "val b = copy.target.*;"];
+            const lines = ["item Holder[place] = structure { target: *int -> place; spare: int; };", "var a = 1;", "val holder = Holder { target = *a, spare = 2 };", "val copy = holder;", "a = 3;", "val b = copy.target.*;"];
 
             const result = runLines(lines);
 
@@ -255,7 +255,7 @@ describe("interpreter", () => {
         });
 
         it("reports a use after free when a function returns a reference to its by-value parameter", () => {
-            const lines = [pointItem, "item expose(point: Point): *Point -> point.* = {", "    return *point;", "};", "var cursor = Point { x = 1, y = 2 };", "val r = expose(cursor);", "val b = r.*.x;"];
+            const lines = [pointItem, "item expose(point: Point): *Point = {", "    return *point;", "};", "var cursor = Point { x = 1, y = 2 };", "val r = expose(cursor);", "val b = r.*.x;"];
 
             const result = runLines(lines);
 
@@ -279,8 +279,8 @@ describe("interpreter", () => {
         ])("follows the stored reference when a function stores its read reference argument into a field behind a write reference parameter and the caller then writes $writtenPoint", ({ writtenPoint, expectedViolations, expectedValue }) => {
             const lines = [
                 pointItem,
-                "item Selection = structure { target: *Point; };",
-                "item select(^selection: &Selection { target -> point.* }, point: *Point): unit = {",
+                "item Selection[place] = structure { target: *Point -> place; };",
+                "item select[place](^selection: &Selection[place], point: *Point -> place): unit = {",
                 "    selection.*.target = point;",
                 "};",
                 "var first = Point { x = 1, y = 2 };",
@@ -770,7 +770,7 @@ describe("interpreter", () => {
     });
 
     describe("generics", () => {
-        const firstLines = ["item first<T: Copyable>(items: []T): T -> items[_].* = {", "    return items[0];", "};"];
+        const firstLines = ["item first<T: Copyable>(items: []T): T = {", "    return items[0];", "};"];
 
         it("returns the first int when calling a generic function with an int type argument", () => {
             const lines = [...firstLines, "var list = List(1, 2);", "val a = first(items(list));"];
@@ -826,7 +826,7 @@ describe("interpreter", () => {
             expect(summarize(result.violations)).toEqual([{ kind: "shared-write", line: 7 }]);
         });
 
-        const keepLines = ["item keep<T>(list: &List<T> -> value.*, ^value: T): unit = {", "    append(list.*, value);", "};"];
+        const keepLines = ["item keep<T>(list: &List<T>, ^value: T): unit = {", "    append(list.*, value);", "};"];
 
         it("reports no violations and keeps the box in the list when a generic function moves a box argument into a list", () => {
             const lines = [...keepLines, "var boxes = List(Box(1));", "val box = Box(2);", "keep(&boxes, ^box);", "val check = items(boxes);", "val kept = check[1].*;"];
@@ -1545,7 +1545,7 @@ describe("interpreter", () => {
     });
 
     describe("recursive structures", () => {
-        const chainTypes = ["item Node = structure { value: int; next: Link; };", "item Link = union { End: int, Next: *Node };"];
+        const chainTypes = ["item Node[place] = structure { value: int; next: Link[place]; };", "item Link[place] = union { End: int, Next: *Node[place] -> place };"];
 
         const treeTypes = ["item Tree = moving union { Leaf: int, Branch: Box<Fork> };", "item Fork = moving structure { left: Tree; right: Tree; };"];
 

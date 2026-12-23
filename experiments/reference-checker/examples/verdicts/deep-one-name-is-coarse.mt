@@ -1,8 +1,8 @@
-// Strict: without a field, the arrow covers each text of a node. So `comment` may point into `fresh` too.
+// Strict: the signature uses one name for each text of a node. So `comment` may point into `fresh` too.
 item Byte = structure { code: int; };
-item Node = moving structure { name: []Byte; comment: []Byte; path: []Byte; next: Next; };
-item Next = moving union { End: int, More: &Node };
-item rename(node: &Node -> text[_], text: []Byte): unit = {
+item Node[name, comment, path, more] = moving structure { name: []Byte -> name; comment: []Byte -> comment; path: []Byte -> path; next: Next[name, comment, path, more]; };
+item Next[name, comment, path, more] = moving union { End: int, More: &Node[name, comment, path, more] -> more };
+item rename[name, more](node: &Node[name, name, name, more], text: []Byte -> name): unit = {
     node.*.name = text;
     match &node.*.next { End(e) => { } More(m) => { rename(&m.*.*, text); } }
 };

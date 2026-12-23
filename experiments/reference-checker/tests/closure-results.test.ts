@@ -22,8 +22,8 @@ function countViolations(lines: string[]): number {
 }
 
 const plainPass = ["item pass(^value: (int) => int): (int) => int -> value.* = {", "    return value;", "};"];
-const genericPass = ["item pass<T>(^value: T): T -> value.* = {", "    return value;", "};"];
-const genericKeep = ["item keep<T>(list: &List<T> -> kept.*, ^kept: T): unit = {", "    append(list.*, kept);", "};"];
+const genericPass = ["item pass<T>(^value: T): T = {", "    return value;", "};"];
+const genericKeep = ["item keep<T>(list: &List<T>, ^kept: T): unit = {", "    append(list.*, kept);", "};"];
 const reader = ["var sum = 0;", "var reader = (m: int) => sum + m;"];
 const writer = ["var sum = 0;", "var writer = (m: int) => {", "    sum = sum + m;", "};"];
 
@@ -31,7 +31,7 @@ describe("closures that a call gives back (R56)", () => {
     it("rejects with the type rule when checking a function that returns a closure without an arrow", () => {
         const result = checkSource(["item pass(^value: (int) => int): (int) => int = {", "    return value;", "};", ...reader, "var g = pass(^reader);", "sum = 5;", "val y = g(1);"]);
 
-        expectRejection(result, "types", 1, /R21: the result of 'pass' holds a reference without an arrow/);
+        expectRejection(result, "types", 1, /R21: the result of 'pass' holds the reference \(int\) => int without an arrow/);
     });
 
     it("rejects with L2 when checking a write to a place that a reading closure captured while its copy from a plain function is still called", () => {
@@ -103,10 +103,10 @@ describe("closures that a generic call gives back (R56, R36)", () => {
     });
 });
 
-describe("closures that a call stores through an arrow (R56, R22)", () => {
-    const plainKeep = ["item keep(list: &List<(int) => int> -> value.*, ^value: (int) => int): unit = {", "    append(list.*, value);", "};"];
+describe("closures that a call stores (R56, R22)", () => {
+    const plainKeep = ["item keep[listTarget](list: &List<(int) => int -> listTarget>, ^value: (int) => int -> listTarget): unit = {", "    append(list.*, value);", "};"];
 
-    it("rejects with L6 when checking a function that stores its closure parameter into a list parameter without an arrow", () => {
+    it("rejects with L6 when checking a function that stores its closure parameter into a list parameter that has no name in common with it", () => {
         const result = checkSource(["item keep(list: &List<(int) => int>, ^value: (int) => int): unit = {", "    append(list.*, value);", "};", "var fs = List((k: int) => k);", "var plain = (m: int) => m;", "keep(&fs, ^plain);"]);
 
         expectRejection(result, "L6 honest signature", 3, /may point into 'value\.\?'/);
@@ -144,8 +144,8 @@ describe("closures that a call stores through an arrow (R56, R22)", () => {
 });
 
 describe("references that a call of a closure parameter gives (R56, R24)", () => {
-    const program = (arrow: string): string[] => [
-        `item stash(slot: &*int${arrow}, ^f: () => **int): unit = {`,
+    const program = (signature: string): string[] => [
+        `item stash${signature}: unit = {`,
         "    val r = f();",
         "    slot.* = r.*;",
         "};",
@@ -159,14 +159,14 @@ describe("references that a call of a closure parameter gives (R56, R24)", () =>
         "val v = home.*;",
     ];
 
-    it("rejects with L6 when checking a store of a reference through the result of a closure parameter without an arrow", () => {
-        const result = checkSource(program(""));
+    it("rejects with L6 when checking a store of a reference through the result of a closure parameter that has no name in common with the slot", () => {
+        const result = checkSource(program("(slot: &*int, ^f: () => **int)"));
 
         expectRejection(result, "L6 honest signature", 4, /may point into 'f\.\?'/);
     });
 
     it("rejects with L2 when checking a write to a place that a closure reaches through its captures after a call stored a reference from it", () => {
-        const lines = program(" -> f.*");
+        const lines = program("[place](slot: &(*int -> place), ^f: () => **int -> place)");
 
         const result = checkSource(lines);
 

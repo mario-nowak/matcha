@@ -1,9 +1,9 @@
-// Accepted. Each node owns its children, so the whole tree is one value and one arrow covers it.
+// Accepted. Each node owns its children, so the whole tree is one value and one name covers all types in it.
 item Type = structure { id: int; };
-item Node = moving structure { type: *Type; form: Form; };
-item Form = moving union { Leaf: int, Add: Box<Pair> };
-item Pair = moving structure { left: Node; right: Node; };
-item annotate(node: &Node -> known.*, known: *Type): unit = {
+item Node[types] = moving structure { type: *Type -> types; form: Form[types]; };
+item Form[types] = moving union { Leaf: int, Add: Box<Pair[types]> };
+item Pair[types] = moving structure { left: Node[types]; right: Node[types]; };
+item annotate[types](node: &Node[types], known: *Type -> types): unit = {
     node.*.type = known;
     match &node.*.form {
         Leaf(leaf) => { }

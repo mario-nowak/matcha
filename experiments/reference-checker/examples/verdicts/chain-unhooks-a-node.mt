@@ -1,6 +1,6 @@
-// Rejected: the function unhooks a node, and its signature does not say so.
-item Node = structure { data: *int; next: Link; };
-item Link = union { End: int, Next: *Node };
+// Rejected: the function unhooks a node. All nodes have the same place, so the caller knows that `one` may point at `three`.
+item Node[data, next] = structure { data: *int -> data; next: Link[data, next]; };
+item Link[data, next] = union { End: int, Next: *Node[data, next] -> next };
 item skip(first: &Node): unit = {
     match first.*.next {
         End(stop) => { }

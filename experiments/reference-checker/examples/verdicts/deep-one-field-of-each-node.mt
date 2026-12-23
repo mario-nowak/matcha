@@ -1,8 +1,8 @@
 // Accepted: only the names changed, and `comment` still points into `source`.
 item Byte = structure { code: int; };
-item Node = moving structure { name: []Byte; comment: []Byte; path: []Byte; next: Next; };
-item Next = moving union { End: int, More: &Node };
-item rename(node: &Node { name -> text[_] }, text: []Byte): unit = {
+item Node[name, comment, path, more] = moving structure { name: []Byte -> name; comment: []Byte -> comment; path: []Byte -> path; next: Next[name, comment, path, more]; };
+item Next[name, comment, path, more] = moving union { End: int, More: &Node[name, comment, path, more] -> more };
+item rename[name, comment, path, more](node: &Node[name, comment, path, more], text: []Byte -> name): unit = {
     node.*.name = text;
     match &node.*.next { End(e) => { } More(m) => { rename(&m.*.*, text); } }
 };

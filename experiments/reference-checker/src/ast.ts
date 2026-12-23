@@ -1,18 +1,24 @@
 export type Access = "read" | "write";
 
+// A place that a signature or a type names. It is a name that the function or the type declares, such as `source`, or in a
+// result also a path from a parameter, such as `stock.*.count`. `fresh`: `new arena.*`, a new hidden place of the owner.
+export type NamedPlace = { path: string; fresh: boolean };
+
+// `places` on a reference, a slice or a closure says where it points: `*int -> source`. Several places mean any of them.
+// `places` on a structure fill in the names that the structure declares: `View[source]`. Only declarations have `places`.
 // `Box<T>` owns one value on the heap. `b.*` is that value. A box moves, and its value is freed with it.
 export type Type =
     | { kind: "int" }
     | { kind: "unit" }
-    | { kind: "reference"; access: Access; target: Type }
-    | { kind: "structure"; name: string }
+    | { kind: "reference"; access: Access; target: Type; places?: NamedPlace[] }
+    | { kind: "structure"; name: string; places?: NamedPlace[] }
     | { kind: "box"; target: Type }
     // `List<T>` owns a growable buffer. `[]T` and `[&]T` are slices: references to the elements of a list.
     | { kind: "list"; element: Type }
-    | { kind: "slice"; access: Access; element: Type }
+    | { kind: "slice"; access: Access; element: Type; places?: NamedPlace[] }
     // A closure. `writes`: a call writes a capture, so it needs write access. `owns`: it owns moved values.
     // A written function type such as `(int) => unit` has neither. A parameter's sign says what it may do.
-    | { kind: "function"; parameters: Type[]; result: Type; writes: boolean; owns: boolean }
+    | { kind: "function"; parameters: Type[]; result: Type; writes: boolean; owns: boolean; places?: NamedPlace[] }
     // A type parameter of a generic function. Without `Copyable`, a value of it may only be moved.
     | { kind: "parameter"; name: string; copyable: boolean }
     // A resource: `open()` creates one, and `close(name)` must consume it on every path.
@@ -86,11 +92,7 @@ export type Statement =
 
 export type MatchArm = { caseName: string; binding: string; body: Statement[]; line: number; endLine: number };
 
-// An arrow says where a reference may point after the function: `-> point.*.x`. `field` limits it to one field.
-// `-> new owner.*` says that the result points at a new hidden place of the owner, which no other reference reaches.
-export type Arrow = { field: string | null; path: string; fresh: boolean };
-
-export type Parameter = { name: string; owned: boolean; type: Type; arrows: Arrow[] };
+export type Parameter = { name: string; owned: boolean; type: Type };
 
 export type TypeParameter = { name: string; copyable: boolean };
 
@@ -99,9 +101,10 @@ export type FunctionDeclaration = {
     // `trusted item create<T>(owner: *Arena, value: T): *T -> new owner.*;` has no written body. The parser adds one for the interpreter.
     trusted: boolean;
     typeParameters: TypeParameter[];
+    // The names in `[source]`. References with the same name point into the same places.
+    places: string[];
     parameters: Parameter[];
     resultType: Type;
-    resultArrows: Arrow[];
     body: Statement[];
     // The final `return`, if the function returns a value.
     result: Expression | null;
@@ -114,7 +117,8 @@ export type FunctionDeclaration = {
 
 // A `moving structure` must not be copied: an assignment moves it.
 // A `union` has one field for each case, and only one case is active. Its type is a `structure` type with its name.
-export type StructureDeclaration = { name: string; moving: boolean; union: boolean; fields: { name: string; type: Type }[]; line: number };
+// `places`: `structure View[source]` has a name for each group of references in it that may point into the same places.
+export type StructureDeclaration = { name: string; places: string[]; moving: boolean; union: boolean; fields: { name: string; type: Type }[]; line: number };
 
 // `explicitFrees`: the program starts with `explicit frees;`, so memory must be freed with `free` on every path.
 export type Program = { explicitFrees: boolean; structures: StructureDeclaration[]; functions: FunctionDeclaration[]; body: Statement[] };
@@ -180,6 +184,35 @@ export function formatType(type: Type): string {
     }
 
     return (type.access === "read" ? "*" : "&") + formatType(type.target);
+}
+
+const formatPlaces = (places: NamedPlace[]): string => places.map(({ path, fresh }) => `${fresh ? "new " : ""}${path}`).join(", ");
+
+// The type as a declaration writes it, with the places that it names.
+export function formatDeclaredType(type: Type): string {
+    const formatInner = (inner: Type): string => {
+        const text = formatDeclaredType(inner);
+
+        // `*(*int -> near) -> far`: the last arrow belongs to the outer reference.
+        return (inner.kind === "reference" || inner.kind === "slice" || inner.kind === "function") && inner.places ? `(${text})` : text;
+    };
+    const arrow = type.kind !== "structure" && "places" in type && type.places ? ` -> ${formatPlaces(type.places)}` : "";
+    switch (type.kind) {
+        case "reference":
+            return `${type.access === "read" ? "*" : "&"}${formatInner(type.target)}${arrow}`;
+        case "slice":
+            return `[${type.access === "write" ? "&" : ""}]${formatInner(type.element)}${arrow}`;
+        case "function":
+            return `${formatType(type)}${arrow}`;
+        case "box":
+            return `Box<${formatDeclaredType(type.target)}>`;
+        case "list":
+            return `List<${formatDeclaredType(type.element)}>`;
+        case "structure":
+            return `${type.name}${type.places ? `[${formatPlaces(type.places)}]` : ""}`;
+        default:
+            return formatType(type);
+    }
 }
 
 export function getRootName(place: Place): string {

@@ -1,6 +1,6 @@
 // Rejected: `walk` changes the room behind `a.near` before it moves `a` away.
-item Room = moving structure { data: *int; };
-item House = moving structure { near: &Room; mine: *int; };
+item Room[place] = moving structure { data: *int -> place; };
+item House[rooms, data, mine] = moving structure { near: &Room[data] -> rooms; mine: *int -> mine; };
 item walk(^a: House): unit = { a.near.*.data = a.mine; val gone = a; };
 var x = 1; var y = 2;
 var c2 = Room { data = *y };

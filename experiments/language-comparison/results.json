@@ -41,6 +41,10 @@
       "message": "error[E0506]: cannot assign to `depot.total` because it is borrowed",
       "line": 10,
       "errorCount": 1
+    },
+    "rust-fixed.rs": {
+      "accepted": true,
+      "output": "3 5"
     }
   },
   "04-lending-on": {
@@ -72,6 +76,10 @@
       "message": "error[E0506]: cannot assign to `a` because it is borrowed",
       "line": 9,
       "errorCount": 1
+    },
+    "rust-fixed.rs": {
+      "accepted": true,
+      "output": "1 2 5"
     }
   },
   "06-one-of-two": {
@@ -242,6 +250,10 @@
       "message": "error[E0506]: cannot assign to `pair.left` because it is borrowed",
       "line": 18,
       "errorCount": 1
+    },
+    "rust-fixed.rs": {
+      "accepted": true,
+      "output": "1 1"
     }
   },
   "16-an-error-in-the-middle": {

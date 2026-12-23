@@ -12,8 +12,8 @@ const prelude = [
     "item pokeThrough(outer: &&Stock): unit = { outer.*.*.count = 9; };",
     "item pass(given: &int): &int -> given.* = { return &given.*; };",
     "item Bag = moving structure { values: List<int>; count: int; };",
-    "item Shape = union { Circle: int, Spot: *int };",
-    "item Figure = structure { shape: Shape; count: int; };",
+    "item Shape[place] = union { Circle: int, Spot: *int -> place };",
+    "item Figure[place] = structure { shape: Shape[place]; count: int; };",
 ];
 
 function checkSource(lines: string[]): Verdict {

@@ -1,5 +1,5 @@
 // Rejected: the result points at `b` through `slot`, and the signature does not name that way.
-item hand(slot: &&int -> b.*, b: &int): *int -> b.* = {
+item hand[slotTarget](slot: &(&int -> slotTarget), b: &int -> slotTarget): *int -> b.* = {
     slot.* = b;
     return *slot.*.*;
 };

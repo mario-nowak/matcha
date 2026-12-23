@@ -1,5 +1,5 @@
 // Rejected: the signature names both ways, so the caller sees the conflict.
-item hand(slot: &&int -> b.*, b: &int): *int -> b.*, slot.*.* = {
+item hand[slotTarget](slot: &(&int -> slotTarget), b: &int -> slotTarget): *int -> b.*, slot.*.* = {
     slot.* = b;
     return *slot.*.*;
 };

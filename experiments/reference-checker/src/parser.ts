@@ -1,4 +1,4 @@
-import { isSameType, type Argument, type Arrow, type Expression, type FunctionDeclaration, type MatchArm, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type, type TypeParameter } from "./ast.ts";
+import { isSameType, type Argument, type Expression, type FunctionDeclaration, type MatchArm, type NamedPlace, type Parameter, type Place, type Program, type Statement, type StructureDeclaration, type Type, type TypeParameter } from "./ast.ts";
 
 type Token = { text: string; kind: "identifier" | "number" | "symbol" | "end"; line: number };
 
@@ -53,16 +53,16 @@ type StructureLiteral = Extract<Expression, { kind: "structure" }>;
 export const hiddenField = "^hidden";
 
 // The owner of the new places that a trusted function makes: `arena` in `-> new arena.*`.
-function findOwner(parameters: Parameter[], arrows: Arrow[]): { parameter: string; type: string } | null {
-    const [arrow] = arrows;
-    const parameter = parameters.find(({ name }) => arrow?.path === `${name}.*`);
+function findOwner(parameters: Parameter[], resultType: Type): { parameter: string; type: string } | null {
+    const places = resultType.kind === "reference" ? (resultType.places ?? []) : [];
+    const parameter = parameters.find(({ name }) => places[0]?.path === `${name}.*`);
 
-    return arrows.length === 1 && arrow?.fresh && arrow.field === null && parameter?.type.kind === "reference" && parameter.type.target.kind === "structure" ? { parameter: parameter.name, type: parameter.type.target.name } : null;
+    return places.length === 1 && places[0]?.fresh && parameter?.type.kind === "reference" && parameter.type.target.kind === "structure" ? { parameter: parameter.name, type: parameter.type.target.name } : null;
 }
 
 // The body of a trusted function, for the interpreter: it puts the value into a new hidden place of the owner.
-function createTrustedResult(name: string, parameters: Parameter[], resultType: Type, arrows: Arrow[], id: number, line: number): Expression {
-    const owner = findOwner(parameters, arrows);
+function createTrustedResult(name: string, parameters: Parameter[], resultType: Type, id: number, line: number): Expression {
+    const owner = findOwner(parameters, resultType);
     const value = parameters.find((parameter) => parameter.name !== owner?.parameter);
     if (!owner || !value || parameters.length !== 2 || resultType.kind !== "reference" || !isSameType(resultType.target, value.type)) {
         throw new Error(`line ${line}: a trusted function such as '${name}' needs the form 'trusted item ${name}<T>(owner: *Owner, value: T): *T -> new owner.*;'`);
@@ -79,7 +79,7 @@ function createTrustedResult(name: string, parameters: Parameter[], resultType: 
 
 // Gives each structure the hidden field if a trusted function makes new places in it.
 function addHiddenPlaces(functions: FunctionDeclaration[], structures: StructureDeclaration[], literals: StructureLiteral[]): void {
-    const owners = new Set(functions.filter(({ trusted }) => trusted).map(({ parameters, resultArrows }) => findOwner(parameters, resultArrows)?.type));
+    const owners = new Set(functions.filter(({ trusted }) => trusted).map(({ parameters, resultType }) => findOwner(parameters, resultType)?.type));
     structures.filter(({ name, union }) => owners.has(name) && !union).forEach(({ fields }) => fields.push({ name: hiddenField, type: { kind: "hidden" } }));
     literals.filter(({ typeName }) => owners.has(typeName)).forEach(({ fields }) => fields.push({ name: hiddenField, value: { kind: "hidden" } }));
 }
@@ -509,7 +509,65 @@ export function parseProgram(source: string): Program {
         return { kind: token.text === "free" ? "free" : "close", name, line: token.line };
     };
 
+    // `[names, comments]` after the name of a type or a function.
+    const parsePlaceNames = (): string[] => {
+        const names: string[] = [];
+        if (isSymbol("[")) {
+            next();
+            do {
+                names.push(expectIdentifier().text);
+            } while (isSymbol(",") && next());
+            expectSymbol("]");
+        }
+
+        return names;
+    };
+
+    // A type with the places that it names: `*int -> source` or `&View[source]`. The arrow belongs to the outer reference.
+    // `isResult`: only the arrow of a result can name several places, because a comma ends a parameter and a union case.
+    const parseDeclaredType = (isResult = false): Type => {
+        const type = parseType();
+        if (!isSymbol("->")) {
+            return type;
+        }
+        const arrow = next();
+        if (type.kind !== "reference" && type.kind !== "slice" && type.kind !== "function") {
+            throw new Error(`line ${arrow.line}: only a reference can have an arrow`);
+        }
+        if (type.places) {
+            throw new Error(`line ${arrow.line}: the reference already has an arrow`);
+        }
+        const places = [parseNamedPlace()];
+        while (isResult && isSymbol(",")) {
+            next();
+            places.push(parseNamedPlace());
+        }
+
+        return { ...type, places };
+    };
+
+    // Whether the `(` at the current position starts a group such as `(*int -> near)`, and not a closure type.
+    const isGroupedType = (): boolean => {
+        let depth = 0;
+        for (let index = position; index < tokens.length; index += 1) {
+            const { kind, text } = tokens[index] as Token;
+            depth += kind !== "symbol" ? 0 : text === "(" ? 1 : text === ")" ? -1 : 0;
+            if (depth === 0) {
+                return tokens[index + 1]?.text !== "=>";
+            }
+        }
+
+        return false;
+    };
+
     const parseType = (): Type => {
+        if (isSymbol("(") && isGroupedType()) {
+            next();
+            const inner = parseDeclaredType();
+            expectSymbol(")");
+
+            return inner;
+        }
         if (isSymbol("*") || isSymbol("&")) {
             const access = next().text === "*" ? "read" : "write";
 
@@ -550,18 +608,29 @@ export function parseProgram(source: string): Program {
         }
         if (name === "Box" || name === "List") {
             expectSymbol("<");
-            const target = parseType();
+            const target = parseDeclaredType();
             expectSymbol(">");
 
             return name === "Box" ? { kind: "box", target } : { kind: "list", element: target };
         }
 
-        return { kind: "structure", name };
+        if (!isSymbol("[")) {
+            return { kind: "structure", name };
+        }
+        next();
+        const places: NamedPlace[] = [];
+        do {
+            places.push(parseNamedPlace());
+        } while (isSymbol(",") && next());
+        expectSymbol("]");
+
+        return { kind: "structure", name, places };
     };
 
     const parseStructureDeclaration = (): StructureDeclaration => {
         const start = next();
         const name = expectIdentifier().text;
+        const places = parsePlaceNames();
         expectSymbol("=");
         const moving = isKeyword("moving");
         if (moving) {
@@ -577,7 +646,7 @@ export function parseProgram(source: string): Program {
         while (!isSymbol("}")) {
             const fieldName = expectIdentifier().text;
             expectSymbol(":");
-            fields.push({ name: fieldName, type: parseType() });
+            fields.push({ name: fieldName, type: parseDeclaredType() });
             if (union) {
                 if (!isSymbol("}")) {
                     expectSymbol(",");
@@ -589,7 +658,7 @@ export function parseProgram(source: string): Program {
         expectSymbol("}");
         expectSymbol(";");
 
-        return { name, moving, union, fields, line: start.line };
+        return { name, places, moving, union, fields, line: start.line };
     };
 
     const formatPathOf = (place: Place): string => {
@@ -601,45 +670,19 @@ export function parseProgram(source: string): Program {
             case "field":
                 return `${formatPathOf(place.of)}.${place.field}`;
             case "index":
-                // In an arrow, `items[_]` follows the slice to its elements, like `.*` follows a reference.
+                // In a named place, `items[_]` follows the slice to its elements, like `.*` follows a reference.
                 return `${formatPathOf(place.of)}.*`;
         }
     };
 
-    // `new path` or `path`.
-    const parseArrowTarget = (field: string | null): Arrow => {
+    // `source`, `stock.*.count` or `new arena.*`.
+    const parseNamedPlace = (): NamedPlace => {
         const fresh = isKeyword("new") && peekAfter().kind === "identifier";
         if (fresh) {
             next();
         }
 
-        return { field, path: formatPathOf(parsePlace()), fresh };
-    };
-
-    // `-> path, path` or `{ field -> path, field -> path }`.
-    const parseArrows = (): Arrow[] => {
-        const arrows: Arrow[] = [];
-        if (isSymbol("->")) {
-            next();
-            arrows.push(parseArrowTarget(null));
-            while (isSymbol(",") && peekAfter().kind === "identifier" && !(tokens[position + 2]?.kind === "symbol" && tokens[position + 2]?.text === ":")) {
-                next();
-                arrows.push(parseArrowTarget(null));
-            }
-        } else if (isSymbol("{")) {
-            next();
-            while (!isSymbol("}")) {
-                const field = expectIdentifier().text;
-                expectSymbol("->");
-                arrows.push(parseArrowTarget(field));
-                if (!isSymbol("}")) {
-                    expectSymbol(",");
-                }
-            }
-            expectSymbol("}");
-        }
-
-        return arrows;
+        return { path: formatPathOf(parsePlace()), fresh };
     };
 
     const parseFunctionDeclaration = (start: Token, name: string, trusted: boolean): FunctionDeclaration => {
@@ -664,6 +707,7 @@ export function parseProgram(source: string): Program {
             }
             expectSymbol(">");
         }
+        const places = parsePlaceNames();
         expectSymbol("(");
         const parameters: Parameter[] = [];
         while (!isSymbol(")")) {
@@ -673,16 +717,14 @@ export function parseProgram(source: string): Program {
             }
             const parameterName = expectIdentifier().text;
             expectSymbol(":");
-            const type = parseType();
-            parameters.push({ name: parameterName, owned, type, arrows: parseArrows() });
+            parameters.push({ name: parameterName, owned, type: parseDeclaredType() });
             if (!isSymbol(")")) {
                 expectSymbol(",");
             }
         }
         expectSymbol(")");
         expectSymbol(":");
-        const resultType = parseType();
-        const resultArrows = parseArrows();
+        const resultType = parseDeclaredType(true);
         const fallible = isSymbol("!");
         if (fallible) {
             next();
@@ -690,9 +732,9 @@ export function parseProgram(source: string): Program {
         if (trusted) {
             const end = expectSymbol(";");
             siteCount += 1;
-            const result = createTrustedResult(name, parameters, resultType, resultArrows, siteCount, start.line);
+            const result = createTrustedResult(name, parameters, resultType, siteCount, start.line);
 
-            return { name, trusted, typeParameters, parameters, resultType, resultArrows, body: [], result, fallible, line: start.line, resultLine: start.line, endLine: end.line };
+            return { name, trusted, typeParameters, places, parameters, resultType, body: [], result, fallible, line: start.line, resultLine: start.line, endLine: end.line };
         }
         expectSymbol("=");
         expectSymbol("{");
@@ -703,7 +745,14 @@ export function parseProgram(source: string): Program {
         const end = expectSymbol("}");
         expectSymbol(";");
 
-        return { name, trusted, typeParameters, parameters, resultType, resultArrows, body, result, fallible, line: start.line, resultLine, endLine: end.line };
+        return { name, trusted, typeParameters, places, parameters, resultType, body, result, fallible, line: start.line, resultLine, endLine: end.line };
+    };
+
+    // `item name(`, `item name<` or `item name[places](`. A type has a `=` there.
+    const isFunctionStart = (): boolean => {
+        const afterName = tokens[position + 2]?.text === "[" ? tokens.findIndex(({ text }, index) => index > position && text === "]") + 1 : position + 2;
+
+        return tokens[afterName]?.text === "(" || tokens[afterName]?.text === "<";
     };
 
     const structures: StructureDeclaration[] = [];
@@ -716,7 +765,7 @@ export function parseProgram(source: string): Program {
         expectSymbol(";");
     }
     while (peek().kind !== "end") {
-        if (isKeyword("item") && (tokens[position + 2]?.text === "(" || tokens[position + 2]?.text === "<")) {
+        if (isKeyword("item") && isFunctionStart()) {
             const start = next();
             functions.push(parseFunctionDeclaration(start, expectIdentifier().text, false));
         } else if (peek().text === "trusted" && tokens[position + 1]?.text === "item") {

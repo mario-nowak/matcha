@@ -4,11 +4,11 @@ import { parseProgram } from "../src/parser.ts";
 
 const prelude = [
     "item Point = structure { x: int; y: int; };",
-    "item Pair = structure { start: *Point; end: *Point; };",
-    "item first<T: Copyable>(items: []T): T -> items[_].* = {",
+    "item Pair[start, end] = structure { start: *Point -> start; end: *Point -> end; };",
+    "item first<T: Copyable>(items: []T): T = {",
     "    return items[0];",
     "};",
-    "item keep<T>(list: &List<T> -> value.*, ^value: T): unit = {",
+    "item keep<T>(list: &List<T>, ^value: T): unit = {",
     "    append(list.*, value);",
     "};",
 ];
@@ -47,7 +47,7 @@ describe("generics", () => {
     });
 
     it("rejects with L5 when checking a generic body that copies a value of a type parameter without Copyable", () => {
-        const result = checkProgram(parseProgram(["item firstAny<T>(items: []T): T -> items[_].* = {", "    return items[0];", "};"].join("\n")));
+        const result = checkProgram(parseProgram(["item firstAny<T>(items: []T): T = {", "    return items[0];", "};"].join("\n")));
 
         expect(result).toMatchObject({ accepted: false, law: "L5 one owner" });
     });
@@ -58,10 +58,10 @@ describe("generics", () => {
         expect(result).toMatchObject({ accepted: false, law: "types" });
     });
 
-    it("rejects with the type rule R21 when checking a generic result without an arrow", () => {
+    it("accepts a result of a type parameter without an arrow, because the value brings its places along", () => {
         const result = checkProgram(parseProgram(["item firstNoArrow<T: Copyable>(items: []T): T = {", "    return items[0];", "};"].join("\n")));
 
-        expect(result).toMatchObject({ accepted: false, law: "types" });
+        expect(result).toEqual({ accepted: true });
     });
 
     it("rejects with L2 when checking a write to the target that keep stored with a reference type", () => {

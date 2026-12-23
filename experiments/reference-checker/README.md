@@ -38,13 +38,13 @@ The language grew in slices. `FINDINGS.md` starts with a summary.
 1. Locals, `*`, `&`, blocks, and the lock rule
 2. Branches and loops
 3. Structures and fields, and the chain rule through fields
-4. Functions with arrows
+4. Functions with places in their signatures
 5. Heap values, moves, and `Box`
 6. Slices and lists, and `[_]`
 7. Closures
 8. Generics
 9. Explicit frees, files, `defer`, `drain` and `replace`
-10. Arenas and `new` arrows
+10. Arenas and `new` places
 11. Early exits, `fail`, `try` and `errdefer`
 12. Unions and `match`
 13. Recursion
@@ -144,7 +144,9 @@ The language is a small model of the draft, not real Matcha. `RULES.md` lists it
 | File | Content |
 |---|---|
 | `src/parser.ts`, `src/printer.ts`, `src/ast.ts` | The language |
-| `src/types.ts` | The type pass, including `Copyable` and arrow syntax |
+| `src/types.ts` | The type pass, including `Copyable` and the rules for arrows and brackets |
+| `src/signatures.ts` | What a signature says: which references share a name, and which places a name stands for |
+| `src/random-places.ts` | Random names for the types and signatures of generated programs |
 | `src/operations.ts` | Translates each function body into a graph of basic operations |
 | `src/paths.ts` | Paths to places, and the folds of recursive types |
 | `src/library.ts` | The arena, written in the language itself |

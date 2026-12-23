@@ -11,8 +11,7 @@ source ~/.nvm/nvm.sh >/dev/null
 cd $project
 nvm use >/dev/null
 node $here/extract.mjs "$spec" $out
-for f in $out/*.mt; do
-  echo "== ${f:t} $(head -1 $f)"
-  npm run -s check -- $f 2>&1 | grep -v '^interpreter: no violation$'
-done > $out/results.txt
+# Eight examples run at the same time. Each one writes its own file, so the order stays the same.
+print -l $out/*.mt | xargs -P 8 -n 1 sh -c '{ echo "== $(basename $0) $(head -1 $0)"; node scripts/check.ts $0 2>&1 | grep -v "^interpreter: no violation\$"; } > $0.result'
+cat $out/*.mt.result > $out/results.txt
 node $here/compare.mjs $out

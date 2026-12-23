@@ -1,7 +1,7 @@
 // Rejected: a function linked two cells. The second one ends with the arena too.
-item Num = structure { n: int; next: Next; };
-item Next = union { End: int, More: *Num };
-item build(cells: *Arena): *Num -> new cells.* = {
+item Num[place] = structure { n: int; next: Next[place]; };
+item Next[place] = union { End: int, More: *Num[place] -> place };
+item build(cells: *Arena): *Num[new cells.*] -> new cells.* = {
     val last = create(*cells.*, Num { n = 1, next = Next.End(0) });
     return create(*cells.*, Num { n = 2, next = Next.More(last) });
 };
@@ -14,6 +14,6 @@ var seen = *zero;
 }
 val v = seen.*.n;
 
-// The arena. It is ordinary code, and the checker only sees the `new` arrow.
+// The arena. It is ordinary code, and the checker only sees the `new` place.
 item Arena = moving structure { used: int; };
 trusted item create<T>(arena: *Arena, value: T): *T -> new arena.*;

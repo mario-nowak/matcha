@@ -8,10 +8,10 @@
 // It parses the body into a tree of nodes in the arena, reads the tree, and sends the total.
 //
 // The rules are the six rules in `log-export.explicit-frees.draft.mt`, plus:
-// 7. `create(self: *Arena, ^value: T): *T -> new self.*, value.*` moves a value into a new place in the arena
+// 7. `create(self: *Arena, ^value: T): *T -> new self.*` moves a value into a new place in the arena
 //    and returns a read reference to it. The result also points wherever the value's references point.
 //    The tree is built from the leaves up and never changes, so read references are enough.
-// 8. `copy(self: *Arena, items: []T): []T -> new self.*, items[_].*` copies a run of values into the arena.
+// 8. `copy(self: *Arena, items: []T): []T -> new self.*` copies a run of values into the arena.
 //
 // The tree has no parent pointers. A parent points at its children, and children are built first.
 
@@ -28,21 +28,21 @@ item OrderError = error {
 };
 
 // A plain union: each case holds a number or references, and owns nothing. So a node needs no free.
-item Node = union {
+item Node[nodes, source] = union {
     Number: int,
-    Text: text,
-    Array: []*Node,
-    Object: []Member,
+    Text: text -> source,
+    Array: [](*Node[nodes, source] -> nodes) -> nodes,
+    Object: []Member[nodes, source] -> nodes,
 };
 
-item Member = structure {
-    key: text;
-    value: *Node;
+item Member[nodes, source] = structure {
+    key: text -> source;
+    value: *Node[nodes, source] -> nodes;
 };
 
 // The parser reads the body. `input` points into it, and `position` is the next byte to read.
-item Parser = structure {
-    input: text;
+item Parser[source] = structure {
+    input: text -> source;
     position: int;
 };
 
@@ -81,7 +81,7 @@ item isEnd(parser: &Parser, closing: byte): boolean ! JsonError = {
 };
 
 // The text points into the body. Escapes are not supported.
-item parseText(parser: &Parser): text -> parser.*.input[_] ! JsonError = {
+item parseText[source](parser: &Parser[source]): text -> source ! JsonError = {
     try expect(&parser.*, '"');
     val start = parser.*.position;
     while try peek(*parser.*) != '"' {
@@ -102,7 +102,7 @@ item parseNumber(parser: &Parser): int ! JsonError = {
 };
 
 // The result is a node in the arena. Its texts point into the body.
-item parseValue(parser: &Parser, scratch: *Arena, allocator: Allocator): *Node -> new scratch.*, parser.*.input[_] ! JsonError || OutOfMemory = {
+item parseValue[source](parser: &Parser[source], scratch: *Arena, allocator: Allocator): *Node[new scratch.*, source] -> new scratch.* ! JsonError || OutOfMemory = {
     skipSpace(&parser.*);
     return match try peek(*parser.*) {
         '{' => try parseObject(&parser.*, scratch, allocator),
@@ -114,7 +114,7 @@ item parseValue(parser: &Parser, scratch: *Arena, allocator: Allocator): *Node -
 
 // The children are collected in a heap list first, because the arena cannot grow a run in place.
 // Then they are copied into the arena, and the heap list is freed.
-item parseArray(parser: &Parser, scratch: *Arena, allocator: Allocator): *Node -> new scratch.*, parser.*.input[_] ! JsonError || OutOfMemory = {
+item parseArray[source](parser: &Parser[source], scratch: *Arena, allocator: Allocator): *Node[new scratch.*, source] -> new scratch.* ! JsonError || OutOfMemory = {
     try expect(&parser.*, '[');
     var children = List<*Node>.empty(allocator);
     defer free(^children);
@@ -124,7 +124,7 @@ item parseArray(parser: &Parser, scratch: *Arena, allocator: Allocator): *Node -
     return try scratch.*.create(Node.Array(try scratch.*.copy(children.items())));
 };
 
-item parseObject(parser: &Parser, scratch: *Arena, allocator: Allocator): *Node -> new scratch.*, parser.*.input[_] ! JsonError || OutOfMemory = {
+item parseObject[source](parser: &Parser[source], scratch: *Arena, allocator: Allocator): *Node[new scratch.*, source] -> new scratch.* ! JsonError || OutOfMemory = {
     try expect(&parser.*, '{');
     var members = List<Member>.empty(allocator);
     defer free(^members);
@@ -139,7 +139,7 @@ item parseObject(parser: &Parser, scratch: *Arena, allocator: Allocator): *Node 
 
 // # Reading the order
 
-item findMember(node: *Node, key: text): *Node -> node.*.* ! OrderError = {
+item findMember[nodes, source](node: *Node[nodes, source], key: text): *Node[nodes, source] -> nodes ! OrderError = {
     val members = match node.* {
         .Object(members) => members,
         else => return .NotAnOrder,

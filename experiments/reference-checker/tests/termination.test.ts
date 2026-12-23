@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { intType } from "../src/ast.ts";
 import { checkProgram, type Verdict } from "../src/checker.ts";
 import { interpret } from "../src/interpreter.ts";
 import { parseProgram } from "../src/parser.ts";
-import { maxPathSegments, normalizeSegments } from "../src/types.ts";
 
 // The checker must always give a verdict. See "A checker that did not terminate" in FINDINGS.md. Each program here made
 // the fixpoint over states run forever: a value read through the result of a closure call took the closure's holders
@@ -60,14 +58,6 @@ describe("termination of the checker", () => {
             const count = countViolations(refilledReferences, [true, false]);
 
             expect(count).toBeGreaterThan(0);
-        });
-    });
-
-    describe("the limit on paths", () => {
-        it("throws an internal error when normalizing a path with more segments than the limit", () => {
-            const segments = Array.from({ length: maxPathSegments + 1 }, (_, index) => `field${index}`);
-
-            expect(() => normalizeSegments(intType, segments, new Map())).toThrow(/^internal: a path has more than/);
         });
     });
 });

@@ -1,7 +1,7 @@
 // Rejected: the result points at the third node, and the caller writes that node under its own name.
-item Cell = moving structure { data: *int; next: Rest; };
-item Rest = moving union { End: int, More: &Cell };
-item last(first: &Cell): &Cell -> first.*.* = {
+item Cell[data, more] = moving structure { data: *int -> data; next: Rest[data, more]; };
+item Rest[data, more] = moving union { End: int, More: &Cell[data, more] -> more };
+item last[data](first: &Cell[data, data]): &Cell -> data = {
     match &first.*.next {
         End(stop) => { }
         More(second) => {

@@ -1,37 +1,39 @@
-item Expression = structure { form: Form; line: int; };
-item Form = union {
+item Expression[nodes, source] = structure { form: Form[nodes, source]; line: int; };
+item Form[nodes, source] = union {
     Number: int,
-    Name: text,
-    Add: Pair,
-    Call: Call,
+    Name: text -> source,
+    Add: Pair[nodes, source],
+    Call: Call[nodes, source],
 };
-item Pair = structure { left: *Expression; right: *Expression; };
-item Call = structure { callee: text; argument: *Expression; };
+item Pair[nodes, source] = structure {
+    left: *Expression[nodes, source] -> nodes;
+    right: *Expression[nodes, source] -> nodes;
+};
+item Call[nodes, source] = structure { callee: text -> source; argument: *Expression[nodes, source] -> nodes; };
 item SyntaxError = error { Unexpected: int, OutOfMemory };
 
-item Parser = structure { source: text; position: int; line: int; };
+item Parser[source] = structure { input: text -> source; position: int; line: int; };
 
 item peek(self: *Parser): byte = match {
-    self.*.position < self.*.source.length => self.*.source.bytes()[self.*.position],
+    self.*.position < self.*.input.length => self.*.input.bytes()[self.*.position],
     else => 0,
 };
 
 item skip(self: &Parser): unit = { self.*.position += 1; };
 
-item takeWhile(self: &Parser, isPart: *(character: byte) => boolean): text -> self.*.source[_] = {
+item takeWhile[source](self: &Parser[source], isPart: *(character: byte) => boolean): text -> source = {
     val start = self.*.position;
     while isPart(self.*.peek()) { self.*.skip(); }
-    return self.*.source[start..self.*.position];
+    return self.*.input[start..self.*.position];
 };
 
-item takeName(self: &Parser): text -> self.*.source[_] ! SyntaxError = {
+item takeName[source](self: &Parser[source]): text -> source ! SyntaxError = {
     val name = self.*.takeWhile(*isLetter);
     if name.length == 0 { return .Unexpected(self.*.position); }
     return name;
 };
 
-// Every new node may keep a text from the source.
-item parseAtom(parser: &Parser, arena: *Arena): *Expression { Form.Name -> parser.*.source[_], Call.callee -> parser.*.source[_] } -> new arena.* ! SyntaxError = {
+item parseAtom[source](parser: &Parser[source], arena: *Arena): *Expression[new arena.*, source] -> new arena.* ! SyntaxError = {
     val line = parser.*.line;
     if isDigit(parser.*.peek()) {
         return try arena.*.create(Expression { form = Form.Number(try parser.*.takeWhile(*isDigit).toInt()), line = line });
@@ -46,7 +48,7 @@ item parseAtom(parser: &Parser, arena: *Arena): *Expression { Form.Name -> parse
     return try arena.*.create(Expression { form = Form.Call(.{ callee = name, argument = argument }), line = line });
 };
 
-item parseSum(parser: &Parser, arena: *Arena): *Expression { Form.Name -> parser.*.source[_], Call.callee -> parser.*.source[_] } -> new arena.* ! SyntaxError = {
+item parseSum[source](parser: &Parser[source], arena: *Arena): *Expression[new arena.*, source] -> new arena.* ! SyntaxError = {
     var sum = try parseAtom(&parser.*, arena);
     while parser.*.peek() == '+' {
         parser.*.skip();
@@ -57,7 +59,7 @@ item parseSum(parser: &Parser, arena: *Arena): *Expression { Form.Name -> parser
 };
 
 // Adds up two numbers. All other nodes stay as they are, so the result can be an old node or a new one.
-item simplify(expression: *Expression, arena: *Arena): *Expression { Pair.left -> expression.*.*, Pair.right -> expression.*.* } -> new arena.*, expression.* ! OutOfMemory = {
+item simplify[nodes, source](expression: *Expression[nodes, source] -> nodes, arena: *Arena -> nodes): *Expression[nodes, source] -> nodes ! OutOfMemory = {
     match expression.*.form {
         Add(pair) => {
             val left = try simplify(pair.*.left, arena);

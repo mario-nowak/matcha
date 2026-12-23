@@ -1,5 +1,5 @@
 // Rejected: after the swap, `one` points at `y`.
-item swap<T>(a: &T -> b.*.*, b: &T -> a.*.*, ^spare: T): T -> spare.*, a.*.*, b.*.* = {
+item swap<T>(a: &T, b: &T, ^spare: T): T = {
     val first = replace(&a.*, spare);
     val second = replace(&b.*, first);
     return replace(&a.*, second);

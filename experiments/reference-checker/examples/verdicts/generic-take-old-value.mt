@@ -1,5 +1,5 @@
 // Accepted: the old and the new value have different targets.
-item take<T>(slot: &T -> given.*, ^given: T): T -> slot.*.* = { return replace(&slot.*, given); };
+item take<T>(slot: &T, ^given: T): T = { return replace(&slot.*, given); };
 var x = 1;
 var y = 2;
 var w = &x;

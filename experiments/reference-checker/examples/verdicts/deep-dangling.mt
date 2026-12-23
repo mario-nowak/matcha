@@ -1,7 +1,7 @@
 // Rejected: the room still points to `inner` after its end.
-item Room = moving structure { data: *int; };
-item House = moving structure { room: &Room; };
-item set(house: &House -> value.*, value: *int): unit = { house.*.room.*.data = value; };
+item Room[place] = moving structure { data: *int -> place; };
+item House[room, roomInner] = moving structure { room: &Room[roomInner] -> room; };
+item set[room, roomInner](house: &House[room, roomInner], value: *int -> roomInner): unit = { house.*.room.*.data = value; };
 var x = 1; var y = 2;
 var room = Room { data = *y };
 var home = House { room = &room };

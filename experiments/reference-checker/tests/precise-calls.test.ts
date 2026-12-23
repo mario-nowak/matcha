@@ -4,21 +4,21 @@ import { parseProgram } from "../src/parser.ts";
 
 const prelude = [
     "item Stock = structure { count: int; total: int; };",
-    "item Shelf = moving structure { slot: &int; };",
+    "item Shelf[place] = moving structure { slot: &int -> place; };",
     "item reserve(stock: &Stock, amount: int): &int -> stock.*.count = {",
     "    stock.*.total = stock.*.total + amount;",
     "    return &stock.*.count;",
     "};",
-    "item stash(rack: &Shelf { slot -> source.*.total }, source: &Stock): unit = {",
+    "item stash[place](rack: &Shelf[place], source: &Stock -> place): unit = {",
     "    rack.*.slot = &source.*.total;",
     "};",
-    "item put(bin: &Shelf { slot -> value.* }, value: &int): unit = {",
+    "item put[place](bin: &Shelf[place], value: &int -> place): unit = {",
     "    bin.*.slot = value;",
     "};",
-    "item pass<T>(^passed: T): T -> passed.* = {",
+    "item pass<T>(^passed: T): T = {",
     "    return passed;",
     "};",
-    "item keep<T>(list: &List<T> -> kept.*, ^kept: T): unit = {",
+    "item keep<T>(list: &List<T>, ^kept: T): unit = {",
     "    append(list.*, kept);",
     "};",
     "item pair(first: &int, second: *int): unit = {",
@@ -197,10 +197,10 @@ describe("precise call results", () => {
         expectRejection(result, "L1 exclusive writer", 3);
     });
 
-    it("accepts a write through the reborrowed reference to another field when checking a call that stores a reference through a parameter arrow", () => {
+    it("rejects with L1 a write to another field when checking a call that stores a part, because a name covers the whole target", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "var spot = 0;", "var shelf = Shelf { slot = &spot };", "val keeper = &depot;", "stash(&shelf, &keeper.*);", "keeper.*.count = 5;", "shelf.slot.* = 2;"]);
 
-        expect(result).toEqual({ accepted: true });
+        expectRejection(result, "L1 exclusive writer", 6);
     });
 
     it("rejects with L1 when checking a write to the field that a stored reference points into while its holder is in use", () => {
@@ -209,7 +209,7 @@ describe("precise call results", () => {
         expectRejection(result, "L1 exclusive writer", 6);
     });
 
-    it("accepts a write to another field when checking a call that stores a moved write reference through a parameter arrow", () => {
+    it("accepts a write to another field when checking a call that stores a moved write reference behind a parameter", () => {
         const result = checkSource([
             "var depot = Stock { count = 1, total = 6 };",
             "var spot = 0;",
@@ -224,7 +224,7 @@ describe("precise call results", () => {
         expect(result).toEqual({ accepted: true });
     });
 
-    it("rejects with L1 when checking a write to the target of a moved write reference that a call stored through a parameter arrow", () => {
+    it("rejects with L1 when checking a write to the target of a moved write reference that a call stored behind a parameter", () => {
         const result = checkSource([
             "var depot = Stock { count = 1, total = 6 };",
             "var spot = 0;",
@@ -239,13 +239,13 @@ describe("precise call results", () => {
         expectRejection(result, "L1 exclusive writer", 7);
     });
 
-    it("rejects with L1 when checking a write through a reference whose reborrow a call stored through a parameter arrow", () => {
+    it("rejects with L1 when checking a write through a reference whose reborrow a call stored behind a parameter", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "var spot = 0;", "var shelf = Shelf { slot = &spot };", "val writer = &depot.total;", "put(&shelf, &writer.*);", "writer.* = 5;", "shelf.slot.* = 2;"]);
 
         expectRejection(result, "L1 exclusive writer", 6);
     });
 
-    it("rejects with L5 when checking a use of a write reference that a call stored through a parameter arrow", () => {
+    it("rejects with L5 when checking a use of a write reference that a call stored behind a parameter", () => {
         const result = checkSource(["var depot = Stock { count = 1, total = 6 };", "var spot = 0;", "var shelf = Shelf { slot = &spot };", "val writer = &depot.total;", "put(&shelf, writer);", "writer.* = 5;", "shelf.slot.* = 2;"]);
 
         expectRejection(result, "L5 one owner", 6);

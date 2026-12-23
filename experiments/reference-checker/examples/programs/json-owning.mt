@@ -3,7 +3,7 @@ explicit frees;
 // `[]int` stands for a text, and `List<int>` for a string. `?` stands for each condition on a character.
 item Json = moving union { Null: int, Boolean: int, Number: int, Text: List<int>, Values: List<Json>, Object: List<Member> };
 item Member = moving structure { key: List<int>; value: Json; };
-item Parser = structure { input: []int; position: int; };
+item Parser[source] = structure { input: []int -> source; position: int; };
 
 // The prototype has no empty list.
 item emptyText(): List<int> = { return List(0); };

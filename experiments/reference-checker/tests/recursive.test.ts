@@ -4,8 +4,8 @@ import { arenaLibrary } from "../src/library.ts";
 import { parseProgram } from "../src/parser.ts";
 
 const structures = [
-    "item Node = structure { value: int; next: Link; };",
-    "item Link = union { End: int, Next: *Node };",
+    "item Node[place] = structure { value: int; next: Link[place]; };",
+    "item Link[place] = union { End: int, Next: *Node[place] -> place };",
     "item Tree = moving union { Leaf: int, Branch: Box<Fork> };",
     "item Fork = moving structure { left: Tree; right: Tree; };",
 ];
@@ -34,7 +34,7 @@ function expectRejection(result: Verdict, law: Law, line: number): void {
 
 // Lines 1 to 13. R55: `node.*.*` is every node that `node.*` leads to.
 const last = [
-    "item last(node: *Node): *Node -> node.*, node.*.* = {",
+    "item last[place](node: *Node[place]): *Node -> node.*, place = {",
     "    var current = node;",
     "    while ? {",
     "        match current.*.next {",
@@ -82,8 +82,8 @@ const deepTree = ["var tree = Tree.Branch(Box(Fork { left = Tree.Branch(Box(Fork
 // Lines 1 to 6: an owned tree whose leaves hold references, and three points for them.
 const refTreeDeclarations = [
     "item Point = structure { x: int; y: int; };",
-    "item RefTree = moving union { Spot: *Point, Branch: Box<RefFork> };",
-    "item RefFork = moving structure { left: RefTree; right: RefTree; };",
+    "item RefTree[place] = moving union { Spot: *Point -> place, Branch: Box<RefFork[place]> };",
+    "item RefFork[place] = moving structure { left: RefTree[place]; right: RefTree[place]; };",
     "var a = Point { x = 1, y = 2 };",
     "var b = Point { x = 3, y = 4 };",
     "var c = Point { x = 5, y = 6 };",
@@ -145,25 +145,25 @@ describe("recursive structures", () => {
     });
 
     it("rejects with L6 when checking a walk to the last node and the arrow names only the first node", () => {
-        // A plain arrow does not cross references: `node.*` is the first node only. `node.*.*` names the nodes behind it.
-        const result = checkAutomatic([...last.slice(0, 1).map((line) => line.replace("-> node.*, node.*.*", "-> node.*")), ...last.slice(1)]);
+        // A path does not cross references: `node.*` is the first node only. A name such as `place` stands for the nodes behind it.
+        const result = checkAutomatic(["item last(node: *Node): *Node -> node.* = {", ...last.slice(1)]);
 
         expectRejection(result, "L6 honest signature", 12);
     });
 
-    it("rejects with L6 when checking a plain arrow on a structure and the result is a reference stored in a field", () => {
-        const result = checkDeclarations(["item Point = structure { x: int; y: int; };", "item Pair = structure { start: *Point; end: *Point; };", "item firstOf(pair: *Pair): *Point -> pair.* = {", "    return pair.*.start;", "};"]);
+    it("rejects with L6 when checking a result that names another field than the one it comes from", () => {
+        const result = checkDeclarations(["item Point = structure { x: int; y: int; };", "item Pair[start, end] = structure { start: *Point -> start; end: *Point -> end; };", "item firstOf(pair: *Pair): *Point -> pair.*.end.* = {", "    return pair.*.start;", "};"]);
 
         expectRejection(result, "L6 honest signature", 4);
     });
 
     it("rejects with L2 at the write to the target when checking a result through a field arrow after its structure is freed", () => {
-        // With `-> pair.*.*` the caller resolves the result to the point itself, not to the pair. So the end of `inner`
+        // With a name the caller resolves the result to the point itself, not to the pair. So the end of `inner`
         // frees nothing the result needs, and the write to `target` is the error.
         const result = checkDeclarations([
             "item Point = structure { x: int; y: int; };",
-            "item Pair = structure { start: *Point; end: *Point; };",
-            "item firstOf(pair: *Pair): *Point -> pair.*.* = {",
+            "item Pair[start, end] = structure { start: *Point -> start; end: *Point -> end; };",
+            "item firstOf[start](pair: *Pair[start, start]): *Point -> start = {",
             "    return pair.*.start;",
             "};",
             "var target = Point { x = 1, y = 2 };",
@@ -280,7 +280,7 @@ describe("recursive structures", () => {
     it("rejects with L2 when checking a write to a target of a deeper leaf after replace took the subtree out of a summary", () => {
         // `fork.*.*` is the summary `tree.Branch.box**`. The left subtree of the first fork holds the second fork, which is
         // the summary again. So the old value holds the leaves of every fork in the summary, also the one that points at `y`.
-        const declarations = ["item RTree = moving union { Leaf: *int, Branch: Box<RFork> };", "item RFork = moving structure { left: RTree; right: RTree; };"];
+        const declarations = ["item RTree[place] = moving union { Leaf: *int -> place, Branch: Box<RFork[place]> };", "item RFork[place] = moving structure { left: RTree[place]; right: RTree[place]; };"];
         const result = checkDeclarations([
             ...declarations,
             "var x = 1;",
@@ -445,10 +445,10 @@ describe("recursive structures", () => {
 
     it("accepts the calls when checking generic functions that take a tree and a node", () => {
         const result = checkExplicit([
-            "item pass<T>(^value: T): T -> value.* = {",
+            "item pass<T>(^value: T): T = {",
             "    return value;",
             "};",
-            "item pick<T: Copyable>(first: T, second: T): T -> first.*, second.* = {",
+            "item pick<T: Copyable>(first: T, second: T): T = {",
             "    if ? {",
             "        return first;",
             "    }",
@@ -470,7 +470,7 @@ describe("recursive structures", () => {
 
     it("rejects with L2 when checking a free of the arena while the result of a generic function over nodes is used", () => {
         const result = checkExplicit([
-            "item pick<T: Copyable>(first: T, second: T): T -> first.*, second.* = {",
+            "item pick<T: Copyable>(first: T, second: T): T = {",
             "    return first;",
             "};",
             "var pool = Arena { used = 0 };",
@@ -485,13 +485,13 @@ describe("recursive structures", () => {
     });
 
     it("rejects with R35 when checking a Copyable type argument that is a recursive moving type", () => {
-        const result = checkAutomatic(["item copy<T: Copyable>(value: T): T -> value.* = {", "    return value;", "};", "val tree = Tree.Leaf(1);", "val other = copy(tree);"]);
+        const result = checkAutomatic(["item copy<T: Copyable>(value: T): T = {", "    return value;", "};", "val tree = Tree.Leaf(1);", "val other = copy(tree);"]);
 
         expectRejection(result, "types", 5);
     });
 
     it("rejects with a type error when checking a structure that contains itself inline", () => {
-        expectRejection(checkDeclarations(["item Bad = structure { value: int; inner: Bad; };"]), "types", 1);
+        expectRejection(checkDeclarations(["item Bad = union { End: int, More: Bad };"]), "types", 1);
         expectRejection(checkDeclarations(["item Bad = union { End: int, More: Bad };"]), "types", 1);
         expectRejection(checkDeclarations(["item Outer = structure { ring: Ring; };", "item Ring = structure { loop: Loop; };", "item Loop = structure { ring: Ring; };"]), "types", 2);
     });

@@ -1,24 +1,25 @@
 explicit frees;
 // A syntax tree in an arena, as in a small compiler. The names in the tree point into the source text.
+// `nodes` stands for the places of the nodes, and `source` for the text.
 // An arena holds nothing that must be freed, so the tree uses linked nodes instead of lists.
 item Byte = structure { code: int; };
-item Expression = structure { form: Form; line: int; };
-item Form = union { Number: int, Name: []Byte, Add: Pair, Call: Call };
-item Pair = structure { left: *Expression; right: *Expression; };
-item Call = structure { callee: []Byte; first: MaybeArgument; };
-item MaybeArgument = union { NoArgument: int, SomeArgument: *Argument };
-item Argument = structure { value: *Expression; next: MaybeArgument; };
-item Statement = structure { target: []Byte; value: *Expression; next: MaybeStatement; };
-item MaybeStatement = union { NoStatement: int, SomeStatement: *Statement };
+item Expression[nodes, source] = structure { form: Form[nodes, source]; line: int; };
+item Form[nodes, source] = union { Number: int, Name: []Byte -> source, Add: Pair[nodes, source], Call: Call[nodes, source] };
+item Pair[nodes, source] = structure { left: *Expression[nodes, source] -> nodes; right: *Expression[nodes, source] -> nodes; };
+item Call[nodes, source] = structure { callee: []Byte -> source; first: MaybeArgument[nodes, source]; };
+item MaybeArgument[nodes, source] = union { NoArgument: int, SomeArgument: *Argument[nodes, source] -> nodes };
+item Argument[nodes, source] = structure { value: *Expression[nodes, source] -> nodes; next: MaybeArgument[nodes, source]; };
+item Statement[nodes, source] = structure { target: []Byte -> source; value: *Expression[nodes, source] -> nodes; next: MaybeStatement[nodes, source]; };
+item MaybeStatement[nodes, source] = union { NoStatement: int, SomeStatement: *Statement[nodes, source] -> nodes };
 
-item Parser = structure { source: []Byte; position: int; };
+item Parser[source] = structure { text: []Byte -> source; position: int; };
 item skip(p1: &Parser): unit = { p1.*.position = p1.*.position + 1; };
-item takeWord(p2: &Parser): []Byte -> p2.*.source[_] ! = {
+item takeWord[source](p2: &Parser[source]): []Byte -> source ! = {
     while ? { skip(&p2.*); if ? { fail; } }
-    return p2.*.source;
+    return p2.*.text;
 };
 
-item parseAtom(p3: &Parser, arena1: *Arena -> p3.*.source[_]): *Expression -> new arena1.* ! = {
+item parseAtom[source](p3: &Parser[source], arena1: *Arena): *Expression[new arena1.*, source] -> new arena1.* ! = {
     val line1 = p3.*.position;
     if ? { skip(&p3.*); return create(*arena1.*, Expression { form = Form.Number(1), line = line1 }); }
     val word1 = try takeWord(&p3.*);
@@ -29,14 +30,14 @@ item parseAtom(p3: &Parser, arena1: *Arena -> p3.*.source[_]): *Expression -> ne
     return create(*arena1.*, Expression { form = Form.Name(word1), line = line1 });
 };
 
-item parseArguments(p4: &Parser, arena2: *Arena -> p4.*.source[_]): MaybeArgument -> arena2.* ! = {
+item parseArguments[source](p4: &Parser[source], arena2: *Arena): MaybeArgument[new arena2.*, source] ! = {
     if ? { return MaybeArgument.NoArgument(0); }
     val value1 = try parseExpression(&p4.*, arena2);
     val rest1 = try parseArguments(&p4.*, arena2);
     return MaybeArgument.SomeArgument(create(*arena2.*, Argument { value = value1, next = rest1 }));
 };
 
-item parseExpression(p5: &Parser, arena3: *Arena -> p5.*.source[_]): *Expression -> new arena3.* ! = {
+item parseExpression[source](p5: &Parser[source], arena3: *Arena): *Expression[new arena3.*, source] -> new arena3.* ! = {
     var left1 = try parseAtom(&p5.*, arena3);
     while ? {
         skip(&p5.*);
@@ -46,7 +47,7 @@ item parseExpression(p5: &Parser, arena3: *Arena -> p5.*.source[_]): *Expression
     return left1;
 };
 
-item parseProgram(p6: &Parser, arena4: *Arena -> p6.*.source[_]): MaybeStatement -> arena4.* ! = {
+item parseProgram[source](p6: &Parser[source], arena4: *Arena): MaybeStatement[new arena4.*, source] ! = {
     if ? { return MaybeStatement.NoStatement(0); }
     val target1 = try takeWord(&p6.*);
     val value2 = try parseExpression(&p6.*, arena4);
@@ -56,15 +57,14 @@ item parseProgram(p6: &Parser, arena4: *Arena -> p6.*.source[_]): MaybeStatement
 
 // # A symbol table: a list of scopes, each with the declarations it knows. The names point into the source.
 
-item Symbol = structure { name: []Byte; declaration: *Statement; };
-item Scope = moving structure { symbols: List<Symbol>; depth: int; };
+item Symbol[nodes, source] = structure { name: []Byte -> source; declaration: *Statement[nodes, source] -> nodes; };
+item Scope[nodes, source] = moving structure { symbols: List<Symbol[nodes, source]>; depth: int; };
 
-item declare(scope1: &Scope { symbols -> statement1.*, symbols -> statement1.*.target[_] }, statement1: *Statement): unit = {
+item declare[nodes, source](scope1: &Scope[nodes, source], statement1: *Statement[nodes, source] -> nodes): unit = {
     append(scope1.*.symbols, Symbol { name = statement1.*.target, declaration = statement1 });
 };
 
-// Finding 3: a signature cannot name what the elements of a list point to. So the arrow covers all references in the scope.
-item lookUp(scope2: *Scope, name1: []Byte): *Statement -> scope2.*.* ! = {
+item lookUp[nodes, source](scope2: *Scope[nodes, source], name1: []Byte): *Statement[nodes, source] -> nodes ! = {
     for symbol1 in items(scope2.*.symbols) { if ? { return symbol1.*.declaration; } }
     fail;
     val all1 = items(scope2.*.symbols);
@@ -107,7 +107,8 @@ item checkArguments(scope4: *Scope, argument2: *MaybeArgument): unit ! = {
 
 // # Rewriting: replaces an addition of two numbers by one number. The old nodes stay in the arena.
 
-item simplify(expression3: *Expression, arena5: *Arena -> expression3.*.*): *Expression -> arena5.*, expression3.* = {
+// The result is an old node or a new one. So the arena belongs to `nodes` too.
+item simplify[nodes, source](expression3: *Expression[nodes, source] -> nodes, arena5: *Arena -> nodes): *Expression[nodes, source] -> nodes = {
     match expression3.*.form {
         Number(number3) => { }
         Name(name4) => { }
@@ -146,7 +147,7 @@ item checkStatements(first2: *MaybeStatement): unit ! = {
 item compile(source1: []Byte): int ! = {
     val arena6 = Arena { used = 0 };
     defer free(arena6);
-    var parser1 = Parser { source = source1, position = 0 };
+    var parser1 = Parser { text = source1, position = 0 };
     val program1 = try parseProgram(&parser1, *arena6);
     try checkStatements(*program1);
     var count1 = 0;
@@ -167,6 +168,6 @@ item run(): unit ! = {
 };
 try run();
 
-// The arena. It is ordinary code, and the checker only sees the `new` arrow.
+// The arena. It is ordinary code, and the checker only sees the `new` place.
 item Arena = moving structure { used: int; };
 trusted item create<T>(arena: *Arena, value: T): *T -> new arena.*;
