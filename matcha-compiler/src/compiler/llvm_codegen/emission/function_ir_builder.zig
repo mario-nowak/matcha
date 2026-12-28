@@ -25,15 +25,15 @@ pub const FunctionIrBuilder = struct {
     pub fn init(arena: std.mem.Allocator) @This() {
         return .{
             .arena = arena,
-            .stack_allocation_instructions = .{},
-            .lines = .{},
+            .stack_allocation_instructions = .empty,
+            .lines = .empty,
             .current_label = entry_label,
         };
     }
 
     pub fn reset(self: *@This()) void {
-        self.lines = .{};
-        self.stack_allocation_instructions = .{};
+        self.lines = .empty;
+        self.stack_allocation_instructions = .empty;
         self.current_label = entry_label;
     }
 
@@ -49,12 +49,12 @@ pub const FunctionIrBuilder = struct {
         return_llvm_ir_type: []const u8,
         parameter_list: []const u8,
     ) ![]const u8 {
-        var stack_allocation_buffer = std.ArrayList(u8){};
+        var stack_allocation_buffer = std.ArrayList(u8).empty;
         for (self.stack_allocation_instructions.items) |instruction| {
             try stack_allocation_buffer.print(self.arena, "    {s}\n", .{instruction});
         }
 
-        var instructions_buffer = std.ArrayList(u8){};
+        var instructions_buffer = std.ArrayList(u8).empty;
         for (self.lines.items) |line| {
             switch (line) {
                 .instruction => |instruction| {

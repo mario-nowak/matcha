@@ -4,7 +4,7 @@ Date: 2026-12-20. Updated on 2026-12-23 for the path model and the notation with
 
 ## Where the compiler is today
 
-`matcha-compiler/` is about 26,400 lines of Zig 0.15.1. It emits textual LLVM IR and links against a small runtime.
+`matcha-compiler/` is about 26,400 lines of Zig 0.17.1. It emits textual LLVM IR and links against a small runtime.
 
 The pipeline (`src/compiler/pipeline.zig`):
 1. Lexer.

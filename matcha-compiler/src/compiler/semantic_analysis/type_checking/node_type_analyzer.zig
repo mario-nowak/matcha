@@ -121,7 +121,7 @@ pub const NodeTypeAnalyzer = struct {
 
             const finalized_type: typing.Type = switch (symbol.kind) {
                 .structure => |structure_information| block: {
-                    var fields = std.ArrayList(typing.StructureTypeField){};
+                    var fields = std.ArrayList(typing.StructureTypeField).empty;
                     for (structure_information.fields) |field| {
                         try fields.append(self.arena, .{
                             .name = field.name,
@@ -138,7 +138,7 @@ pub const NodeTypeAnalyzer = struct {
                     };
                 },
                 .@"union" => |union_information| block: {
-                    var cases = std.ArrayList(typing.UnionTypeCase){};
+                    var cases = std.ArrayList(typing.UnionTypeCase).empty;
                     for (union_information.cases, 0..) |case, case_index| {
                         const union_constructor_type_id = try self.type_store.addType(.{ .union_constructor = .{
                             .case_index = @intCast(case_index),
@@ -173,7 +173,7 @@ pub const NodeTypeAnalyzer = struct {
             else => unreachable,
         };
 
-        var parameter_types = std.ArrayList(typing.TypeId){};
+        var parameter_types = std.ArrayList(typing.TypeId).empty;
         for (function_information.parameter_symbol_ids) |parameter_symbol_id| {
             const parameter_type_reference = switch (resolved_program.symbol_table.getSymbol(parameter_symbol_id).kind) {
                 .binding => |binding_information| binding_information.declared_type_reference orelse unreachable,
@@ -1162,7 +1162,7 @@ pub const NodeTypeAnalyzer = struct {
             return error.DiagnosticsEmitted;
         }
 
-        var remaining_parameter_types = std.ArrayList(typing.TypeId){};
+        var remaining_parameter_types = std.ArrayList(typing.TypeId).empty;
         for (function_type.parameter_type_ids[1..]) |parameter_type_id| {
             try remaining_parameter_types.append(self.arena, parameter_type_id);
         }
@@ -1893,7 +1893,7 @@ pub const NodeTypeAnalyzer = struct {
         union_symbol_information: symbols.UnionSymbolInformation,
         is_case_matched: []const bool,
     ) CompileError!void {
-        var missing_cases = std.ArrayList(u8){};
+        var missing_cases = std.ArrayList(u8).empty;
         var missing_case_count: usize = 0;
         for (union_symbol_information.cases, is_case_matched) |union_case, is_matched| {
             if (is_matched) continue;

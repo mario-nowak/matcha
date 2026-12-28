@@ -35,7 +35,7 @@ jobs:
       - name: Set up Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.15.1
+          version: 0.17.1
 
       - name: Run formatting checks
         working-directory: matcha-compiler
@@ -52,7 +52,7 @@ jobs:
       - name: Set up Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.15.1
+          version: 0.17.1
 
       - name: Install system dependencies
         run: |

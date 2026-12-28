@@ -80,7 +80,7 @@ pub const LlvmModuleRenderer = struct {
         self: *@This(),
         lowered_program: *const lowering.LoweredProgram,
     ) !std.ArrayList([]const u8) {
-        var user_defined_functions = std.ArrayList([]const u8){};
+        var user_defined_functions = std.ArrayList([]const u8).empty;
         for (lowered_program.analyzed_program.resolved_program.program.modules) |*module| {
             for (module.statements) |*statement| {
                 switch (statement.kind) {
@@ -114,7 +114,7 @@ pub const LlvmModuleRenderer = struct {
         owned_functions: []const []const u8,
         main_function_ir: []const u8,
     ) ![]const u8 {
-        var sections = std.ArrayList([]const u8){};
+        var sections = std.ArrayList([]const u8).empty;
         try sections.append(self.arena, try self.renderModulePreamble());
         if (structure_type_definitions.len > 0) {
             try sections.append(self.arena, structure_type_definitions);
@@ -130,7 +130,7 @@ pub const LlvmModuleRenderer = struct {
         }
         try sections.append(self.arena, main_function_ir);
 
-        var module_buffer = std.ArrayList(u8){};
+        var module_buffer = std.ArrayList(u8).empty;
         for (sections.items, 0..) |section, index| {
             try module_buffer.print(self.arena, "{s}", .{section});
             if (index + 1 < sections.items.len) {
@@ -148,7 +148,7 @@ pub const LlvmModuleRenderer = struct {
     }
 
     fn renderModulePreamble(self: *@This()) ![]const u8 {
-        var module_preamble_buffer = std.ArrayList(u8){};
+        var module_preamble_buffer = std.ArrayList(u8).empty;
 
         const runtime_symbol_declarations = try self.runtime_symbol_renderer.renderDeclarations(self.runtime_call_emitter.runtime_requirements);
         try module_preamble_buffer.print(
@@ -169,7 +169,7 @@ pub const LlvmModuleRenderer = struct {
         self: *@This(),
         lowered_program: *const lowering.LoweredProgram,
     ) !std.ArrayList([]const u8) {
-        var owned_function_definitions = std.ArrayList([]const u8){};
+        var owned_function_definitions = std.ArrayList([]const u8).empty;
 
         for (lowered_program.analyzed_program.resolved_program.program.modules) |*module| {
             for (module.statements) |*statement| {

@@ -14,7 +14,7 @@ pub const RuntimeSymbolRenderer = struct {
         self: *const @This(),
         requirements: RuntimeRequirements,
     ) ![]const u8 {
-        var runtime_symbol_declarations = std.ArrayList(u8){};
+        var runtime_symbol_declarations = std.ArrayList(u8).empty;
 
         try runtime_symbol_declarations.print(
             self.arena,

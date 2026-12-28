@@ -11,7 +11,7 @@ pub const StringLiteralRenderer = struct {
     }
 
     pub fn renderGlobals(self: *@This(), string_literal_pool: *const StringLiteralPool) ![]const u8 {
-        var globals_buffer = std.ArrayList(u8){};
+        var globals_buffer = std.ArrayList(u8).empty;
 
         for (string_literal_pool.globals(), 0..) |string_literal_global, index| {
             const rendered_content = try self.renderLlvmStringLiteralContent(string_literal_global.content);
@@ -29,7 +29,7 @@ pub const StringLiteralRenderer = struct {
     }
 
     fn renderLlvmStringLiteralContent(self: *@This(), content: []const u8) ![]const u8 {
-        var rendered_content_buffer = std.ArrayList(u8){};
+        var rendered_content_buffer = std.ArrayList(u8).empty;
 
         for (content) |byte| {
             if (byte >= 0x20 and byte <= 0x7e and byte != '\\' and byte != '"') {

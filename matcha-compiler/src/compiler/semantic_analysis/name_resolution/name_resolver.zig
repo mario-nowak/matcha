@@ -822,7 +822,7 @@ pub const NameResolver = struct {
         module_scope: *scope.ModuleScope,
     ) CompileError!void {
         var function_scope = scope.Scope.init(self.arena, null);
-        var parameter_symbol_ids = std.ArrayList(symbols.SymbolId){};
+        var parameter_symbol_ids = std.ArrayList(symbols.SymbolId).empty;
 
         for (function_definition.parameters) |*parameter| {
             const parameter_name = parameter.name.kind.identifier;
@@ -874,7 +874,7 @@ pub const NameResolver = struct {
 
         const structure_symbol_id = module_scope.lookupSymbol(structure_name) orelse unreachable;
 
-        var resolved_fields = std.ArrayList(symbols.ResolvedStructureField){};
+        var resolved_fields = std.ArrayList(symbols.ResolvedStructureField).empty;
         var member_kind_by_name = std.StringHashMap(StructureMemberKind).init(self.arena);
         for (structure_definition.fields) |field| {
             const field_name = field.name.kind.identifier;
@@ -891,7 +891,7 @@ pub const NameResolver = struct {
             });
         }
 
-        var function_symbol_ids = std.ArrayList(symbols.SymbolId){};
+        var function_symbol_ids = std.ArrayList(symbols.SymbolId).empty;
         for (structure_definition.function_definitions) |*node| {
             switch (node.kind) {
                 .item_definition => |item_definition| switch (item_definition.definition) {
@@ -938,7 +938,7 @@ pub const NameResolver = struct {
 
         const union_symbol_id = module_scope.lookupSymbol(union_name) orelse unreachable;
 
-        var resolved_cases = std.ArrayList(symbols.ResolvedUnionCase){};
+        var resolved_cases = std.ArrayList(symbols.ResolvedUnionCase).empty;
         var member_kind_by_name = std.StringHashMap(UnionMemberKind).init(self.arena);
         for (union_definition.cases) |case| {
             const case_name = case.name.kind.identifier;
@@ -958,7 +958,7 @@ pub const NameResolver = struct {
             });
         }
 
-        var function_symbol_ids = std.ArrayList(symbols.SymbolId){};
+        var function_symbol_ids = std.ArrayList(symbols.SymbolId).empty;
         for (union_definition.function_definitions) |*node| {
             switch (node.kind) {
                 .item_definition => |item_definition| switch (item_definition.definition) {

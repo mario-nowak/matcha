@@ -41,7 +41,7 @@ pub const Type = union(TypeKind) {
             .structure => |structure_type| arena.dupe(u8, symbol_table.getSymbol(structure_type.symbol_id).name),
             .array => |element_type_id| std.fmt.allocPrint(arena, "{s}[]", .{try store.getType(element_type_id).name(store, symbol_table, arena)}),
             .function => |function_type| {
-                var parameter_text = std.ArrayList(u8){};
+                var parameter_text = std.ArrayList(u8).empty;
                 for (function_type.parameter_type_ids, 0..) |parameter_type_id, index| {
                     if (index > 0) {
                         try parameter_text.appendSlice(arena, ", ");

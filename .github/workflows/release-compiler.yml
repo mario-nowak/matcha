@@ -95,11 +95,11 @@ jobs:
       - name: Set up Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.15.1
+          version: 0.17.1
 
       - name: Build compiler
         working-directory: matcha-compiler
-        run: zig build -Doptimize=ReleaseFast
+        run: zig build -Doptimize=fast
 
       - name: Package and smoke-test release archive
         shell: bash

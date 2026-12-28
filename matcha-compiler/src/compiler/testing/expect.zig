@@ -52,12 +52,12 @@ fn expectValue(actual: anytype, expected: anytype) error{TestExpectedEqual}!void
             }
             // Each iteration uses a different field name and potentially a different type.
             // `inline for` generates a comparison for each expected field at compile time.
-            inline for (std.meta.fields(Expected)) |field| {
-                if (!@hasField(Actual, field.name)) {
-                    @compileError("unknown field '" ++ field.name ++ "' on " ++ @typeName(Actual));
+            inline for (@typeInfo(Expected).@"struct".field_names) |field_name| {
+                if (!@hasField(Actual, field_name)) {
+                    @compileError("unknown field '" ++ field_name ++ "' on " ++ @typeName(Actual));
                 }
-                expectValue(@field(actual, field.name), @field(expected, field.name)) catch |err| {
-                    std.debug.print("Mismatch in field '{s}'\n", .{field.name});
+                expectValue(@field(actual, field_name), @field(expected, field_name)) catch |err| {
+                    std.debug.print("Mismatch in field '{s}'\n", .{field_name});
                     return err;
                 };
             }
@@ -75,10 +75,10 @@ fn expectValue(actual: anytype, expected: anytype) error{TestExpectedEqual}!void
                 }
                 return std.testing.expectEqual(@as(Tag, expected), std.meta.activeTag(actual));
             }
-            if (@typeInfo(Expected) != .@"struct" or std.meta.fields(Expected).len != 1) {
+            if (@typeInfo(Expected) != .@"struct" or @typeInfo(Expected).@"struct".field_names.len != 1) {
                 @compileError("expect exactly one case for " ++ @typeName(Actual));
             }
-            const case_name = std.meta.fields(Expected)[0].name;
+            const case_name = @typeInfo(Expected).@"struct".field_names[0];
             if (!@hasField(Actual, case_name)) {
                 @compileError("unknown union case '" ++ case_name ++ "' on " ++ @typeName(Actual));
             }
@@ -96,10 +96,10 @@ fn expectValue(actual: anytype, expected: anytype) error{TestExpectedEqual}!void
                 if (@typeInfo(Expected) != .@"struct" or !@typeInfo(Expected).@"struct".is_tuple) {
                     @compileError("expect a tuple .{ ... } for " ++ @typeName(Actual));
                 }
-                const elements = std.meta.fields(Expected);
-                try std.testing.expectEqual(elements.len, actual.len);
-                inline for (elements, 0..) |element, index| {
-                    expectValue(actual[index], @field(expected, element.name)) catch |err| {
+                const element_names = @typeInfo(Expected).@"struct".field_names;
+                try std.testing.expectEqual(element_names.len, actual.len);
+                inline for (element_names, 0..) |element_name, index| {
+                    expectValue(actual[index], @field(expected, element_name)) catch |err| {
                         std.debug.print("Mismatch at index {d}\n", .{index});
                         return err;
                     };

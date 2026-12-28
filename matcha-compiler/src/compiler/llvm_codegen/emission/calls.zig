@@ -106,7 +106,7 @@ fn emitUserFunctionCall(
     lowered_program: *const lowering.LoweredProgram,
     environment: *Environment,
 ) !EmissionResult {
-    var argument_values = std.ArrayList(Value){};
+    var argument_values = std.ArrayList(Value).empty;
 
     if (user_function.receiver_node_id) |receiver_node_id| {
         const callee_member_expression = switch (call_expression.callee.kind) {
@@ -234,7 +234,7 @@ fn emitDirectFunctionCall(
     };
     const function_layout = lowered_program.function_layout_by_symbol_id.get(callee_symbol_id) orelse unreachable;
 
-    var argument_list_buffer = std.ArrayList(u8){};
+    var argument_list_buffer = std.ArrayList(u8).empty;
 
     for (function_layout.parameter_index_kind_by_definition_index, 0..) |parameter_layout_index_kind, parameter_definition_index| {
         const parameter_layout_index = switch (parameter_layout_index_kind) {

@@ -10,18 +10,21 @@ const resolveImportPath = @import("import_path.zig").resolveImportPath;
 /// Loads the root module and every module it reaches through imports, each exactly once.
 pub const ModuleLoader = struct {
     arena: std.mem.Allocator,
+    io: std.Io,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
     parser: *parsing.Parser,
 
     pub fn init(
         arena: std.mem.Allocator,
+        io: std.Io,
         diagnostic_store: *diagnostics.DiagnosticStore,
         source_registry: *sources.SourceRegistry,
         parser: *parsing.Parser,
     ) @This() {
         return .{
             .arena = arena,
+            .io = io,
             .diagnostic_store = diagnostic_store,
             .source_registry = source_registry,
             .parser = parser,
@@ -36,7 +39,7 @@ pub const ModuleLoader = struct {
     ) !ast.Program {
         var module_id_by_canonical_path = std.StringHashMap(sources.ModuleId).init(self.arena);
         var import_target_by_node_id = ast.ImportTargetByNodeId.init(self.arena);
-        var modules = std.ArrayList(ast.Module){};
+        var modules = std.ArrayList(ast.Module).empty;
 
         const root_module_id = try self.source_registry.add(root_path, root_source);
         std.debug.assert(root_module_id == 0);
@@ -99,10 +102,11 @@ pub const ModuleLoader = struct {
             return module_id;
         }
 
-        const module_source = std.fs.cwd().readFileAlloc(
-            self.arena,
+        const module_source = std.Io.Dir.cwd().readFileAlloc(
+            self.io,
             module_path,
-            std.math.maxInt(usize),
+            self.arena,
+            .unlimited,
         ) catch |read_error| switch (read_error) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return self.reportMissingModule(import_definition, import_path),
@@ -115,7 +119,7 @@ pub const ModuleLoader = struct {
 
     /// Two paths that reach the same file, for example `a.mt` and `./a.mt`, get the same canonical path.
     fn canonicalizePath(self: *@This(), path: []const u8) ![]const u8 {
-        return std.fs.cwd().realpathAlloc(self.arena, path);
+        return std.Io.Dir.cwd().realPathFileAlloc(self.io, path, self.arena);
     }
 
     fn reportMissingModule(

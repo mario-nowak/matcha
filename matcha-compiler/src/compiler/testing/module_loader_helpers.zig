@@ -19,7 +19,7 @@ const ModuleLoaderFixture = struct {
 
     /// Reads the root module from the temporary directory, as the pipeline does, and loads the program.
     pub fn load(self: *const @This(), root_sub_path: []const u8) !ast.Program {
-        const root_source = try self.directory.dir.readFileAlloc(self.arena, root_sub_path, std.math.maxInt(usize));
+        const root_source = try self.directory.dir.readFileAlloc(std.testing.io, root_sub_path, self.arena, .unlimited);
         return self.module_loader.load(try self.pathOf(root_sub_path), root_source);
     }
 };
@@ -33,7 +33,7 @@ pub fn setupModuleLoaderFixture(arena_state: *std.heap.ArenaAllocator, directory
     const parser = try arena.create(parsing.Parser);
     parser.* = parsing.Parser.init(arena, diagnostic_store);
     const module_loader = try arena.create(loading.ModuleLoader);
-    module_loader.* = loading.ModuleLoader.init(arena, diagnostic_store, source_registry, parser);
+    module_loader.* = loading.ModuleLoader.init(arena, std.testing.io, diagnostic_store, source_registry, parser);
 
     return .{
         .arena = arena,

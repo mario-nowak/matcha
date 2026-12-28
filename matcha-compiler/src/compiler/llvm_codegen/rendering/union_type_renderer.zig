@@ -18,7 +18,7 @@ pub const UnionTypeRenderer = struct {
         self: *@This(),
         lowered_program: *const lowering.LoweredProgram,
     ) ![]const u8 {
-        var union_definitions_buffer = std.ArrayList(u8){};
+        var union_definitions_buffer = std.ArrayList(u8).empty;
         const analyzed_program = lowered_program.analyzed_program;
         const resolved_program = analyzed_program.resolved_program;
 

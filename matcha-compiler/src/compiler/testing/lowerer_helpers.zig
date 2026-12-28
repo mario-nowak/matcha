@@ -34,7 +34,7 @@ pub fn setupLowererFixtureFromSourceFiles(
     // Only the lowerers that name LLVM symbols depend on the module names.
     if (@hasField(Lowerer, "module_name_lowerer")) {
         const module_name_lowerer = try arena.create(lowering.ModuleNameLowerer);
-        module_name_lowerer.* = lowering.ModuleNameLowerer.init(arena, analyzed_program_fixture.source_registry);
+        module_name_lowerer.* = lowering.ModuleNameLowerer.init(arena, "/", analyzed_program_fixture.source_registry);
         lowerer.* = Lowerer.init(arena, module_name_lowerer);
     } else {
         lowerer.* = Lowerer.init(arena);

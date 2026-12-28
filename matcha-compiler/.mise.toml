@@ -7,8 +7,8 @@ _.path = [
 ]
 
 [tools]
-zig = "0.15.1"
-zls = "0.15.1"
+zig = "0.17.1"
+zls = "0.17.1"
 
 [tasks.check]
 description = "Check that the Matcha compiler compiles"
@@ -56,4 +56,4 @@ run = "zig fmt . && mise run verify"
 
 [tasks.build-compiler]
 description = "Build an optimized matcha compiler binary"
-run = "zig build -Doptimize=ReleaseFast"
+run = "zig build -Doptimize=fast"

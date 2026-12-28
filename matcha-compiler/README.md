@@ -97,7 +97,7 @@ mise install
 
 That gives you:
 
-- `zig 0.15.1`
+- `zig 0.17.1`
 - Homebrew LLVM 20 on `PATH`
 - `clang` and LLVM tools for linking and IR workflows
 - `bdw-gc` for the runtime and final native binary
@@ -202,7 +202,7 @@ mise run e2e            # run end-to-end tests
 mise run test           # run compiler tests and e2e tests
 mise run verify         # lint + build + compiler tests + e2e
 mise run checkfix       # format, then run full verification
-mise run build-compiler # optimized ReleaseFast build
+mise run build-compiler # optimized `fast` build
 ```
 
 Raw Zig equivalents:
@@ -212,7 +212,7 @@ zig build check
 zig build
 zig fmt --check .
 zig build test --summary all
-zig test tests/e2e/tests.zig
+zig build e2e --summary all
 ```
 
 ## Tests
@@ -222,7 +222,7 @@ The test suite covers both internal compiler behavior and real compile-and-run w
 For test-writing conventions and assertion style, see [`docs/testing-conventions.md`](../docs/testing-conventions.md).
 
 - `zig build test --summary all` runs unit and integration tests through `build.zig`
-- `zig test tests/e2e/tests.zig` runs end-to-end tests against real Matcha source programs
+- `zig build e2e --summary all` runs end-to-end tests against real Matcha source programs
 - `mise run test` runs the full local test workflow
 - `mise run verify` runs the same local verification sequence expected by CI
 
@@ -235,7 +235,7 @@ mise run e2e
 or:
 
 ```sh
-zig test tests/e2e/tests.zig
+zig build e2e --summary all
 ```
 
 ## How the pipeline works today

@@ -9,7 +9,7 @@ pub const DiagnosticStore = struct {
     pub fn init(arena: std.mem.Allocator) @This() {
         return .{
             .arena = arena,
-            .diagnostics = .{},
+            .diagnostics = .empty,
         };
     }
 

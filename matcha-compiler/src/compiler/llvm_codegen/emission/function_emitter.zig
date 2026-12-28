@@ -84,7 +84,7 @@ pub const FunctionEmitter = struct {
         };
         const function_layout = lowered_program.function_layout_by_symbol_id.get(function_symbol_id) orelse unreachable;
 
-        var parameter_list_buffer = std.ArrayList(u8){};
+        var parameter_list_buffer = std.ArrayList(u8).empty;
         var environment = Environment.init(self.arena, null, function_return_type_id);
 
         for (function_symbol_information.parameter_symbol_ids, 0..) |parameter_symbol_id, index| {

@@ -18,7 +18,7 @@ pub fn resolveImportPath(
         return .builtins;
     }
     // The joined path stays relative, so diagnostics stay readable.
-    return .{ .module_path = try std.fs.path.resolve(
+    return .{ .module_path = try std.fs.path.resolveAlloc(
         arena,
         &.{ std.fs.path.dirname(importing_module_path) orelse "", import_path },
     ) };

@@ -181,7 +181,7 @@ pub const Lexer = struct {
         const start_line = self.line;
         const start_column = self.column;
         const start_offset = self.offset_in_source;
-        var content = std.ArrayList(u8){};
+        var content = std.ArrayList(u8).empty;
 
         // Skip the opening quote
         self.offset_in_source += 1;

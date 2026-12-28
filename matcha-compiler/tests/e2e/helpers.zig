@@ -1,4 +1,5 @@
 const std = @import("std");
+const e2e_options = @import("e2e_options");
 
 pub const Result = struct {
     allocator: std.mem.Allocator,
@@ -38,9 +39,7 @@ pub fn runSourceWith(file_name: []const u8, source: []const u8, options: RunOpti
     const file_path = try std.fs.path.join(allocator, &.{ temp_dir.path, file_name });
     defer allocator.free(file_path);
 
-    var file = try std.fs.createFileAbsolute(file_path, .{});
-    defer file.close();
-    try file.writeAll(source);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = file_path, .data = source });
 
     return runPath(allocator, file_path, options);
 }
@@ -77,18 +76,12 @@ pub fn expectContains(haystack: []const u8, needle: []const u8) !void {
 }
 
 fn runPath(allocator: std.mem.Allocator, file_path: []const u8, options: RunOptions) !Result {
-    // The build system installs the compiler before running the e2e tests and
-    // hands over its location, so the tests never run against a stale binary.
-    const matcha_binary_path = std.process.getEnvVarOwned(allocator, "MATCHA_BINARY_PATH") catch |err| switch (err) {
-        error.EnvironmentVariableNotFound => @panic("MATCHA_BINARY_PATH is not set; run the e2e tests via `zig build e2e`"),
-        else => return err,
-    };
-    defer allocator.free(matcha_binary_path);
-
     var argv: std.ArrayList([]const u8) = .empty;
     defer argv.deinit(allocator);
 
-    try argv.append(allocator, matcha_binary_path);
+    // The build system installs the compiler before running the e2e tests and
+    // hands over its location, so the tests never run against a stale binary.
+    try argv.append(allocator, e2e_options.matcha_binary_path);
     try argv.append(allocator, "run");
     try argv.append(allocator, file_path);
 
@@ -97,38 +90,40 @@ fn runPath(allocator: std.mem.Allocator, file_path: []const u8, options: RunOpti
         try argv.appendSlice(allocator, options.program_arguments);
     }
 
-    var child = std.process.Child.init(argv.items, allocator);
-    child.stdin_behavior = if (options.stdin == null) .Ignore else .Pipe;
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Pipe;
-
-    try child.spawn();
-    errdefer {
-        _ = child.kill() catch {};
-    }
+    const io = std.testing.io;
+    var child = try std.process.spawn(io, .{
+        .argv = argv.items,
+        .stdin = if (options.stdin == null) .ignore else .pipe,
+        .stdout = .pipe,
+        .stderr = .pipe,
+    });
+    defer child.kill(io);
 
     if (options.stdin) |stdin_bytes| {
-        if (child.stdin) |stdin_file| {
-            try stdin_file.writeAll(stdin_bytes);
-            stdin_file.close();
-            child.stdin = null;
-        }
+        try child.stdin.?.writeStreamingAll(io, stdin_bytes);
+        child.stdin.?.close(io);
+        child.stdin = null;
     }
 
-    var stdout: std.ArrayList(u8) = .empty;
-    errdefer stdout.deinit(allocator);
-    var stderr: std.ArrayList(u8) = .empty;
-    errdefer stderr.deinit(allocator);
+    var output_reader_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
+    var output_reader: std.Io.File.MultiReader = undefined;
+    output_reader.init(allocator, io, output_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+    defer output_reader.deinit();
+    try output_reader.fillRemaining(.none);
+    try output_reader.checkAnyError();
+    const term = try child.wait(io);
 
-    try child.collectOutput(allocator, &stdout, &stderr, 1024 * 1024);
-    const term = try child.wait();
+    const stdout = try output_reader.toOwnedSlice(0);
+    errdefer allocator.free(stdout);
+    const stderr = try output_reader.toOwnedSlice(1);
+    errdefer allocator.free(stderr);
 
     const exit_code = switch (term) {
-        .Exited => |code| @as(u32, code),
+        .exited => |code| @as(u32, code),
         else => {
             std.debug.print(
                 "Unexpected process termination: {any}\nstdout:\n{s}\nstderr:\n{s}\n",
-                .{ term, stdout.items, stderr.items },
+                .{ term, stdout, stderr },
             );
             return error.UnexpectedProcessTermination;
         },
@@ -137,8 +132,8 @@ fn runPath(allocator: std.mem.Allocator, file_path: []const u8, options: RunOpti
     return .{
         .allocator = allocator,
         .exit_code = exit_code,
-        .stdout = try stdout.toOwnedSlice(allocator),
-        .stderr = try stderr.toOwnedSlice(allocator),
+        .stdout = stdout,
+        .stderr = stderr,
     };
 }
 
@@ -147,17 +142,19 @@ const TemporaryDirectory = struct {
     path: []u8,
 
     fn create(allocator: std.mem.Allocator) !TemporaryDirectory {
-        const base_directory = std.process.getEnvVarOwned(allocator, "TMPDIR") catch |err| switch (err) {
-            error.EnvironmentVariableNotFound => try allocator.dupe(u8, "/tmp"),
+        const base_directory = std.testing.environ.getAlloc(allocator, "TMPDIR") catch |err| switch (err) {
+            error.EnvironmentVariableMissing => try allocator.dupe(u8, "/tmp"),
             else => return err,
         };
         defer allocator.free(base_directory);
 
-        const directory_name = try std.fmt.allocPrint(allocator, "matcha-e2e-{x}", .{std.crypto.random.int(u64)});
+        var random_bytes: [8]u8 = undefined;
+        std.testing.io.random(&random_bytes);
+        const directory_name = try std.fmt.allocPrint(allocator, "matcha-e2e-{x}", .{&random_bytes});
         defer allocator.free(directory_name);
 
         const path = try std.fs.path.join(allocator, &.{ base_directory, directory_name });
-        try std.fs.makeDirAbsolute(path);
+        try std.Io.Dir.createDirAbsolute(std.testing.io, path, .default_dir);
 
         return .{
             .allocator = allocator,
@@ -166,7 +163,7 @@ const TemporaryDirectory = struct {
     }
 
     fn delete(self: TemporaryDirectory) void {
-        std.fs.deleteTreeAbsolute(self.path) catch {};
+        std.Io.Dir.cwd().deleteTree(std.testing.io, self.path) catch {};
         self.allocator.free(self.path);
     }
 };

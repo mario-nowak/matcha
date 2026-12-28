@@ -33,7 +33,7 @@ pub const StructureLayoutLowerer = struct {
             switch (structure_runtime_representation) {
                 .none => unreachable,
                 .present => {
-                    var field_index_kind_by_definition_index = std.ArrayList(lowering_types.StructureLayoutFieldIndexKind){};
+                    var field_index_kind_by_definition_index = std.ArrayList(lowering_types.StructureLayoutFieldIndexKind).empty;
                     var runtime_field_index: u32 = 0;
 
                     var has_field_with_runtime_representation = false;

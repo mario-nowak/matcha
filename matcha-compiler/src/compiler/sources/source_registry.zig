@@ -16,7 +16,7 @@ pub const SourceRegistry = struct {
     pub fn init(arena: std.mem.Allocator) @This() {
         return .{
             .arena = arena,
-            .source_files = .{},
+            .source_files = .empty,
         };
     }
 

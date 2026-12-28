@@ -7,16 +7,21 @@ const diagnostics = matcha.compiler.diagnostics;
 const Command = @import("command.zig").Command;
 const parser = @import("parser.zig");
 
-pub fn run(arena: std.mem.Allocator, iter: anytype) !u8 {
-    const command = try parser.parse(arena, iter);
+pub fn run(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    environment: *const std.process.Environ.Map,
+    iter: anytype,
+) !u8 {
+    const command = try parser.parse(arena, io, iter);
 
     switch (command) {
         .help => |topic_command| {
-            try parser.writeHelp(topic_command);
+            try parser.writeHelp(io, topic_command);
             return 0;
         },
         .version => {
-            var stdout_writer = std.fs.File.stdout().writerStreaming(&.{});
+            var stdout_writer = std.Io.File.stdout().writerStreaming(io, &.{});
             try stdout_writer.interface.print("{s}\n", .{build_options.version});
             return 0;
         },
@@ -26,12 +31,14 @@ pub fn run(arena: std.mem.Allocator, iter: anytype) !u8 {
 
             matcha.compiler.pipeline.emitFile(
                 arena,
+                io,
                 emit_command.input_path,
                 emit_command.output_path,
                 &diagnostic_store,
                 &source_registry,
             ) catch |compilation_error| {
                 return try handleCompilationError(
+                    io,
                     &source_registry,
                     &diagnostic_store,
                     compilation_error,
@@ -45,12 +52,15 @@ pub fn run(arena: std.mem.Allocator, iter: anytype) !u8 {
 
             _ = matcha.toolchain.buildFile(
                 arena,
+                io,
+                environment,
                 build_command.input_path,
                 build_command.output_path,
                 &diagnostic_store,
                 &source_registry,
             ) catch |compilation_error| {
                 return try handleCompilationError(
+                    io,
                     &source_registry,
                     &diagnostic_store,
                     compilation_error,
@@ -64,12 +74,15 @@ pub fn run(arena: std.mem.Allocator, iter: anytype) !u8 {
 
             return matcha.toolchain.runFile(
                 arena,
+                io,
+                environment,
                 run_command.input_path,
                 run_command.program_arguments,
                 &diagnostic_store,
                 &source_registry,
             ) catch |compilation_error| {
                 return try handleCompilationError(
+                    io,
                     &source_registry,
                     &diagnostic_store,
                     compilation_error,
@@ -80,7 +93,7 @@ pub fn run(arena: std.mem.Allocator, iter: anytype) !u8 {
 }
 
 /// Prints an error that no earlier step reported, so the CLI never exits without a message.
-pub fn reportUnreportedError(run_error: anyerror) void {
+pub fn reportUnreportedError(io: std.Io, run_error: anyerror) void {
     switch (run_error) {
         // These errors print their own message where they happen, because only that place knows the context.
         error.InvalidCommandLine,
@@ -92,20 +105,21 @@ pub fn reportUnreportedError(run_error: anyerror) void {
         error.DependencyLookupFailed,
         => {},
         else => {
-            var stderr_writer = std.fs.File.stderr().writerStreaming(&.{});
+            var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
             stderr_writer.interface.print("error: unexpected failure: {s}\n", .{@errorName(run_error)}) catch {};
         },
     }
 }
 
 fn handleCompilationError(
+    io: std.Io,
     source_registry: *const sources.SourceRegistry,
     diagnostic_store: *diagnostics.DiagnosticStore,
     compilation_error: anyerror,
 ) !u8 {
     switch (compilation_error) {
         error.DiagnosticsEmitted => {
-            try diagnostics.renderStderr(source_registry, diagnostic_store.items());
+            try diagnostics.renderStderr(io, source_registry, diagnostic_store.items());
             return 1;
         },
         else => return compilation_error,

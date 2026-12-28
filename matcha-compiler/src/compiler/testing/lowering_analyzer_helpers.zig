@@ -21,7 +21,7 @@ pub fn setupLoweringAnalyzerFixture(
     const arena = arena_state.allocator();
     const analyzed_program_fixture = try setupAnalyzedProgramFixture(arena_state, &.{.{ .path = "main.mt", .source = source }});
     const module_name_lowerer = try arena.create(lowering.ModuleNameLowerer);
-    module_name_lowerer.* = lowering.ModuleNameLowerer.init(arena, analyzed_program_fixture.source_registry);
+    module_name_lowerer.* = lowering.ModuleNameLowerer.init(arena, "/", analyzed_program_fixture.source_registry);
 
     const llvm_type_table_lowerer = try arena.create(lowering.LlvmTypeTableLowerer);
     llvm_type_table_lowerer.* = lowering.LlvmTypeTableLowerer.init(arena);

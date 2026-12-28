@@ -7,11 +7,11 @@ test "parse bare invocation as help" {
 
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
-    var iter = try std.process.ArgIteratorGeneral(.{}).init(std.testing.allocator, command_line);
+    var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
     defer iter.deinit();
     _ = iter.next();
 
-    const command = try parser.parse(arena_state.allocator(), &iter);
+    const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
     try std.testing.expectEqualDeep(Command{ .help = null }, command);
 }
 
@@ -20,11 +20,11 @@ test "parse build command with output" {
 
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
-    var iter = try std.process.ArgIteratorGeneral(.{}).init(std.testing.allocator, command_line);
+    var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
     defer iter.deinit();
     _ = iter.next();
 
-    const command = try parser.parse(arena_state.allocator(), &iter);
+    const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
     switch (command) {
         .build => |build| {
             try std.testing.expectEqualStrings("examples/learning-matcha.mt", build.input_path);
@@ -39,11 +39,11 @@ test "parse run command" {
 
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
-    var iter = try std.process.ArgIteratorGeneral(.{}).init(std.testing.allocator, command_line);
+    var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
     defer iter.deinit();
     _ = iter.next();
 
-    const command = try parser.parse(arena_state.allocator(), &iter);
+    const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
     switch (command) {
         .run => |run| {
             try std.testing.expectEqualStrings("examples/aoc-2024-01.mt", run.input_path);
@@ -58,11 +58,11 @@ test "parse run command with forwarded program arguments" {
 
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
-    var iter = try std.process.ArgIteratorGeneral(.{}).init(std.testing.allocator, command_line);
+    var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
     defer iter.deinit();
     _ = iter.next();
 
-    const command = try parser.parse(arena_state.allocator(), &iter);
+    const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
     switch (command) {
         .run => |run| {
             try std.testing.expectEqualStrings("examples/aoc-2024-01.mt", run.input_path);
@@ -81,11 +81,11 @@ pub const Parser = struct {
                 const command_line = "matcha build examples/learning-matcha";
                 var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena_state.deinit();
-                var iter = try std.process.ArgIteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
                 defer iter.deinit();
                 _ = iter.next();
 
-                const result = parser.parse(arena_state.allocator(), &iter);
+                const result = parser.parse(arena_state.allocator(), std.testing.io, &iter);
 
                 try std.testing.expectError(error.InputPathWithoutMatchaExtension, result);
             }
@@ -94,11 +94,11 @@ pub const Parser = struct {
                 const command_line = "matcha emit examples/learning-matcha";
                 var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena_state.deinit();
-                var iter = try std.process.ArgIteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
                 defer iter.deinit();
                 _ = iter.next();
 
-                const result = parser.parse(arena_state.allocator(), &iter);
+                const result = parser.parse(arena_state.allocator(), std.testing.io, &iter);
 
                 try std.testing.expectError(error.InputPathWithoutMatchaExtension, result);
             }
@@ -107,11 +107,11 @@ pub const Parser = struct {
                 const command_line = "matcha run examples/learning-matcha";
                 var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena_state.deinit();
-                var iter = try std.process.ArgIteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
                 defer iter.deinit();
                 _ = iter.next();
 
-                const result = parser.parse(arena_state.allocator(), &iter);
+                const result = parser.parse(arena_state.allocator(), std.testing.io, &iter);
 
                 try std.testing.expectError(error.InputPathWithoutMatchaExtension, result);
             }

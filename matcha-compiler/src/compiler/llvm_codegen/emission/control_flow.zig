@@ -171,7 +171,7 @@ pub fn emitMatchExpression(
     lowered_program: *const lowering.LoweredProgram,
     environment: *Environment,
 ) !EmissionResult {
-    var decision_arms = std.ArrayList(DecisionArm){};
+    var decision_arms = std.ArrayList(DecisionArm).empty;
     for (match_expression.arms) |*arm| {
         try decision_arms.append(emitter.arena, .{
             .condition = .{ .pattern = &arm.pattern },
@@ -203,7 +203,7 @@ pub fn emitSubjectlessMatchExpression(
     lowered_program: *const lowering.LoweredProgram,
     environment: *Environment,
 ) !EmissionResult {
-    var decision_arms = std.ArrayList(DecisionArm){};
+    var decision_arms = std.ArrayList(DecisionArm).empty;
     for (subjectless_match_expression.arms) |arm| {
         try decision_arms.append(emitter.arena, .{
             .condition = .{ .expression = arm.condition },
@@ -478,7 +478,7 @@ fn emitDecisionConstruct(
         .get(result_type_id).?;
     const produces_value = result_type_runtime_representation.hasRuntimeRepresentation();
     const continue_label = try labels.role("end");
-    var incoming_values = std.ArrayList(PhiIncoming){};
+    var incoming_values = std.ArrayList(PhiIncoming).empty;
     var continue_reachable = false;
 
     const else_label = if (decision_construct.else_arm != null)
@@ -614,7 +614,7 @@ fn emitDecisionConstruct(
         return .{ .value = incoming_values.items[0].value };
     }
 
-    var phi_incoming_buffer = std.ArrayList(u8){};
+    var phi_incoming_buffer = std.ArrayList(u8).empty;
     for (incoming_values.items, 0..) |incoming, index| {
         if (index > 0) {
             try phi_incoming_buffer.print(emitter.arena, ", ", .{});

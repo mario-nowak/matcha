@@ -13,7 +13,7 @@ pub const LlvmTypeTableLowerer = struct {
     }
 
     pub fn lower(self: *@This(), analyzed_program: *const semantic_analysis.AnalyzedProgram) ![]const []const u8 {
-        var llvm_ir_type_by_type_id = std.ArrayList([]const u8){};
+        var llvm_ir_type_by_type_id = std.ArrayList([]const u8).empty;
 
         for (0..analyzed_program.type_store.count()) |index| {
             const type_id: typing.TypeId = @intCast(index);

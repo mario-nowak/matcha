@@ -35,6 +35,9 @@ extern fn GC_malloc(size: usize) ?*anyopaque;
 extern fn GC_malloc_atomic(size: usize) ?*anyopaque;
 extern fn write(fd: c_int, buf: [*]const u8, count: usize) isize;
 
+var threaded_io: std.Io.Threaded = .init_single_threaded;
+const io = threaded_io.io();
+
 const stdout_file_descriptor: c_int = 1;
 const stderr_file_descriptor: c_int = 2;
 
@@ -160,14 +163,22 @@ fn printString(ptr: [*]const u8, len: usize) callconv(.c) void {
 
 fn readFile(out: *MatchaString, path_ptr: [*]const u8, path_len: usize) callconv(.c) void {
     const path = path_ptr[0..path_len];
-    var file = std.fs.cwd().openFile(path, .{}) catch panic("runtime error: failed to open file");
-    defer file.close();
+    const file = std.Io.Dir.cwd().openFile(
+        io,
+        path,
+        .{},
+    ) catch panic("runtime error: failed to open file");
+    defer file.close(io);
 
-    const file_size = file.getEndPos() catch panic("runtime error: failed to read file size");
+    const file_size = file.length(io) catch panic("runtime error: failed to read file size");
     const allocation = allocateAtomic(@max(file_size, 1)) orelse panic("runtime error: out of memory");
     const bytes: [*]u8 = @ptrCast(allocation);
     const buffer = bytes[0..file_size];
-    const bytes_read = file.readAll(buffer) catch panic("runtime error: failed to read file");
+    const bytes_read = file.readPositionalAll(
+        io,
+        buffer,
+        0,
+    ) catch panic("runtime error: failed to read file");
 
     out.* = .{
         .ptr = bytes,
@@ -187,14 +198,12 @@ fn readFileChunk(
         panic("runtime error: readFileChunk needs a non-negative offset_bytes and length_bytes");
     }
 
-    var file = std.fs.cwd().openFile(path_pointer[0..path_length_bytes], .{}) catch panic("runtime error: failed to open file");
-    defer file.close();
+    const file = std.Io.Dir.cwd().openFile(io, path_pointer[0..path_length_bytes], .{}) catch panic("runtime error: failed to open file");
+    defer file.close(io);
 
     const allocation = allocateAtomic(@max(@as(usize, @intCast(length_bytes)), 1)) orelse panic("runtime error: out of memory");
     const bytes: [*]u8 = @ptrCast(allocation);
-    var file_reader = file.reader(&.{});
-    file_reader.seekTo(@intCast(offset_bytes)) catch panic("runtime error: failed to read file");
-    const read_length_bytes = file_reader.interface.readSliceShort(bytes[0..@intCast(length_bytes)]) catch panic("runtime error: failed to read file");
+    const read_length_bytes = file.readPositionalAll(io, bytes[0..@intCast(length_bytes)], @intCast(offset_bytes)) catch panic("runtime error: failed to read file");
 
     out.* = .{
         .ptr = bytes,
@@ -203,22 +212,19 @@ fn readFileChunk(
 }
 
 fn readLine(out: *MatchaString) callconv(.c) void {
-    const maybe_line = std.fs.File.stdin().deprecatedReader().readUntilDelimiterOrEofAlloc(
-        std.heap.page_allocator,
-        '\n',
-        std.math.maxInt(usize),
-    ) catch panic("runtime error: failed to read stdin");
-    defer if (maybe_line) |line| std.heap.page_allocator.free(line);
+    // A buffer of one byte, so the reader never consumes input that belongs to the next call.
+    var read_buffer: [1]u8 = undefined;
+    var stdin_reader = std.Io.File.stdin().readerStreaming(io, &read_buffer);
+    var line_writer: std.Io.Writer.Allocating = .init(std.heap.page_allocator);
+    defer line_writer.deinit();
+    _ = stdin_reader.interface.streamDelimiterEnding(&line_writer.writer, '\n') catch panic("runtime error: failed to read stdin");
 
-    if (maybe_line) |line| {
-        const trimmed_line = if (line.len > 0 and line[line.len - 1] == '\r')
-            line[0 .. line.len - 1]
-        else
-            line;
-        out.* = copyBytesToAtomic(trimmed_line);
-    } else {
-        out.* = copyBytesToAtomic("");
-    }
+    const line = line_writer.written();
+    const trimmed_line = if (line.len > 0 and line[line.len - 1] == '\r')
+        line[0 .. line.len - 1]
+    else
+        line;
+    out.* = copyBytesToAtomic(trimmed_line);
 }
 
 fn copyBytesToAtomic(bytes: []const u8) MatchaString {
@@ -316,17 +322,18 @@ fn startProcess(
         }
     }
 
-    const result = std.process.Child.run(.{
-        .allocator = std.heap.page_allocator,
-        .argv = argv,
-        .max_output_bytes = std.math.maxInt(usize),
-    }) catch panic("runtime error: failed to start process");
+    var process_io = std.Io.Threaded.init_single_threaded;
+    process_io.allocator = std.heap.page_allocator;
+    process_io.environ = .{ .process_environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } } };
+    process_io.environ_initialized = false;
+
+    const result = std.process.run(std.heap.page_allocator, process_io.io(), .{ .argv = argv }) catch panic("runtime error: failed to start process");
     defer std.heap.page_allocator.free(result.stdout);
     defer std.heap.page_allocator.free(result.stderr);
 
     var buffer: [64]u8 = undefined;
     const failure_message = switch (result.term) {
-        .Exited => |exit_code| if (exit_code == 0)
+        .exited => |exit_code| if (exit_code == 0)
             null
         else
             std.fmt.bufPrint(&buffer, "runtime error: process exited with status {d}", .{exit_code}) catch unreachable,

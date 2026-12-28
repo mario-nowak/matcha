@@ -7,36 +7,40 @@ const diagnostics = compiler.diagnostics;
 
 pub fn buildFile(
     arena: std.mem.Allocator,
+    io: std.Io,
+    environment: *const std.process.Environ.Map,
     input_path: []const u8,
     output_path: ?[]const u8,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
-    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, input_path, diagnostic_store, source_registry);
+    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, diagnostic_store, source_registry);
     const binary_output_path = output_path orelse try compiler.pipeline.getDefaultBinaryOutputPath(arena, input_path);
 
-    var temp_dir = try TemporaryDirectory.create(arena);
+    var temp_dir = try TemporaryDirectory.create(arena, io, environment);
     defer temp_dir.delete();
 
     const llvm_ir_path = try std.fs.path.join(arena, &.{ temp_dir.path, "program.ll" });
-    try compiler.pipeline.writeFile(llvm_ir_path, llvm_ir);
+    try compiler.pipeline.writeFile(io, llvm_ir_path, llvm_ir);
 
-    try linkNativeBinary(arena, llvm_ir_path, binary_output_path);
-    var stdout_writer = std.fs.File.stdout().writerStreaming(&.{});
+    try linkNativeBinary(arena, io, llvm_ir_path, binary_output_path);
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &.{});
     try stdout_writer.interface.print("built {s}\n", .{binary_output_path});
     return binary_output_path;
 }
 
 pub fn runFile(
     arena: std.mem.Allocator,
+    io: std.Io,
+    environment: *const std.process.Environ.Map,
     input_path: []const u8,
     program_arguments: []const []const u8,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) !u8 {
-    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, input_path, diagnostic_store, source_registry);
+    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, diagnostic_store, source_registry);
 
-    var temporary_directory = try TemporaryDirectory.create(arena);
+    var temporary_directory = try TemporaryDirectory.create(arena, io, environment);
     defer temporary_directory.delete();
 
     const llvm_ir_path = try std.fs.path.join(arena, &.{ temporary_directory.path, "program.ll" });
@@ -44,17 +48,17 @@ pub fn runFile(
         arena,
         &.{ temporary_directory.path, executableFileName("matcha-run") },
     );
-    try compiler.pipeline.writeFile(llvm_ir_path, llvm_ir);
-    try linkNativeBinary(arena, llvm_ir_path, binary_path);
+    try compiler.pipeline.writeFile(io, llvm_ir_path, llvm_ir);
+    try linkNativeBinary(arena, io, llvm_ir_path, binary_path);
 
-    return runNativeBinary(arena, binary_path, program_arguments);
+    return runNativeBinary(arena, io, binary_path, program_arguments);
 }
 
-fn linkNativeBinary(arena: std.mem.Allocator, llvm_ir_path: []const u8, binary_output_path: []const u8) !void {
-    const runtime_library_path = try resolveRuntimeLibraryPath(arena);
+fn linkNativeBinary(arena: std.mem.Allocator, io: std.Io, llvm_ir_path: []const u8, binary_output_path: []const u8) !void {
+    const runtime_library_path = try resolveRuntimeLibraryPath(arena, io);
 
     if (std.fs.path.dirname(binary_output_path)) |directory| {
-        try std.fs.cwd().makePath(directory);
+        try std.Io.Dir.cwd().createDirPath(io, directory);
     }
 
     var argv: std.ArrayList([]const u8) = .empty;
@@ -67,19 +71,19 @@ fn linkNativeBinary(arena: std.mem.Allocator, llvm_ir_path: []const u8, binary_o
         llvm_ir_path,
         runtime_library_path,
     });
-    try appendGarbageCollectorLinkerFlags(arena, &argv);
+    try appendGarbageCollectorLinkerFlags(arena, io, &argv);
     try argv.appendSlice(arena, &.{
         "-o",
         binary_output_path,
     });
 
-    try runChildProcess(arena, argv.items, .inherit);
+    try runChildProcess(io, argv.items);
 }
 
-fn appendGarbageCollectorLinkerFlags(arena: std.mem.Allocator, argv: *std.ArrayList([]const u8)) !void {
+fn appendGarbageCollectorLinkerFlags(arena: std.mem.Allocator, io: std.Io, argv: *std.ArrayList([]const u8)) !void {
     switch (builtin.os.tag) {
         .macos => {
-            const gc_prefix = try brewPrefix(arena, "bdw-gc");
+            const gc_prefix = try brewPrefix(arena, io, "bdw-gc");
             const gc_library_dir = try std.fs.path.join(arena, &.{ gc_prefix, "lib" });
             try argv.append(arena, try std.fmt.allocPrint(arena, "-L{s}", .{gc_library_dir}));
             try argv.append(arena, "-lgc");
@@ -97,73 +101,57 @@ fn appendGarbageCollectorLinkerFlags(arena: std.mem.Allocator, argv: *std.ArrayL
     }
 }
 
-fn runNativeBinary(arena: std.mem.Allocator, binary_path: []const u8, program_arguments: []const []const u8) !u8 {
+fn runNativeBinary(arena: std.mem.Allocator, io: std.Io, binary_path: []const u8, program_arguments: []const []const u8) !u8 {
     var argv: std.ArrayList([]const u8) = .empty;
 
     try argv.append(arena, binary_path);
     try argv.appendSlice(arena, program_arguments);
 
-    var child = std.process.Child.init(argv.items, arena);
-    child.stdin_behavior = .Inherit;
-    child.stdout_behavior = .Inherit;
-    child.stderr_behavior = .Inherit;
-
-    const term = try child.spawnAndWait();
+    var child = try std.process.spawn(io, .{ .argv = argv.items });
+    const term = try child.wait(io);
     return switch (term) {
-        .Exited => |code| code,
+        .exited => |code| code,
         else => 1,
     };
 }
 
-fn brewPrefix(arena: std.mem.Allocator, package_name: []const u8) ![]const u8 {
-    const result = std.process.Child.run(.{
-        .allocator = arena,
+fn brewPrefix(arena: std.mem.Allocator, io: std.Io, package_name: []const u8) ![]const u8 {
+    const result = std.process.run(arena, io, .{
         .argv = &.{ "brew", "--prefix", package_name },
-        .max_output_bytes = 1024,
+        .stdout_limit = .limited(1024),
+        .stderr_limit = .limited(1024),
     }) catch |spawn_error| {
-        var stderr_writer = std.fs.File.stderr().writerStreaming(&.{});
+        var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
         try stderr_writer.interface.print("error: cannot start 'brew': {s}\n", .{@errorName(spawn_error)});
         return error.DependencyLookupFailed;
     };
 
-    if (result.term != .Exited or result.term.Exited != 0) {
-        var stderr_writer = std.fs.File.stderr().writerStreaming(&.{});
+    if (!result.term.success()) {
+        var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
         try stderr_writer.interface.print("error: failed to resolve Homebrew prefix for {s}\n", .{package_name});
         return error.DependencyLookupFailed;
     }
 
-    return arena.dupe(u8, std.mem.trimRight(u8, result.stdout, "\r\n"));
+    return arena.dupe(u8, std.mem.trimEnd(u8, result.stdout, "\r\n"));
 }
 
-fn resolveRuntimeLibraryPath(arena: std.mem.Allocator) ![]const u8 {
-    const self_exe_path = try std.fs.selfExePathAlloc(arena);
+fn resolveRuntimeLibraryPath(arena: std.mem.Allocator, io: std.Io) ![]const u8 {
+    const self_exe_path = try std.process.executablePathAlloc(io, arena);
     const executable_directory = std.fs.path.dirname(self_exe_path) orelse return error.UnexpectedExecutablePath;
     const install_prefix = std.fs.path.dirname(executable_directory) orelse return error.UnexpectedExecutablePath;
     return std.fs.path.join(arena, &.{ install_prefix, "lib", "libmatcha_runtime.a" });
 }
 
-const ChildStdIo = enum {
-    inherit,
-};
-
-fn runChildProcess(arena: std.mem.Allocator, argv: []const []const u8, stdio: ChildStdIo) !void {
-    var child = std.process.Child.init(argv, arena);
-    switch (stdio) {
-        .inherit => {
-            child.stdin_behavior = .Inherit;
-            child.stdout_behavior = .Inherit;
-            child.stderr_behavior = .Inherit;
-        },
-    }
-
-    var stderr_writer = std.fs.File.stderr().writerStreaming(&.{});
+fn runChildProcess(io: std.Io, argv: []const []const u8) !void {
+    var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
     const stderr = &stderr_writer.interface;
-    const term = child.spawnAndWait() catch |spawn_error| {
+    var child = std.process.spawn(io, .{ .argv = argv }) catch |spawn_error| {
         try stderr.print("error: cannot start '{s}': {s}\n", .{ argv[0], @errorName(spawn_error) });
         return error.ChildProcessFailed;
     };
+    const term = try child.wait(io);
     switch (term) {
-        .Exited => |code| if (code != 0) {
+        .exited => |code| if (code != 0) {
             try stderr.print("error: '{s}' failed with exit code {d}\n", .{ argv[0], code });
             return error.ChildProcessFailed;
         },
@@ -175,26 +163,25 @@ fn runChildProcess(arena: std.mem.Allocator, argv: []const []const u8, stdio: Ch
 }
 
 const TemporaryDirectory = struct {
-    arena: std.mem.Allocator,
+    io: std.Io,
     path: []const u8,
 
-    fn create(arena: std.mem.Allocator) !TemporaryDirectory {
-        const base_directory = std.process.getEnvVarOwned(arena, "TMPDIR") catch |err| switch (err) {
-            error.EnvironmentVariableNotFound => try arena.dupe(u8, "/tmp"),
-            else => return err,
-        };
-        const directory_name = try std.fmt.allocPrint(arena, "matcha-{x}", .{std.crypto.random.int(u64)});
+    fn create(arena: std.mem.Allocator, io: std.Io, environment: *const std.process.Environ.Map) !TemporaryDirectory {
+        const base_directory = environment.get("TMPDIR") orelse "/tmp";
+        var random_bytes: [8]u8 = undefined;
+        io.random(&random_bytes);
+        const directory_name = try std.fmt.allocPrint(arena, "matcha-{x}", .{&random_bytes});
         const path = try std.fs.path.join(arena, &.{ base_directory, directory_name });
-        try std.fs.makeDirAbsolute(path);
+        try std.Io.Dir.createDirAbsolute(io, path, .default_dir);
 
         return .{
-            .arena = arena,
+            .io = io,
             .path = path,
         };
     }
 
     fn delete(self: TemporaryDirectory) void {
-        std.fs.deleteTreeAbsolute(self.path) catch {};
+        std.Io.Dir.cwd().deleteTree(self.io, self.path) catch {};
     }
 };
 

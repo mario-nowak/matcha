@@ -5,20 +5,29 @@ const sources = @import("sources");
 /// The path is relative to the directory of the root module, the first registered module, so the names don't depend on where the project lives.
 pub const ModuleNameLowerer = struct {
     arena: std.mem.Allocator,
+    /// The absolute path that relative module paths start from.
+    working_directory: []const u8,
     source_registry: *const sources.SourceRegistry,
 
-    pub fn init(arena: std.mem.Allocator, source_registry: *const sources.SourceRegistry) @This() {
+    pub fn init(arena: std.mem.Allocator, working_directory: []const u8, source_registry: *const sources.SourceRegistry) @This() {
         return .{
             .arena = arena,
+            .working_directory = working_directory,
             .source_registry = source_registry,
         };
     }
 
     pub fn lower(self: *const @This(), module_id: sources.ModuleId) ![]const u8 {
         const root_directory = std.fs.path.dirname(self.source_registry.get(0).path) orelse "";
-        const relative_path = try std.fs.path.relative(self.arena, root_directory, self.source_registry.get(module_id).path);
+        const relative_path = try std.fs.path.relativeAlloc(
+            self.arena,
+            self.working_directory,
+            null,
+            root_directory,
+            self.source_registry.get(module_id).path,
+        );
 
-        var name = std.ArrayList(u8){};
+        var name = std.ArrayList(u8).empty;
         try name.appendSlice(self.arena, "matcha");
         var segments = std.mem.splitScalar(u8, relative_path, std.fs.path.sep);
         while (segments.next()) |segment| {

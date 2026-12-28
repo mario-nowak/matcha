@@ -34,7 +34,7 @@ const help_params = clap.parseParamsComptime(
     \\
 );
 
-pub fn parse(arena: std.mem.Allocator, argument_iterator: anytype) !Command {
+pub fn parse(arena: std.mem.Allocator, io: std.Io, argument_iterator: anytype) !Command {
     var diagnostic = clap.Diagnostic{};
     const result = clap.parseEx(
         clap.Help,
@@ -47,7 +47,7 @@ pub fn parse(arena: std.mem.Allocator, argument_iterator: anytype) !Command {
             .terminating_positional = 0,
         },
     ) catch |parsing_error| {
-        try diagnostic.reportToFile(.stderr(), parsing_error);
+        try diagnostic.reportToFile(io, .stderr(), parsing_error);
         return error.InvalidCommandLine;
     };
 
@@ -60,15 +60,15 @@ pub fn parse(arena: std.mem.Allocator, argument_iterator: anytype) !Command {
 
     const subcommand = result.positionals[0] orelse return .{ .help = null };
     return switch (subcommand) {
-        .help => parseHelpCommand(arena, argument_iterator),
-        .emit => parseEmitCommand(arena, argument_iterator),
-        .build => parseBuildCommand(arena, argument_iterator),
-        .run => parseRunCommand(arena, argument_iterator),
+        .help => parseHelpCommand(arena, io, argument_iterator),
+        .emit => parseEmitCommand(arena, io, argument_iterator),
+        .build => parseBuildCommand(arena, io, argument_iterator),
+        .run => parseRunCommand(arena, io, argument_iterator),
     };
 }
 
-pub fn writeHelp(topic: ?HelpTopic) !void {
-    var stdout_writer = std.fs.File.stdout().writerStreaming(&.{});
+pub fn writeHelp(io: std.Io, topic: ?HelpTopic) !void {
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &.{});
     const stdout = &stdout_writer.interface;
     if (topic == null) {
         try stdout.writeAll(
@@ -90,8 +90,8 @@ pub fn writeHelp(topic: ?HelpTopic) !void {
     }
 
     switch (topic.?) {
-        .emit => try clap.helpToFile(.stdout(), clap.Help, &command_params, .{}),
-        .build => try clap.helpToFile(.stdout(), clap.Help, &command_params, .{}),
+        .emit => try clap.helpToFile(io, .stdout(), clap.Help, &command_params, .{}),
+        .build => try clap.helpToFile(io, .stdout(), clap.Help, &command_params, .{}),
         .run => try stdout.writeAll(
             "Usage:\n" ++
                 "  matcha run <input.mt> [-- <program args...>]\n\n" ++
@@ -107,7 +107,7 @@ const run_params = clap.parseParamsComptime(
     \\
 );
 
-fn parseHelpCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Command {
+fn parseHelpCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: anytype) !Command {
     var diagnostic = clap.Diagnostic{};
     _ = clap.parseEx(
         clap.Help,
@@ -119,30 +119,30 @@ fn parseHelpCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Comma
             .diagnostic = &diagnostic,
         },
     ) catch |parsing_error| {
-        try diagnostic.reportToFile(.stderr(), parsing_error);
+        try diagnostic.reportToFile(io, .stderr(), parsing_error);
         return error.InvalidCommandLine;
     };
 
     return .{ .help = null };
 }
 
-fn reportMissingInputPath() error{MissingInputPath} {
-    var stderr_writer = std.fs.File.stderr().writerStreaming(&.{});
+fn reportMissingInputPath(io: std.Io) error{MissingInputPath} {
+    var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
     stderr_writer.interface.print("error: missing input file\n", .{}) catch {};
     return error.MissingInputPath;
 }
 
 // The default output path is the input path without `.mt`, so an input without the extension would be overwritten.
-fn validateInputPath(input_path: []const u8) !void {
+fn validateInputPath(io: std.Io, input_path: []const u8) !void {
     if (std.mem.eql(u8, std.fs.path.extension(input_path), ".mt")) {
         return;
     }
-    var stderr_writer = std.fs.File.stderr().writerStreaming(&.{});
+    var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
     try stderr_writer.interface.print("error: input file must have the .mt extension: {s}\n", .{input_path});
     return error.InputPathWithoutMatchaExtension;
 }
 
-fn parseEmitCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Command {
+fn parseEmitCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: anytype) !Command {
     var diagnostic = clap.Diagnostic{};
     const result = clap.parseEx(
         clap.Help,
@@ -154,7 +154,7 @@ fn parseEmitCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Comma
             .diagnostic = &diagnostic,
         },
     ) catch |parsing_error| {
-        try diagnostic.reportToFile(.stderr(), parsing_error);
+        try diagnostic.reportToFile(io, .stderr(), parsing_error);
         return error.InvalidCommandLine;
     };
 
@@ -162,15 +162,15 @@ fn parseEmitCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Comma
         return .{ .help = .emit };
     }
 
-    const input_path = result.positionals[0] orelse return reportMissingInputPath();
-    try validateInputPath(input_path);
+    const input_path = result.positionals[0] orelse return reportMissingInputPath(io);
+    try validateInputPath(io, input_path);
     return .{ .emit = .{
         .input_path = input_path,
         .output_path = result.args.output,
     } };
 }
 
-fn parseBuildCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Command {
+fn parseBuildCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: anytype) !Command {
     var diagnostic = clap.Diagnostic{};
     const result = clap.parseEx(
         clap.Help,
@@ -182,7 +182,7 @@ fn parseBuildCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Comm
             .diagnostic = &diagnostic,
         },
     ) catch |parsing_error| {
-        try diagnostic.reportToFile(.stderr(), parsing_error);
+        try diagnostic.reportToFile(io, .stderr(), parsing_error);
         return error.InvalidCommandLine;
     };
 
@@ -190,15 +190,15 @@ fn parseBuildCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Comm
         return .{ .help = .build };
     }
 
-    const input_path = result.positionals[0] orelse return reportMissingInputPath();
-    try validateInputPath(input_path);
+    const input_path = result.positionals[0] orelse return reportMissingInputPath(io);
+    try validateInputPath(io, input_path);
     return .{ .build = .{
         .input_path = input_path,
         .output_path = result.args.output,
     } };
 }
 
-fn parseRunCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Command {
+fn parseRunCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: anytype) !Command {
     var diagnostic = clap.Diagnostic{};
     const result = clap.parseEx(
         clap.Help,
@@ -211,7 +211,7 @@ fn parseRunCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Comman
             .terminating_positional = 0,
         },
     ) catch |parsing_error| {
-        try diagnostic.reportToFile(.stderr(), parsing_error);
+        try diagnostic.reportToFile(io, .stderr(), parsing_error);
         return error.InvalidCommandLine;
     };
 
@@ -219,8 +219,8 @@ fn parseRunCommand(arena: std.mem.Allocator, argument_iterator: anytype) !Comman
         return .{ .help = .run };
     }
 
-    const input_path = result.positionals[0] orelse return reportMissingInputPath();
-    try validateInputPath(input_path);
+    const input_path = result.positionals[0] orelse return reportMissingInputPath(io);
+    try validateInputPath(io, input_path);
     var program_arguments: std.ArrayList([]const u8) = .empty;
 
     if (argument_iterator.next()) |argument| {

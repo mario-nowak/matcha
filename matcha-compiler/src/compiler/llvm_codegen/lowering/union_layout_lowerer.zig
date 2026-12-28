@@ -25,7 +25,7 @@ pub const UnionLayoutLowerer = struct {
                 else => continue,
             };
 
-            var union_layout_cases = std.ArrayList(lowering_types.UnionCaseLayout){};
+            var union_layout_cases = std.ArrayList(lowering_types.UnionCaseLayout).empty;
             for (0..union_type.cases.len) |case_index| {
                 try union_layout_cases.append(self.arena, lowering_types.UnionCaseLayout{
                     .llvm_type_name = try self.generateLlvmTypeName(analyzed_program, union_type, case_index),

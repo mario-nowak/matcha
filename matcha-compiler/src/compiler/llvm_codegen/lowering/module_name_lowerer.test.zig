@@ -12,7 +12,7 @@ pub const ModuleNameLowerer = struct {
             defer arena.deinit();
             var source_registry = sources.SourceRegistry.init(arena.allocator());
             const root_module_id = try source_registry.add("main.mt", "");
-            const module_name_lowerer = lowering.ModuleNameLowerer.init(arena.allocator(), &source_registry);
+            const module_name_lowerer = lowering.ModuleNameLowerer.init(arena.allocator(), "/", &source_registry);
 
             const module_name = try module_name_lowerer.lower(root_module_id);
 
@@ -25,7 +25,7 @@ pub const ModuleNameLowerer = struct {
             var source_registry = sources.SourceRegistry.init(arena.allocator());
             _ = try source_registry.add("main.mt", "");
             const module_id = try source_registry.add("lib/text/format.mt", "");
-            const module_name_lowerer = lowering.ModuleNameLowerer.init(arena.allocator(), &source_registry);
+            const module_name_lowerer = lowering.ModuleNameLowerer.init(arena.allocator(), "/", &source_registry);
 
             const module_name = try module_name_lowerer.lower(module_id);
 
@@ -38,7 +38,7 @@ pub const ModuleNameLowerer = struct {
             var source_registry = sources.SourceRegistry.init(arena.allocator());
             _ = try source_registry.add("projects/app/main.mt", "");
             const module_id = try source_registry.add("projects/app/lib/util.mt", "");
-            const module_name_lowerer = lowering.ModuleNameLowerer.init(arena.allocator(), &source_registry);
+            const module_name_lowerer = lowering.ModuleNameLowerer.init(arena.allocator(), "/", &source_registry);
 
             const module_name = try module_name_lowerer.lower(module_id);
 
@@ -51,7 +51,7 @@ pub const ModuleNameLowerer = struct {
             var source_registry = sources.SourceRegistry.init(arena.allocator());
             _ = try source_registry.add("main.mt", "");
             const module_id = try source_registry.add("my app/user.controller_v-2$.mt", "");
-            const module_name_lowerer = lowering.ModuleNameLowerer.init(arena.allocator(), &source_registry);
+            const module_name_lowerer = lowering.ModuleNameLowerer.init(arena.allocator(), "/", &source_registry);
 
             const module_name = try module_name_lowerer.lower(module_id);
 

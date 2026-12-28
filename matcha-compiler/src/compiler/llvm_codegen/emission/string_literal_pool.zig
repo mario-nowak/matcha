@@ -18,7 +18,7 @@ pub const StringLiteralPool = struct {
     pub fn init(arena: std.mem.Allocator) @This() {
         return .{
             .arena = arena,
-            .string_literal_globals = .{},
+            .string_literal_globals = .empty,
             .string_literal_global_name_by_node_id = std.AutoHashMap(ast.NodeId, []const u8).init(arena),
             .source_path_global_by_module_id = std.AutoHashMap(sources.ModuleId, StringLiteralGlobal).init(arena),
             .string_literal_global_counter = 0,

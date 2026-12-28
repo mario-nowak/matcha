@@ -7,17 +7,13 @@ const std = @import("std");
 // build runner to parallelize the build automatically (and the cache system to
 // know when a step doesn't need to be re-run).
 pub fn build(b: *std.Build) void {
-    // Show the full reference trace for compile errors that originate in the standard library
-    // (for example a bad format string), so the failing call site in our own code is visible.
-    // A `-freference-trace=N` flag on the command line still wins.
-    if (b.reference_trace == null) b.reference_trace = 20;
     // Standard target options allow the person running `zig build` to choose
     // what target to build for. Here we do not override the defaults, which
     // means any target is allowed, and the default is native. Other options
     // for restricting supported target set are available.
     const target = b.standardTargetOptions(.{});
     // Standard optimization options allow the person running `zig build` to select
-    // between Debug, ReleaseSafe, ReleaseFast, and ReleaseSmall. Here we do not
+    // between debug, safe, fast, and small. Here we do not
     // set a preferred release mode, allowing the user to decide how to optimize.
     const optimize = b.standardOptimizeOption(.{});
     const clap = b.dependency("clap", .{});
@@ -387,7 +383,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("runtime/matcha_runtime.zig"),
         .target = target,
         // Every compiled Matcha program links this library, so its mode does not follow the compiler's mode.
-        .optimize = .ReleaseSafe,
+        .optimize = .safe,
         // `startProcess` needs libc on Linux to read the environment it forwards to the child process.
         .link_libc = true,
         .imports = &.{
@@ -437,9 +433,7 @@ pub fn build(b: *std.Build) void {
 
     // This allows the user to pass arguments to the application in the build
     // command itself, like this: `zig build run -- arg1 arg2 etc`
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    run_cmd.addPassthruArgs();
 
     // Creates an executable that will run `test` blocks from the provided module.
     // Here `mod` needs to define a target, which is why earlier we made sure to
@@ -487,18 +481,22 @@ pub fn build(b: *std.Build) void {
     unit_test_step.dependOn(&run_cli_tests.step);
 
     // The e2e tests exercise the installed matcha binary, so their run step
-    // depends on the install step and receives the binary location through the
-    // environment instead of assuming a working directory.
+    // depends on the install step and receives the binary location as a build
+    // option instead of assuming an install prefix.
+    const e2e_options = b.addOptions();
+    e2e_options.addOptionPathUntracked("matcha_binary_path", .{
+        .relative = .{ .base = .install_bin, .sub_path = "matcha" },
+    });
     const e2e_tests_module = b.createModule(.{
         .root_source_file = b.path("tests/e2e/tests.zig"),
         .target = target,
     });
+    e2e_tests_module.addOptions("e2e_options", e2e_options);
     const e2e_tests = b.addTest(.{
         .root_module = e2e_tests_module,
         .filters = test_filters,
     });
     const run_e2e_tests = b.addRunArtifact(e2e_tests);
-    run_e2e_tests.setEnvironmentVariable("MATCHA_BINARY_PATH", b.getInstallPath(.bin, "matcha"));
     run_e2e_tests.setCwd(b.path("."));
     run_e2e_tests.step.dependOn(b.getInstallStep());
     // The run step cannot see that the e2e tests depend on the content of the

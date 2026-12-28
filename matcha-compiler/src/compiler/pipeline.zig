@@ -9,18 +9,19 @@ const llvm_codegen = @import("llvm_codegen");
 
 pub fn generateLlvmIrFromFile(
     arena: std.mem.Allocator,
+    io: std.Io,
     input_path: []const u8,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
-    const file_contents = readInputFile(arena, input_path) catch |read_error| {
-        var stderr_writer = std.fs.File.stderr().writerStreaming(&.{});
+    const file_contents = readInputFile(arena, io, input_path) catch |read_error| {
+        var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
         try stderr_writer.interface.print("error: cannot read input file '{s}': {s}\n", .{ input_path, @errorName(read_error) });
         return error.InputFileUnreadable;
     };
 
     var parser = parsing.Parser.init(arena, diagnostic_store);
-    var module_loader = loading.ModuleLoader.init(arena, diagnostic_store, source_registry, &parser);
+    var module_loader = loading.ModuleLoader.init(arena, io, diagnostic_store, source_registry, &parser);
     const program = try module_loader.load(input_path, file_contents);
 
     const name_resolver = semantic_analysis.name_resolution.NameResolver.init(arena, diagnostic_store);
@@ -50,7 +51,8 @@ pub fn generateLlvmIrFromFile(
     var member_access_lowerer = llvm_codegen.lowering.MemberAccessLowerer.init(arena);
     var binary_operation_lowerer = llvm_codegen.lowering.BinaryOperationLowerer.init(arena);
     var place_lowerer = llvm_codegen.lowering.PlaceLowerer.init(arena);
-    const module_name_lowerer = llvm_codegen.lowering.ModuleNameLowerer.init(arena, source_registry);
+    const working_directory = try std.process.currentPathAlloc(io, arena);
+    const module_name_lowerer = llvm_codegen.lowering.ModuleNameLowerer.init(arena, working_directory, source_registry);
     var structure_layout_lowerer = llvm_codegen.lowering.StructureLayoutLowerer.init(arena, &module_name_lowerer);
     var union_layout_lowerer = llvm_codegen.lowering.UnionLayoutLowerer.init(arena, &module_name_lowerer);
     var function_layout_lowerer = llvm_codegen.lowering.FunctionLayoutLowerer.init(arena, &module_name_lowerer);
@@ -115,19 +117,20 @@ pub fn generateLlvmIrFromFile(
 
 pub fn emitFile(
     arena: std.mem.Allocator,
+    io: std.Io,
     input_path: []const u8,
     output_path: ?[]const u8,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) !void {
-    const llvm_ir = try generateLlvmIrFromFile(arena, input_path, diagnostic_store, source_registry);
+    const llvm_ir = try generateLlvmIrFromFile(arena, io, input_path, diagnostic_store, source_registry);
     const resolved_output_path = output_path orelse try getDefaultLlvmOutputPath(arena, input_path);
-    writeFile(resolved_output_path, llvm_ir) catch |write_error| {
-        var stderr_writer = std.fs.File.stderr().writerStreaming(&.{});
+    writeFile(io, resolved_output_path, llvm_ir) catch |write_error| {
+        var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
         try stderr_writer.interface.print("error: cannot write output file '{s}': {s}\n", .{ resolved_output_path, @errorName(write_error) });
         return error.OutputFileUnwritable;
     };
-    var stdout_writer = std.fs.File.stdout().writerStreaming(&.{});
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &.{});
     try stdout_writer.interface.print("wrote {s}\n", .{resolved_output_path});
 }
 
@@ -146,8 +149,7 @@ pub fn getDefaultBinaryOutputPath(arena: std.mem.Allocator, input_path: []const 
 // The macOS version the compiler was built on. Baking it into the triple keeps
 // the linked binaries consistent with libmatcha_runtime.a, which zig builds for
 // the same native version in the same `zig build`.
-const native_macos_version = if (builtin.os.tag == .macos)
-blk: {
+const native_macos_version = if (builtin.os.tag == .macos) blk: {
     const version = builtin.target.os.version_range.semver.min;
     break :blk std.fmt.comptimePrint("{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
 } else "";
@@ -168,21 +170,17 @@ pub fn getLlvmTargetTriple() []const u8 {
     };
 }
 
-pub fn writeFile(path: []const u8, contents: []const u8) !void {
-    const cwd = std.fs.cwd();
+pub fn writeFile(io: std.Io, path: []const u8, contents: []const u8) !void {
+    const cwd = std.Io.Dir.cwd();
     if (std.fs.path.dirname(path)) |directory| {
-        try cwd.makePath(directory);
+        try cwd.createDirPath(io, directory);
     }
 
-    var file = try cwd.createFile(path, .{});
-    defer file.close();
-    try file.writeAll(contents);
+    try cwd.writeFile(io, .{ .sub_path = path, .data = contents });
 }
 
-fn readInputFile(arena: std.mem.Allocator, input_path: []const u8) ![]const u8 {
-    const file = try std.fs.cwd().openFile(input_path, .{});
-    defer file.close();
-    return file.readToEndAlloc(arena, std.math.maxInt(usize));
+fn readInputFile(arena: std.mem.Allocator, io: std.Io, input_path: []const u8) ![]const u8 {
+    return std.Io.Dir.cwd().readFileAlloc(io, input_path, arena, .unlimited);
 }
 
 fn stemWithoutMatchaExtension(input_path: []const u8) []const u8 {

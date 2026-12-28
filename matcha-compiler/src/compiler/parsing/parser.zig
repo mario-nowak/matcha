@@ -58,7 +58,7 @@ pub const Parser = struct {
 
     pub fn parse(self: *Parser, lexer: lexing.Lexer) !ast.Module {
         self.lexer = lexer;
-        var statements = std.ArrayList(ast.Node){};
+        var statements = std.ArrayList(ast.Node).empty;
 
         while (true) {
             const token = try self.lexer.peek();
@@ -371,7 +371,7 @@ pub const Parser = struct {
     fn parseDestructuring(self: *@This()) CompileError!ast.Destructuring {
         const left_brace_token = try self.lexer.next();
 
-        var entries = std.ArrayList(ast.DestructuringEntry){};
+        var entries = std.ArrayList(ast.DestructuringEntry).empty;
         while ((try self.lexer.peek()).kind != .right_brace) {
             const name_token = try self.lexer.next();
             if (name_token.kind != .identifier) {
@@ -439,8 +439,8 @@ pub const Parser = struct {
             return error.DiagnosticsEmitted;
         }
 
-        var function_definitions = std.ArrayList(ast.Node){};
-        var union_cases = std.ArrayList(ast.UnionCaseDeclaration){};
+        var function_definitions = std.ArrayList(ast.Node).empty;
+        var union_cases = std.ArrayList(ast.UnionCaseDeclaration).empty;
         while (true) {
             const next_token = try self.lexer.peek();
             if (next_token.kind == .right_brace) {
@@ -540,8 +540,8 @@ pub const Parser = struct {
             return error.DiagnosticsEmitted;
         }
 
-        var function_definitions = std.ArrayList(ast.Node){};
-        var fields = std.ArrayList(ast.StructureFieldDeclaration){};
+        var function_definitions = std.ArrayList(ast.Node).empty;
+        var fields = std.ArrayList(ast.StructureFieldDeclaration).empty;
         while (true) {
             const next_token = try self.lexer.peek();
             if (next_token.kind == .right_brace) {
@@ -613,7 +613,7 @@ pub const Parser = struct {
             return error.DiagnosticsEmitted;
         }
 
-        var parameters = std.ArrayList(ast.ParameterDeclaration){};
+        var parameters = std.ArrayList(ast.ParameterDeclaration).empty;
         var next_token = try self.lexer.next();
         while (next_token.kind != .right_parenthesis) : (next_token = try self.lexer.next()) {
             if (next_token.kind != .identifier) {
@@ -1004,7 +1004,7 @@ pub const Parser = struct {
         });
         try self.expectMatchBodyStart();
 
-        var arms = std.ArrayList(ast.MatchArm){};
+        var arms = std.ArrayList(ast.MatchArm).empty;
         var else_token: ?lexing.Token = null;
         var else_arm_expression: ?*ast.Node = null;
         while (true) {
@@ -1048,7 +1048,7 @@ pub const Parser = struct {
     fn parseSubjectlessMatchExpression(self: *Parser, match_token: lexing.Token) CompileError!ast.Node {
         try self.expectMatchBodyStart();
 
-        var arms = std.ArrayList(ast.SubjectlessMatchArm){};
+        var arms = std.ArrayList(ast.SubjectlessMatchArm).empty;
         var else_token: ?lexing.Token = null;
         var else_arm_expression: ?*ast.Node = null;
         while (true) {
@@ -1134,7 +1134,7 @@ pub const Parser = struct {
     }
 
     fn parseBlock(self: *Parser, left_brace_token: lexing.Token) CompileError!ast.Node {
-        var statements = std.ArrayList(ast.Node){};
+        var statements = std.ArrayList(ast.Node).empty;
         var result: ?*ast.Node = null;
 
         while (true) {
@@ -1496,7 +1496,7 @@ pub const Parser = struct {
             return error.DiagnosticsEmitted;
         }
 
-        var fields = std.ArrayList(ast.StructureFieldInitializer){};
+        var fields = std.ArrayList(ast.StructureFieldInitializer).empty;
         while (true) {
             const next_token = try self.lexer.peek();
             if (next_token.kind == .right_brace) {
@@ -1547,7 +1547,7 @@ pub const Parser = struct {
             return error.DiagnosticsEmitted;
         }
 
-        var arguments = std.ArrayList(ast.Node){};
+        var arguments = std.ArrayList(ast.Node).empty;
         while (true) {
             if ((try self.lexer.peek()).kind == .right_parenthesis) {
                 break;
@@ -1586,7 +1586,7 @@ pub const Parser = struct {
             unreachable;
         }
 
-        var elements = std.ArrayList(ast.Node){};
+        var elements = std.ArrayList(ast.Node).empty;
         while (true) {
             if ((try self.lexer.peek()).kind == .right_bracket) {
                 break;

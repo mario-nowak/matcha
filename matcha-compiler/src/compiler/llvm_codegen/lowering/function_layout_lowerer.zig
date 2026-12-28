@@ -45,7 +45,7 @@ pub const FunctionLayoutLowerer = struct {
 
             const function_symbol_id = symbol.id;
             var parameter_layout_index: u32 = 0;
-            var parameter_index_kind_by_definition_index = std.ArrayList(lowering_types.FunctionLayoutParameterIndexKind){};
+            var parameter_index_kind_by_definition_index = std.ArrayList(lowering_types.FunctionLayoutParameterIndexKind).empty;
 
             for (function_information.parameter_symbol_ids) |parameter_symbol_id| {
                 const parameter_type_id = analyzed_program.type_id_by_symbol_id.get(parameter_symbol_id) orelse unreachable;

@@ -23,7 +23,7 @@ pub fn setupLexerPipeline(arena_state: *std.heap.ArenaAllocator, source: []const
 
 pub fn collectTokens(lexer: *lexing.Lexer) ![]lexing.Token {
     const arena = lexer.arena;
-    var tokens = std.ArrayList(lexing.Token){};
+    var tokens = std.ArrayList(lexing.Token).empty;
     while (true) {
         const token = try lexer.next();
         try tokens.append(arena, token);
