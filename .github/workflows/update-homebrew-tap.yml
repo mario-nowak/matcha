@@ -22,7 +22,7 @@ jobs:
   update-tap:
     name: Open Homebrew tap pull request
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'matcha-compiler-v')
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Check out Matcha release tools
