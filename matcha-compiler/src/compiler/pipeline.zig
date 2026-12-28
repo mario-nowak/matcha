@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const ast = @import("ast");
 const parsing = @import("parsing");
 const loading = @import("loading");
 const sources = @import("sources");
@@ -7,10 +8,16 @@ const diagnostics = @import("diagnostics");
 const semantic_analysis = @import("semantic_analysis");
 const llvm_codegen = @import("llvm_codegen");
 
+pub const CompilerPath = enum {
+    current,
+    next,
+};
+
 pub fn generateLlvmIrFromFile(
     arena: std.mem.Allocator,
     io: std.Io,
     input_path: []const u8,
+    compiler_path: CompilerPath,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
@@ -24,6 +31,25 @@ pub fn generateLlvmIrFromFile(
     var module_loader = loading.ModuleLoader.init(arena, io, diagnostic_store, source_registry, &parser);
     const program = try module_loader.load(input_path, file_contents);
 
+    return switch (compiler_path) {
+        .current => generateLlvmIrOnCurrentPath(arena, io, &program, diagnostic_store, source_registry),
+        .next => generateLlvmIrOnNextPath(io),
+    };
+}
+
+fn generateLlvmIrOnNextPath(io: std.Io) ![]const u8 {
+    var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
+    try stderr_writer.interface.print("error: the compiler path behind --next is not implemented yet\n", .{});
+    return error.NextCompilerPathNotImplemented;
+}
+
+fn generateLlvmIrOnCurrentPath(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    program: *const ast.Program,
+    diagnostic_store: *diagnostics.DiagnosticStore,
+    source_registry: *sources.SourceRegistry,
+) ![]const u8 {
     const name_resolver = semantic_analysis.name_resolution.NameResolver.init(arena, diagnostic_store);
     const node_type_analyzer = try semantic_analysis.type_checking.NodeTypeAnalyzer.init(arena, diagnostic_store);
     const structural_validator = semantic_analysis.control_flow_validation.StructuralValidator.init(diagnostic_store);
@@ -44,7 +70,7 @@ pub fn generateLlvmIrFromFile(
         control_flow_validator,
         runtime_representation_analyzer,
     );
-    const analyzed_program = try semantic_analyzer.analyzeProgram(&program);
+    const analyzed_program = try semantic_analyzer.analyzeProgram(program);
 
     var llvm_type_table_lowerer = llvm_codegen.lowering.LlvmTypeTableLowerer.init(arena);
     var call_lowerer = llvm_codegen.lowering.CallLowerer.init(arena);
@@ -120,10 +146,11 @@ pub fn emitFile(
     io: std.Io,
     input_path: []const u8,
     output_path: ?[]const u8,
+    compiler_path: CompilerPath,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) !void {
-    const llvm_ir = try generateLlvmIrFromFile(arena, io, input_path, diagnostic_store, source_registry);
+    const llvm_ir = try generateLlvmIrFromFile(arena, io, input_path, compiler_path, diagnostic_store, source_registry);
     const resolved_output_path = output_path orelse try getDefaultLlvmOutputPath(arena, input_path);
     writeFile(io, resolved_output_path, llvm_ir) catch |write_error| {
         var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
@@ -149,7 +176,8 @@ pub fn getDefaultBinaryOutputPath(arena: std.mem.Allocator, input_path: []const 
 // The macOS version the compiler was built on. Baking it into the triple keeps
 // the linked binaries consistent with libmatcha_runtime.a, which zig builds for
 // the same native version in the same `zig build`.
-const native_macos_version = if (builtin.os.tag == .macos) blk: {
+const native_macos_version = if (builtin.os.tag == .macos)
+blk: {
     const version = builtin.target.os.version_range.semver.min;
     break :blk std.fmt.comptimePrint("{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
 } else "";

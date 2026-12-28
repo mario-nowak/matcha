@@ -11,10 +11,11 @@ pub fn buildFile(
     environment: *const std.process.Environ.Map,
     input_path: []const u8,
     output_path: ?[]const u8,
+    compiler_path: compiler.pipeline.CompilerPath,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
-    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, diagnostic_store, source_registry);
+    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, compiler_path, diagnostic_store, source_registry);
     const binary_output_path = output_path orelse try compiler.pipeline.getDefaultBinaryOutputPath(arena, input_path);
 
     var temp_dir = try TemporaryDirectory.create(arena, io, environment);
@@ -35,10 +36,11 @@ pub fn runFile(
     environment: *const std.process.Environ.Map,
     input_path: []const u8,
     program_arguments: []const []const u8,
+    compiler_path: compiler.pipeline.CompilerPath,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) !u8 {
-    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, diagnostic_store, source_registry);
+    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, compiler_path, diagnostic_store, source_registry);
 
     var temporary_directory = try TemporaryDirectory.create(arena, io, environment);
     defer temporary_directory.delete();

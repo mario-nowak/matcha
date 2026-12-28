@@ -116,5 +116,85 @@ pub const Parser = struct {
                 try std.testing.expectError(error.InputPathWithoutMatchaExtension, result);
             }
         };
+
+        pub const compiler_path = struct {
+            test "selects the next path when emit has the --next flag" {
+                const command_line = "matcha emit --next examples/learning-matcha.mt";
+                var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena_state.deinit();
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                defer iter.deinit();
+                _ = iter.next();
+
+                const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
+
+                try std.testing.expectEqual(.next, command.emit.compiler_path);
+            }
+
+            test "selects the next path when build has the --next flag" {
+                const command_line = "matcha build --next examples/learning-matcha.mt";
+                var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena_state.deinit();
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                defer iter.deinit();
+                _ = iter.next();
+
+                const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
+
+                try std.testing.expectEqual(.next, command.build.compiler_path);
+            }
+
+            test "selects the next path when run has the --next flag" {
+                const command_line = "matcha run --next examples/learning-matcha.mt";
+                var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena_state.deinit();
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                defer iter.deinit();
+                _ = iter.next();
+
+                const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
+
+                try std.testing.expectEqual(.next, command.run.compiler_path);
+            }
+
+            test "selects the current path when emit has no --next flag" {
+                const command_line = "matcha emit examples/learning-matcha.mt";
+                var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena_state.deinit();
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                defer iter.deinit();
+                _ = iter.next();
+
+                const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
+
+                try std.testing.expectEqual(.current, command.emit.compiler_path);
+            }
+
+            test "selects the current path when build has no --next flag" {
+                const command_line = "matcha build examples/learning-matcha.mt";
+                var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena_state.deinit();
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                defer iter.deinit();
+                _ = iter.next();
+
+                const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
+
+                try std.testing.expectEqual(.current, command.build.compiler_path);
+            }
+
+            test "selects the current path when run has no --next flag" {
+                const command_line = "matcha run examples/learning-matcha.mt";
+                var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena_state.deinit();
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                defer iter.deinit();
+                _ = iter.next();
+
+                const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
+
+                try std.testing.expectEqual(.current, command.run.compiler_path);
+            }
+        };
     };
 };
