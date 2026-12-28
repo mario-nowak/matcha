@@ -1,0 +1,126 @@
+{
+  "01-write-while-reading": {
+    "safe": false,
+    "note": "`total` changes while `reader` still needs it. Rust and Matcha reject that. Mojo lets it through, and `copy` is 5. No memory breaks here, but the reader sees a value change under its feet.",
+    "about": "`reader` refers to `total`. Then `total` gets a new value, and after that `reader` is read. Matcha and Rust report the write. Mojo accepts the program, and `copy` is 5."
+  },
+  "02-write-after-reading": {
+    "safe": true,
+    "note": "The same lines in another order. The last read of `reader` is over, so all three accept the write.",
+    "about": "The same four lines, but `reader` is read before `total` changes. All three accept the program."
+  },
+  "03-reference-to-one-field": {
+    "safe": true,
+    "note": "`held` points to `count` only. Matcha and Mojo can say that in the signature. Rust cannot, so it locks the whole `depot`. Without the function, Rust sees it too.",
+    "about": "`countOf` returns a write reference to the field `count`. The caller then changes the other field, `total`, while the reference is still in use. The signatures of Matcha and Mojo name the field. The Rust signature ties the result to the whole `stock`. Without the function, Rust accepts the program."
+  },
+  "04-lending-on": {
+    "safe": false,
+    "note": "`first` lends its access to `second`. Until `second` is done, `first` must wait. Mojo does not check this between local names.",
+    "about": "`second` is made from `first`, so both lead to `x`. Then `first` writes before `second` is done. Matcha and Rust report it. Mojo accepts it."
+  },
+  "05-new-target": {
+    "safe": true,
+    "note": "`view` no longer points to `a`, so `a` is free. Matcha sees that, because it follows the place from line to line. In Rust the lifetime is part of the type, so `a` stays locked. In Mojo the type must list both targets from the start, and Mojo does not check the write to `a` at all.",
+    "about": "A structure holds a reference to `a`, and later to `b`. After that, `a` changes. Matcha follows which place the field points to at each line. In Rust and Mojo, the possible targets are part of the type of `view`. Rust accepts a second variable. Mojo does not check the write to `a`."
+  },
+  "06-one-of-two": {
+    "safe": false,
+    "note": "Nobody knows which of the two `chosen` points to. All three signatures say it well: two places, one shared lifetime, or two origins. Mojo then still allows the write to `b`.",
+    "about": "`pick` returns one of its two arguments, and the caller does not know which one. Then `b` changes while the result is still in use. The signatures name both arguments: two places, one shared lifetime, or two origins."
+  },
+  "07-growing-list": {
+    "safe": false,
+    "note": "The classic bug: the list moves in memory, and `first` points to nothing. All three catch it. In Mojo this check is new in version 1.3.",
+    "about": "A reference points to the first element. Then the list grows, and it may move to other memory. All three report it."
+  },
+  "08-storing-a-reference": {
+    "safe": false,
+    "note": "The function stores `value` in `view`, and the signature does not say so. All three reject the function. The fix is the same everywhere: one name at two places.",
+    "about": "`show` stores its argument in `view`, but the signature does not mention it. All three reject the function. The version with the fix is below each one."
+  },
+  "09-reader-behind-a-writer": {
+    "safe": true,
+    "note": "`next` changes the parser, but the tokens are behind a read reference. So `first` stays valid. All three accept it.",
+    "about": "`next` moves the parser forward and returns a token. The first token is still in use when `next` runs again. The tokens belong to `source`, not to the parser. All three accept the program."
+  },
+  "10-two-places-in-an-arena": {
+    "safe": true,
+    "note": "Each call gives a fresh place. Matcha says so with `new`. Rust gets there because `alloc` needs only read access to the arena. Mojo has no arena in its standard library, so this one is hand-made.",
+    "about": "An arena hands out memory and frees all of it at once. Here it holds two values, and both are used at the same time. Rust uses the crate `bumpalo`. Mojo has no arena in its standard library, so the example brings a small one."
+  },
+  "11-freeing-an-arena": {
+    "safe": false,
+    "note": "`node` is in memory that is gone. All three catch it. Mojo's message talks about an uninitialized value, which hides the real reason.",
+    "about": "The arena goes away while `node` still points into it. All three report it."
+  },
+  "12-reference-inside-a-new-place": {
+    "safe": false,
+    "note": "`link` is in the arena, and its `target` points to `a`. The Matcha signature says both in one line: `Link[value.*]` is in a new place of the arena. Mojo lets the write to `a` through.",
+    "about": "`remember` puts a `Link` into the arena, and the link refers to `a`. Then `a` changes while the link is still in use. Matcha and Rust report it. Mojo accepts it."
+  },
+  "13-every-node-in-a-list": {
+    "safe": true,
+    "note": "Only the names change, so `comment` does not depend on `fresh`. Matcha and the fixed Rust version say it the same way: the type has one name for the names and one for the comments. With a single lifetime, Rust rejects the program, and so would Matcha.",
+    "about": "`rename` gives every node of a list a new name, which refers to `fresh`. The comments still refer to `old`. Then `fresh` changes while a comment is in use. The type needs two names to tell the two apart. The first Rust version has only one."
+  },
+  "14-only-this-node": {
+    "safe": true,
+    "note": "`setName` changes one node, and the next one keeps its old name. No signature can say \"only this node\", because all nodes share the place `names`. So Matcha and Rust reject a safe program. That is the price of names that hold at any depth. Mojo accepts it, but it does not check the write to `fresh` at all.",
+    "about": "`setName` changes the name of one node. The next node keeps its old name. Then `fresh` changes while the old name is in use. In Matcha and Rust, all names of the list have the same place or lifetime, so both reject the program. Mojo does not check the write to `fresh`."
+  },
+  "15-one-side-of-a-tree": {
+    "safe": true,
+    "note": "`right` points to the right side, and the left side changes. Matcha and Mojo accept it. Rust rejects it, unless the code reads `&pair.right` directly, without the function.",
+    "about": "`rightOf` returns a reference to the right side of a fork. Then the left side gets a new value while the reference is in use. Rust accepts it without the function."
+  },
+  "16-an-error-in-the-middle": {
+    "safe": false,
+    "note": "If `load` fails, the box must be freed. Rust and Mojo do that on their own. In Matcha you must write `errdefer`, and the checker complains if you forget it. That is the price of explicit frees.",
+    "about": "`make` allocates a box, and then `load` may fail. In Rust and Mojo, the box is freed on its own when the function ends. Matcha frees explicitly, so the error path needs an `errdefer`. The checker reports the missing one."
+  },
+  "1-json-parser": {
+    "safe": true,
+    "best": "Rust",
+    "note": "The texts of the tree point into the input. Matcha and Rust say the same thing: the types name their source once. Rust writes `'t` once at `impl<'t> Parser<'t>`, and most methods stay clean. Matcha repeats `[source]` on each function. If methods stand inside their type, that goes away.",
+    "signature": [
+      "item parseObject[source](",
+      "fn parse_object(",
+      "def parse_object("
+    ],
+    "about": "A parser turns a text into a tree of values. The texts in the tree are not copied: they refer to the input. `readTitle` parses the input, looks up a title, frees the tree and returns the title, which still refers to the input."
+  },
+  "2-syntax-tree": {
+    "safe": true,
+    "best": "Rust, by a little",
+    "note": "`Expression` has two places: `nodes` for the other nodes, and `source` for the texts. The functions only pass them on, as in Rust. A new kind of node changes no signature. Matcha needs more notation, because it also says where the result itself is: `-> new arena.*`.",
+    "signature": [
+      "item parseSum[source](",
+      "fn parse_sum<",
+      "def parse_sum["
+    ],
+    "about": "A parser reads sums, names and calls, and puts the nodes into an arena. The nodes refer to each other, and the names refer to the source text. `simplify` adds up numbers and builds new nodes next to the old ones."
+  },
+  "3-type-checker": {
+    "safe": true,
+    "best": "Even",
+    "note": "`check` writes types into the tree and names into the scope. Matcha and Rust are now nearly the same: two names, always the same ones. The names in Matcha are words, and `text -> names` stands where Rust writes `&'s str`.",
+    "signature": [
+      "item check[names, types](",
+      "fn check<",
+      "def check["
+    ],
+    "about": "`check` walks through a tree, finds the type of each node and stores it there. A scope keeps the names that are known at each point, with their types. Names refer to the source text, and types belong to someone else."
+  },
+  "4-cache": {
+    "safe": true,
+    "best": "Matcha",
+    "note": "This is where Matcha is best. You write the natural code: search, return, or else load. Rust rejects it with three errors, and the fix takes a detour through an index. Its `main` changes too: it asks for the page twice, because `cache.hits` cannot be read while `page` is in use. In Matcha it can. Mojo is nearly as good.",
+    "signature": [
+      "item getPage(",
+      "fn get_page(",
+      "def get_page("
+    ],
+    "about": "A cache keeps a few pages. `getPage` returns a page that the caller may change, and loads it first if it is missing. If the cache is full, the oldest page goes. The first Rust version searches with a loop and returns from it. The version that compiles looks for the index first. Its `main` also asks for the page twice."
+  }
+}

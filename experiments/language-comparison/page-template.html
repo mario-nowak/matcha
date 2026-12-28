@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{#opinion}}Matcha, Rust and Mojo{{/opinion}}{{#neutral}}Twenty programs, three languages{{/neutral}}</title>
+<meta name="claude:search" content="A side-by-side comparison of the programming languages Matcha, Rust and Mojo. It shows sixteen short snippets and four larger programs about references, arenas and memory, with the notation for memory highlighted and the verdict of each compiler. Readers scan a table of verdicts and open the code. White page with a cobalt title strip and code panels.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#10131f,#e9ecf7);--soft:light-dark(#525a70,#a4adc6);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d5dcf2,#2a3352);--blue:#1240e0;--link:light-dark(#1240e0,#8fa8ff);--mark:light-dark(#ffe27a,#6b5200);--markink:light-dark(#2b2100,#ffeeb0);--good:light-dark(#dfe7ff,#1d2a55);--goodink:light-dark(#0f2fa8,#bccbff);--strict:light-dark(#ffe1cc,#5a2a08);--strictink:light-dark(#8a3500,#ffcfae);--miss:light-dark(#ffd6e0,#5c1230);--missink:light-dark(#98062f,#ffc0d1);--wait:light-dark(#e6e6ea,#33374a);--waitink:light-dark(#41454f,#d3d6e3)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0;text-wrap:balance}
+a{color:var(--link)}
+.band{padding:clamp(26px,4vw,52px) max(4vw,16px)}
+.band>*{max-width:1400px;margin-inline:auto}
+.top{background:var(--blue);color:#fff}
+.top h1{font-size:clamp(30px,4.6vw,48px)}
+.top p{max-width:1400px;margin-top:14px;font-size:17px}
+.top p span{display:block;max-width:68ch}
+.zone{background:var(--zone)}
+h2{font-size:clamp(24px,3vw,34px)}
+.lead{max-width:1400px}.lead span{display:block;max-width:68ch}
+.two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:7px 8px 7px 0;border-bottom:1px solid var(--line);font-weight:400}
+thead th{font-weight:600}
+tbody th a{color:inherit;text-decoration-color:var(--line);text-underline-offset:3px}
+tbody th a:hover{text-decoration-color:currentColor}
+td{width:19%}
+.split th{padding-top:20px;font-weight:600}
+b.good,b.strict,b.miss,b.wait{display:inline-block;padding:2px 8px;border-radius:4px;font:600 13px/1.4 Inter,sans-serif}
+.good{background:var(--good);color:var(--goodink)}.strict{background:var(--strict);color:var(--strictink)}.miss{background:var(--miss);color:var(--missink)}.wait{background:var(--wait);color:var(--waitink)}
+dl{margin:18px 0 0;font-size:15px;display:grid;gap:8px}dl div{display:flex;gap:10px;align-items:baseline}dt{flex:none}dd{margin:0;color:var(--soft)}
+.bars h3{font-size:17px;margin:22px 0 8px}.bars h3 a{color:inherit;text-decoration-color:var(--line)}
+.bars p{display:flex;align-items:center;gap:10px;margin:5px 0;font-size:15px}
+.bars span{width:62px;flex:none}.bars i{height:16px;background:var(--mark);min-width:3px}.bars b{font-weight:600;font-variant-numeric:tabular-nums}
+.find{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,44px);margin-top:26px}
+.find h3{font-size:20px;margin-bottom:8px}.find p{margin:0}
+article{padding:34px 0;border-top:1px solid var(--line)}
+article:first-of-type{margin-top:26px}
+article header{max-width:78ch;margin-bottom:16px}
+article h3{font-size:clamp(20px,2.4vw,26px)}
+article header p{margin:10px 0 0}
+.best{color:var(--soft)}.best strong{color:var(--ink)}
+.codes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.codes section{background:var(--zone);border-radius:6px;overflow:hidden}
+.zone .codes section{background:var(--bg)}
+h4{margin:0;padding:11px 14px;font:600 15px/1.5 Inter,sans-serif;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.planned{font:400 13px/1.4 Inter,sans-serif;color:var(--soft)}
+pre{margin:0;padding:4px 14px 14px;font:13px/1.6 "JetBrains Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre,code{font-variant-ligatures:none}
+.signatures{border:2px solid var(--blue);border-radius:6px;margin-bottom:14px;display:grid;grid-template-columns:88px minmax(0,1fr);padding-bottom:6px}
+.signatures h4{grid-column:1/-1}.signatures p{margin:0;padding:7px 0 7px 14px;font-weight:600;font-size:15px}.signatures pre{padding:8px 14px;font-size:14px}
+mark{-webkit-box-decoration-break:clone;box-decoration-break:clone}
+article code{font-family:"JetBrains Mono",ui-monospace,monospace}
+p code{font-size:.9em;overflow-wrap:anywhere}
+pre i{font-style:normal;color:var(--soft)}
+mark{background:var(--mark);color:var(--markink);border-radius:3px;padding:1px 2px;margin:0 -2px}
+.message{margin:0;padding:10px 14px;border-top:1px solid var(--line);font-size:13.5px;color:var(--soft);overflow-wrap:anywhere}
+:focus-visible{outline:3px solid var(--link);outline-offset:2px}
+@media(max-width:1080px){.codes{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:10px}.codes section{flex:0 0 min(88%,620px);scroll-snap-align:start}}
+@media(max-width:820px){.two,.find{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.signatures{grid-template-columns:minmax(0,1fr)}.signatures p{padding-bottom:0}table{font-size:13px}td{width:21%}b.good,b.strict,b.miss,b.wait{padding:2px 5px;font-size:13px}th,td{padding-right:5px}}
+</style>
+</head>
+<body>
+<div class="band top">
+<h1>{{#opinion}}Matcha names places like Rust names lifetimes, and it can also point at a single field{{/opinion}}{{#neutral}}Twenty programs about memory, in Matcha, Rust and Mojo{{/neutral}}</h1>
+<p><span>Twenty examples in three languages. Every Rust and Mojo version went through the real compiler, and Matcha through the prototype checker. Yellow marks the notation that is only there for memory.</span></p>
+</div>
+<div class="band">
+<div class="two">
+<div>
+<h2>What each compiler says</h2>
+<table>
+<thead><tr><th>Example</th><th>Matcha</th><th>Rust</th><th>Mojo</th></tr></thead>
+<tbody>
+{{SNIPPET_ROWS}}
+<tr class="split"><th colspan="4">Larger programs</th></tr>
+{{PROGRAM_ROWS}}
+</tbody>
+</table>
+<dl>
+<div><dt><b class="good">Works</b> <b class="good">Caught</b></dt><dd>{{#opinion}}The right answer.{{/opinion}}{{#neutral}}A safe program is accepted, or a mistake is reported.{{/neutral}}</dd></div>
+<div><dt><b class="strict">Rejected</b></dt><dd>The program is safe, but the compiler refuses it.</dd></div>
+<div><dt><b class="miss">Lets it through</b></dt><dd>A value changes while someone still reads or writes it.</dd></div>
+</dl>
+</div>
+<div>
+<h2>How much notation the larger programs need</h2>
+<p>Characters of yellow notation in the version that compiles. {{#opinion}}A rough measure: it counts how much there is, not how hard it is.{{/opinion}}{{#neutral}}Spaces do not count.{{/neutral}}</p>
+{{BARS}}
+</div>
+</div>
+</div>
+{{#opinion}}
+<div class="band zone">
+<h2>What I take from it</h2>
+<div class="find">
+<div><h3>Better than Rust: functions that hand out references</h3><p>A path names the exact field, so the caller can keep using the rest. Matcha also follows a reference from line to line, so a new target frees the old one. Rust rejects six safe examples here at the first attempt, and Matcha rejects one.</p></div>
+<div><h3>As good as Rust, but longer: data full of references</h3><p>Types name their places once, and the functions pass them on. The three programs with such data say the same as in Rust. They need more than twice as many characters, but only a few more marks (37 and 33 in the syntax tree): the names are words such as <code>source</code>, where Rust writes <code>'s</code>.</p></div>
+<div><h3>Mojo is closer than we thought</h3><p>It can also name a single field in a signature. But it protects only against memory that is gone. It does not stop one name from changing a value that another name still reads.</p></div>
+</div>
+</div>
+</div>
+{{/opinion}}
+<div class="band zone">
+<h2>How to read the Matcha signatures</h2>
+<div class="rules">
+<ul>
+<li><code>-&gt;</code> says where a reference points: to a name such as <code>names</code>, or to a path such as <code>stock.*.count</code>.</li>
+<li><code>[names, types]</code> gives a type the places that it needs inside. A type or a function declares such names in brackets.</li>
+<li>The same name twice means that both references may point into the same places. So <code>declare</code> shows that the scope may keep <code>name</code> and <code>type</code>.</li>
+<li>A parameter without a name points to a place of its own. Then the function cannot keep it.</li>
+<li>Inside a function, the compiler follows each reference from line to line. A new target frees the old one.</li>
+<li><code>-&gt; new arena.*</code> is a new place in the arena, which nobody else can reach.</li>
+</ul>
+<pre><code>{{NOTATION_EXAMPLE}}</code></pre>
+</div>
+</div>
+<div class="band">
+<h2>Larger programs</h2>
+<p class="lead"><span>{{#opinion}}These count most, because short examples flatter every notation. The Matcha code is what the language should look like.{{/opinion}}{{#neutral}}Four programs of 40 to 130 lines. The Matcha code is what the language should look like.{{/neutral}} The checker saw a program with the same structure and the same signatures in the syntax of the prototype.</span></p>
+{{PROGRAMS}}
+</div>
+<div class="band zone">
+<h2>Short snippets</h2>
+<p class="lead"><span>{{#opinion}}The sixteen from our reading test, now in the real notation. Where a version is wrong and the fix is interesting, the fix is below it.{{/opinion}}{{#neutral}}Sixteen programs with one idea each. Some have a mistake on purpose. Some of those also show the fix, below the first version.{{/neutral}}</span></p>
+{{SNIPPETS}}
+</div>
+<div class="band">
+<h2>{{#opinion}}How far to trust this{{/opinion}}{{#neutral}}How it was made{{/neutral}}</h2>
+<p class="lead"><span>An AI assistant wrote all versions. It knows Rust better than Mojo, so a Mojo expert may write some of it shorter. The versions were written with rustc 1.96 and Mojo 1.3. The Rust arena stands in for the crate <code>bumpalo</code> with the same signatures.</span></p>
+</div>
+</body>
+</html>

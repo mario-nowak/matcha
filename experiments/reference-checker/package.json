@@ -1,0 +1,17 @@
+{
+  "name": "reference-checker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "node scripts/check.ts",
+    "fuzz": "FUZZ_RUNS=${FUZZ_RUNS:-1000000} vitest run tests/differential.test.ts --testTimeout=0",
+    "fuzz:parallel": "node scripts/fuzz-parallel.mjs"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.1",
+    "typescript": "^7.1.2",
+    "vitest": "^4.1.12"
+  }
+}

@@ -78,7 +78,7 @@ jobs:
             platform: linux
             platform_name: Linux x86_64
             arch: x86_64
-          - os: macos-14
+          - os: macos-15
             platform: macos
             platform_name: macOS arm64
             arch: arm64
@@ -120,7 +120,7 @@ jobs:
   rehearse:
     name: Rehearse release bundle and Homebrew formula
     needs: [prepare, build]
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Check out repository
