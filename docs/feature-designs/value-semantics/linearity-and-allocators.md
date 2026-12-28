@@ -274,9 +274,11 @@ held.* = 3;
 
 ## 12. Build order
 
-The compiler today has heap structures with identity, a garbage collector and no references. So the first stages are the ones of `compiler-plan.md`: value semantics, references, the core of the checker, and signatures with places.
+The list of stages is in `compiler-plan.md`, section "Stages". This section gives the reasons for its order.
 
-This design changes the heap stage of that plan. `Box` and `List` are library code, so they need generic structures, `linear`, the constraints and the unsafe layer before them. In the plan, generics are the last stage.
+The compiler today has heap structures with identity, a garbage collector and no references. So the first stages are value semantics, references, the core of the checker, and signatures with places.
+
+This design changes the heap stage. `Box` and `List` are library code, so they need generic structures, `linear`, the constraints and the unsafe layer before them. Before 2026-12-28, the plan had generics as the last stage.
 
 The current plan, not yet decided: library `Box<T>` and `List<T>` for one allocator first, and the lease later.
 

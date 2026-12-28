@@ -1,6 +1,6 @@
 # Plan: from the prototype to the real compiler
 
-Date: 2026-12-20. Updated on 2026-12-23 for the path model and the notation with arrows and brackets. Status: the hybrid restart is decided. The stages are a proposal.
+Date: 2026-12-20. Updated on 2026-12-23 for the path model and the notation with arrows and brackets. Updated on 2026-12-28 for a new order of the stages. Status: the hybrid restart is decided. The stages are a proposal.
 
 ## Where the compiler is today
 
@@ -72,7 +72,7 @@ Two real programs decide it, not the old e2e tests. Those tests partly encode th
 | 1BRC | `matcha-compiler/examples/one-billion-row-challenge` | It prints `expected-output.txt` for `measurements.txt`. |
 
 1. Both programs have a paper port here: `todo-api-round-trip.draft.mt` and `one-billion-row-challenge.draft.mt`. The ports still use the older syntax with `alias`. They must move to the syntax of `learning-matcha-systems-draft2.mt` first.
-2. Both need lists, strings, unions and errors. The JSON parser also needs recursive types, and 1BRC needs file input. So both can work after stage 6. Neither needs closures. `List<T>` can be built into the compiler until stage 7.
+2. Both need lists, strings, unions and errors. The JSON parser also needs recursive types, and 1BRC needs file input. So both can work after stage 8. Neither needs closures, contracts or an arena. `List<T>` is library code from stage 7 on.
 3. Proposal: 1BRC must not get slower. The old path takes 102 seconds for the full input.
 4. Proposal: the e2e tests that still make sense must pass too. The others are rewritten or deleted.
 
@@ -84,17 +84,24 @@ Each stage ends with working programs, e2e tests, and the differential test agai
 2. **References.**
    - Syntax and types for `*T`, `&T`, `*x`, `&x` and `.*`.
    - `*` is a prefix in expression position and multiplication between operands, so the parser can tell them apart.
+   - `moving` arrives here, because a `&T` cannot be copied.
 3. **The core of the checker** (model sections 1 to 5): locals, branches, loops and fields, with the rules L1 to L5. Diagnostics get a second span ("still in use here").
 4. **Signatures with places** (section 6): `-> stock.*.count`, `View[source]`, and names on types and functions. A call is a borrow through its arguments, and a function may move references inside one name. L6 checks each function body against its signature.
-5. **Heap memory, explicit from the start** (sections 7, 11 and 12): allocators, `Box`, `List`, slices, `String`, `free`, `defer`, files and arenas. L7 checks that nothing is forgotten.
-6. **Errors, unions and recursive types** (sections 8 and 11): `!`, `try`, `errdefer`, `match`, and the folds that keep recursive paths finite. After this stage, the JSON parser and 1BRC run, and the old path goes.
-7. **Closures and generics** (sections 9 and 10).
-8. **Later: a WASM target.** Without a GC, LLVM's `wasm32` target needs only a small runtime: an allocator over linear memory, and WASI for I/O. The runtime interface for allocators and I/O should stay independent of the target from stage 5 on.
+5. **Generics and strictness** (model section 10, and sections 1 and 2 of `linearity-and-allocators.md`): generic functions and structures, `linear`, "fields decide", the table of built-in types, `Discardable` and `Copyable`, and `defer`. L7 checks that nothing is forgotten. This stage needs no heap. A `linear structure` such as `Transaction` is enough to test it.
+6. **The unsafe layer** (section 3 of `linearity-and-allocators.md`): `RawPointer<T>`, `RawAddress`, `unsafe` blocks, taking a linear value apart inside its own type, and an allocator in the runtime.
+7. **Library containers for one allocator** (model section 7, and sections 5 and 6 of `linearity-and-allocators.md`): `Memory<T>`, `Box<T>`, `List<T>`, slices, `String` and `File`. They are library code in the shape of the final design, with the lease fixed to one type.
+8. **Errors, unions and recursive types** (model sections 8 and 11): `!`, `try`, `errdefer`, `match`, and the folds that keep recursive paths finite. After this stage, the JSON parser and 1BRC run, and the old path goes.
+9. **Contracts and the lease** (sections 4 and 7 of `linearity-and-allocators.md`): `Lease`, `Memory<T, L>`, `Allocator`, and arenas. The lease arrives as one more type parameter on the containers of stage 7.
+10. **Closures** (model section 9).
+11. **Later: a WASM target.** Without a GC, LLVM's `wasm32` target needs only a small runtime: an allocator over linear memory, and WASI for I/O. The runtime interface for allocators and I/O should stay independent of the target from stage 6 on.
+
+Changed on 2026-12-28. Before, the heap was stage 5 with `Box`, `List` and arenas built into the compiler, and generics came last together with closures. `Box` and `List` are now library code, so generics, `linear` and the unsafe layer come before them. Section 12 of `linearity-and-allocators.md` has the reasons.
 
 ## The rules to implement
 
 1. **References:** `path-model.md`. It has seven general rules, L1 to L7. The checker must not contain a rule that the model does not explain.
-2. **Types and syntax:** `reference-rules.md`, the rules marked `checker type`. Its section "Stages" maps topics to the stages above. Its section "How the checker works" describes the old checker and is out of date.
+2. **Types and syntax:** `reference-rules.md`, the rules marked `checker type`. Its section "Stages" maps topics to the stage numbers from before 2026-12-28. Its section "How the checker works" describes the old checker and is out of date.
+3. **Strictness, generics, the unsafe layer, containers and allocators:** `linearity-and-allocators.md`. It is a sketch, and nothing in it has run in a checker. Where it differs from the two documents above, it is the newer one. It has no `^` on parameters and calls, and no built-in `Box` or `List`.
 
 ## What the checker needs from the MIR
 
@@ -104,9 +111,11 @@ The checker sees only a few basic operations. The MIR must contain them, or the 
 |---|---|
 | `borrow`, `copy`, `move`, `store`, the end of names, branches and merges | 3 |
 | `call` with the places of its signature, `leave` at each return | 4 |
-| `take` (for `replace` and `drain`), `make`, `release`, `create` | 5 |
-| `attempt` after each call that can fail | 6 |
-| `bundle` for closures | 7 |
+| `make`, `release` | 5 |
+| `take` (for `replace` and `drain`) | 7 |
+| `attempt` after each call that can fail | 8 |
+| `create` | 9 |
+| `bundle` for closures | 10 |
 
 1. **Each value on its way gets a temporary.** The checker needs to know what a half-finished statement holds, for example when a `try` fails in the middle.
 2. **Each exit is explicit.** For `return`, `fail` and `try`, the MIR contains the deferred statements and the ends of all names, block by block.
@@ -133,11 +142,15 @@ The prototype keeps paying off if the real compiler can be compared against it.
 3. **Multiple diagnostics.** One error at a time is enough to start.
 4. **Automatic frees.** The prototype also has an automatic mode without `explicit frees;`. The plan is that the real compiler has only explicit frees.
 5. **The name.** Matcha, or Ziel ("target" in German, close to Zig). A rename is cheapest now, before the new compiler has users.
+6. **Errors before the heap, or after?** `allocate` can fail, so stage 7 wants `!` and `try` from stage 8. Either errors move in front of stage 6, or allocation stops the program at first and becomes fallible later. Suggested: errors first. Then `allocate` is fallible from its first day, and no library signature changes later.
+7. **Where `defer` and `errdefer` go.** A linear value must be consumed on every path. Without them, stage 5 is painful to use. `defer` is in stage 5 for now, and `errdefer` comes with errors.
+8. **Paths in results.** A path such as `-> stock.*.count` is a small gain over a result that names only an argument (open point 9 in `linearity-and-allocators.md`). Decide before stage 4. Leaving paths out is cheaper than removing them.
+9. **The oracle for stages 5 to 7.** The prototype has no `linear`, no generic structures and no unsafe layer. Either it grows with these stages, or they have no oracle.
 
 ## Rough size
 
 | Part | Estimate |
 |---|---|
 | Stage 1 (new type checker core, MIR, LLVM emission from the MIR) | the largest step, about 3,000 to 4,000 lines with tests |
-| The checker, stages 3 to 7 | about 3,000 lines with tests. The TypeScript checker has about 1,850 lines for the whole language, and it uses the type pass of the prototype. |
-| Stage 5 (heap memory) | runtime, library code and emission, about 2,000 lines |
+| The checker, stages 3 to 10 | about 3,000 lines with tests. The TypeScript checker has about 1,850 lines for the whole language, and it uses the type pass of the prototype. |
+| Stages 6 and 7 (the unsafe layer and library containers) | runtime, library code and emission, about 2,000 lines. This estimate is from the older stage 5, with built-in containers. |
