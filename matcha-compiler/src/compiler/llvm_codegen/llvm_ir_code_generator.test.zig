@@ -1233,7 +1233,7 @@ pub const LlvmIrCodeGenerator = struct {
 
             test "lowers indexed assignment to a bounds checked store" {
                 const source =
-                    \\val numbers = [1];
+                    \\var numbers = [1];
                     \\numbers[0] = 2;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1287,100 +1287,6 @@ pub const LlvmIrCodeGenerator = struct {
                     \\    %value.13 = load ptr, ptr %value.9
                     \\    %value.14 = getelementptr inbounds i64, ptr %value.13, i64 0
                     \\    store i64 2, ptr %value.14
-                    \\    ret i32 0
-                    \\}
-                    \\
-                );
-            }
-
-            test "lowers append to the runtime slot helper and a typed store" {
-                const source =
-                    \\val numbers = [1];
-                    \\numbers.append(2);
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupLlvmIrCodeGeneratorFixture(&arena, source);
-
-                const llvm_ir = try fixture.llvm_ir_code_generator.generateLlvmIr(fixture.analyzed_program);
-
-                try expect(llvm_ir).toMatch(
-                    \\target triple = "x86_64-unknown-linux-gnu"
-                    \\
-                    \\declare void @matcha.compiler_module.runtime.function.initiateGarbageCollector()
-                    \\declare ptr @matcha.compiler_module.runtime.function.allocate(i64)
-                    \\declare ptr @matcha.compiler_module.runtime.function.allocateAtomic(i64)
-                    \\declare void @matcha.compiler_module.runtime.function.initArguments(i32, ptr)
-                    \\declare ptr @matcha.compiler_module.runtime.function.arrayAppendSlot(ptr, i64)
-                    \\
-                    \\%matcha.compiler_module.builtin.type.string = type { ptr, i64 }
-                    \\%matcha.compiler_module.builtin.type.array = type { i64, i64, ptr }
-                    \\
-                    \\define i32 @main(i32 %parameter.argc, ptr %parameter.argv) {
-                    \\entry:
-                    \\    %address.binding.numbers.0 = alloca ptr
-                    \\    call void @matcha.compiler_module.runtime.function.initiateGarbageCollector()
-                    \\    call void @matcha.compiler_module.runtime.function.initArguments(i32 %parameter.argc, ptr %parameter.argv)
-                    \\    %value.0 = call ptr @matcha.compiler_module.runtime.function.allocate(i64 ptrtoint (ptr getelementptr (%matcha.compiler_module.builtin.type.array, ptr null, i64 1) to i64))
-                    \\    %value.1 = call ptr @matcha.compiler_module.runtime.function.allocate(i64 ptrtoint (ptr getelementptr (i64, ptr null, i64 1) to i64))
-                    \\    %value.2 = getelementptr inbounds i64, ptr %value.1, i64 0
-                    \\    store i64 1, ptr %value.2
-                    \\    %value.3 = getelementptr inbounds %matcha.compiler_module.builtin.type.array, ptr %value.0, i32 0, i32 0
-                    \\    store i64 1, ptr %value.3
-                    \\    %value.4 = getelementptr inbounds %matcha.compiler_module.builtin.type.array, ptr %value.0, i32 0, i32 1
-                    \\    store i64 1, ptr %value.4
-                    \\    %value.5 = getelementptr inbounds %matcha.compiler_module.builtin.type.array, ptr %value.0, i32 0, i32 2
-                    \\    store ptr %value.1, ptr %value.5
-                    \\    store ptr %value.0, ptr %address.binding.numbers.0
-                    \\    %value.6 = load ptr, ptr %address.binding.numbers.0
-                    \\    %value.7 = call ptr @matcha.compiler_module.runtime.function.arrayAppendSlot(ptr %value.6, i64 ptrtoint (ptr getelementptr (i64, ptr null, i64 1) to i64))
-                    \\    store i64 2, ptr %value.7
-                    \\    ret i32 0
-                    \\}
-                    \\
-                );
-            }
-
-            test "appends to an array of unit without calling the runtime" {
-                const source =
-                    \\val values: unit[] = [unit];
-                    \\values.append(unit);
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupLlvmIrCodeGeneratorFixture(&arena, source);
-
-                const llvm_ir = try fixture.llvm_ir_code_generator.generateLlvmIr(fixture.analyzed_program);
-
-                try expect(llvm_ir).toMatch(
-                    \\target triple = "x86_64-unknown-linux-gnu"
-                    \\
-                    \\declare void @matcha.compiler_module.runtime.function.initiateGarbageCollector()
-                    \\declare ptr @matcha.compiler_module.runtime.function.allocate(i64)
-                    \\declare ptr @matcha.compiler_module.runtime.function.allocateAtomic(i64)
-                    \\declare void @matcha.compiler_module.runtime.function.initArguments(i32, ptr)
-                    \\
-                    \\%matcha.compiler_module.builtin.type.string = type { ptr, i64 }
-                    \\%matcha.compiler_module.builtin.type.array = type { i64, i64, ptr }
-                    \\
-                    \\define i32 @main(i32 %parameter.argc, ptr %parameter.argv) {
-                    \\entry:
-                    \\    %address.binding.values.0 = alloca ptr
-                    \\    call void @matcha.compiler_module.runtime.function.initiateGarbageCollector()
-                    \\    call void @matcha.compiler_module.runtime.function.initArguments(i32 %parameter.argc, ptr %parameter.argv)
-                    \\    %value.0 = call ptr @matcha.compiler_module.runtime.function.allocate(i64 ptrtoint (ptr getelementptr (%matcha.compiler_module.builtin.type.array, ptr null, i64 1) to i64))
-                    \\    %value.1 = getelementptr inbounds %matcha.compiler_module.builtin.type.array, ptr %value.0, i32 0, i32 0
-                    \\    store i64 1, ptr %value.1
-                    \\    %value.2 = getelementptr inbounds %matcha.compiler_module.builtin.type.array, ptr %value.0, i32 0, i32 1
-                    \\    store i64 1, ptr %value.2
-                    \\    %value.3 = getelementptr inbounds %matcha.compiler_module.builtin.type.array, ptr %value.0, i32 0, i32 2
-                    \\    store ptr null, ptr %value.3
-                    \\    store ptr %value.0, ptr %address.binding.values.0
-                    \\    %value.4 = load ptr, ptr %address.binding.values.0
-                    \\    %value.5 = getelementptr inbounds %matcha.compiler_module.builtin.type.array, ptr %value.4, i32 0, i32 0
-                    \\    %value.6 = load i64, ptr %value.5
-                    \\    %value.7 = add i64 %value.6, 1
-                    \\    store i64 %value.7, ptr %value.5
                     \\    ret i32 0
                     \\}
                     \\
@@ -1537,7 +1443,7 @@ pub const LlvmIrCodeGenerator = struct {
             test "omits element storage for an array of unit" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\val values: unit[] = [unit, unit];
+                    \\val values: [2]unit = [unit, unit];
                     \\printInt(values.length);
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1718,10 +1624,9 @@ pub const LlvmIrCodeGenerator = struct {
 
             test "lowers the input builtins to runtime calls" {
                 const source =
-                    \\item { readLine, readFile, getArguments } = import "builtin";
+                    \\item { readLine, readFile } = import "builtin";
                     \\val line = readLine();
                     \\val input = readFile("input.txt");
-                    \\val arguments = getArguments();
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -1738,7 +1643,6 @@ pub const LlvmIrCodeGenerator = struct {
                     \\declare void @matcha.compiler_module.runtime.function.initArguments(i32, ptr)
                     \\declare void @matcha.compiler_module.builtin.function.readFile(ptr, ptr, i64)
                     \\declare void @matcha.compiler_module.builtin.function.readLine(ptr)
-                    \\declare ptr @matcha.compiler_module.builtin.function.getArguments()
                     \\
                     \\%matcha.compiler_module.builtin.type.string = type { ptr, i64 }
                     \\%matcha.compiler_module.builtin.type.array = type { i64, i64, ptr }
@@ -1751,7 +1655,6 @@ pub const LlvmIrCodeGenerator = struct {
                     \\    %address.binding.line.0 = alloca %matcha.compiler_module.builtin.type.string
                     \\    %address.synthetic.1 = alloca %matcha.compiler_module.builtin.type.string
                     \\    %address.binding.input.0 = alloca %matcha.compiler_module.builtin.type.string
-                    \\    %address.binding.arguments.0 = alloca ptr
                     \\    call void @matcha.compiler_module.runtime.function.initiateGarbageCollector()
                     \\    call void @matcha.compiler_module.runtime.function.initArguments(i32 %parameter.argc, ptr %parameter.argv)
                     \\    call void @matcha.compiler_module.builtin.function.readLine(ptr %address.synthetic.0)
@@ -1765,86 +1668,6 @@ pub const LlvmIrCodeGenerator = struct {
                     \\    call void @matcha.compiler_module.builtin.function.readFile(ptr %address.synthetic.1, ptr %value.4, i64 %value.5)
                     \\    %value.6 = load %matcha.compiler_module.builtin.type.string, ptr %address.synthetic.1
                     \\    store %matcha.compiler_module.builtin.type.string %value.6, ptr %address.binding.input.0
-                    \\    %value.7 = call ptr @matcha.compiler_module.builtin.function.getArguments()
-                    \\    store ptr %value.7, ptr %address.binding.arguments.0
-                    \\    ret i32 0
-                    \\}
-                    \\
-                );
-            }
-
-            test "lowers the string and integer methods to runtime calls" {
-                const source =
-                    \\val text = "1";
-                    \\val trimmed = text.trim();
-                    \\val parts = trimmed.split(",");
-                    \\val number = trimmed.toInt();
-                    \\val digits = number.toString();
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupLlvmIrCodeGeneratorFixture(&arena, source);
-
-                const llvm_ir = try fixture.llvm_ir_code_generator.generateLlvmIr(fixture.analyzed_program);
-
-                try expect(llvm_ir).toMatch(
-                    \\target triple = "x86_64-unknown-linux-gnu"
-                    \\
-                    \\declare void @matcha.compiler_module.runtime.function.initiateGarbageCollector()
-                    \\declare ptr @matcha.compiler_module.runtime.function.allocate(i64)
-                    \\declare ptr @matcha.compiler_module.runtime.function.allocateAtomic(i64)
-                    \\declare void @matcha.compiler_module.runtime.function.initArguments(i32, ptr)
-                    \\declare void @matcha.compiler_module.builtin.type.string.method.trim(ptr, ptr, i64)
-                    \\declare ptr @matcha.compiler_module.builtin.type.string.method.split(ptr, i64, ptr, i64)
-                    \\declare i64 @matcha.compiler_module.builtin.type.string.method.toInt(ptr, i64)
-                    \\declare void @matcha.compiler_module.builtin.type.int.method.toString(ptr, i64)
-                    \\
-                    \\%matcha.compiler_module.builtin.type.string = type { ptr, i64 }
-                    \\%matcha.compiler_module.builtin.type.array = type { i64, i64, ptr }
-                    \\
-                    \\@matcha.string_literal.0 = private unnamed_addr constant [1 x i8] c"1"
-                    \\@matcha.string_literal.1 = private unnamed_addr constant [1 x i8] c","
-                    \\
-                    \\define i32 @main(i32 %parameter.argc, ptr %parameter.argv) {
-                    \\entry:
-                    \\    %address.binding.text.0 = alloca %matcha.compiler_module.builtin.type.string
-                    \\    %address.synthetic.0 = alloca %matcha.compiler_module.builtin.type.string
-                    \\    %address.binding.trimmed.0 = alloca %matcha.compiler_module.builtin.type.string
-                    \\    %address.binding.parts.0 = alloca ptr
-                    \\    %address.binding.number.0 = alloca i64
-                    \\    %address.synthetic.1 = alloca %matcha.compiler_module.builtin.type.string
-                    \\    %address.binding.digits.0 = alloca %matcha.compiler_module.builtin.type.string
-                    \\    call void @matcha.compiler_module.runtime.function.initiateGarbageCollector()
-                    \\    call void @matcha.compiler_module.runtime.function.initArguments(i32 %parameter.argc, ptr %parameter.argv)
-                    \\    %value.0 = getelementptr inbounds [1 x i8], ptr @matcha.string_literal.0, i64 0, i64 0
-                    \\    %value.1 = insertvalue %matcha.compiler_module.builtin.type.string undef, ptr %value.0, 0
-                    \\    %value.2 = insertvalue %matcha.compiler_module.builtin.type.string %value.1, i64 1, 1
-                    \\    store %matcha.compiler_module.builtin.type.string %value.2, ptr %address.binding.text.0
-                    \\    %value.3 = load %matcha.compiler_module.builtin.type.string, ptr %address.binding.text.0
-                    \\    %value.4 = extractvalue %matcha.compiler_module.builtin.type.string %value.3, 0
-                    \\    %value.5 = extractvalue %matcha.compiler_module.builtin.type.string %value.3, 1
-                    \\    call void @matcha.compiler_module.builtin.type.string.method.trim(ptr %address.synthetic.0, ptr %value.4, i64 %value.5)
-                    \\    %value.6 = load %matcha.compiler_module.builtin.type.string, ptr %address.synthetic.0
-                    \\    store %matcha.compiler_module.builtin.type.string %value.6, ptr %address.binding.trimmed.0
-                    \\    %value.7 = load %matcha.compiler_module.builtin.type.string, ptr %address.binding.trimmed.0
-                    \\    %value.8 = getelementptr inbounds [1 x i8], ptr @matcha.string_literal.1, i64 0, i64 0
-                    \\    %value.9 = insertvalue %matcha.compiler_module.builtin.type.string undef, ptr %value.8, 0
-                    \\    %value.10 = insertvalue %matcha.compiler_module.builtin.type.string %value.9, i64 1, 1
-                    \\    %value.11 = extractvalue %matcha.compiler_module.builtin.type.string %value.7, 0
-                    \\    %value.12 = extractvalue %matcha.compiler_module.builtin.type.string %value.7, 1
-                    \\    %value.13 = extractvalue %matcha.compiler_module.builtin.type.string %value.10, 0
-                    \\    %value.14 = extractvalue %matcha.compiler_module.builtin.type.string %value.10, 1
-                    \\    %value.15 = call ptr @matcha.compiler_module.builtin.type.string.method.split(ptr %value.11, i64 %value.12, ptr %value.13, i64 %value.14)
-                    \\    store ptr %value.15, ptr %address.binding.parts.0
-                    \\    %value.16 = load %matcha.compiler_module.builtin.type.string, ptr %address.binding.trimmed.0
-                    \\    %value.17 = extractvalue %matcha.compiler_module.builtin.type.string %value.16, 0
-                    \\    %value.18 = extractvalue %matcha.compiler_module.builtin.type.string %value.16, 1
-                    \\    %value.19 = call i64 @matcha.compiler_module.builtin.type.string.method.toInt(ptr %value.17, i64 %value.18)
-                    \\    store i64 %value.19, ptr %address.binding.number.0
-                    \\    %value.20 = load i64, ptr %address.binding.number.0
-                    \\    call void @matcha.compiler_module.builtin.type.int.method.toString(ptr %address.synthetic.1, i64 %value.20)
-                    \\    %value.21 = load %matcha.compiler_module.builtin.type.string, ptr %address.synthetic.1
-                    \\    store %matcha.compiler_module.builtin.type.string %value.21, ptr %address.binding.digits.0
                     \\    ret i32 0
                     \\}
                     \\

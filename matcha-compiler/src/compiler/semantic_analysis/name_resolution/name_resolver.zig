@@ -111,8 +111,6 @@ pub const NameResolver = struct {
         try self.addReadFileBuiltinFunction(&builtin_item_table);
         try self.addReadFileChunkBuiltinFunction(&builtin_item_table);
         try self.addReadLineBuiltinFunction(&builtin_item_table);
-        try self.addGetArgumentsBuiltinFunction(&builtin_item_table);
-        try self.addStartProcessBuiltinFunction(&builtin_item_table);
 
         return builtin_item_table;
     }
@@ -228,55 +226,6 @@ pub const NameResolver = struct {
             } },
         });
         try builtin_item_table.put("readLine", .{ .symbol_id = function_id, .is_exported = true });
-    }
-
-    fn addGetArgumentsBuiltinFunction(self: *@This(), builtin_item_table: *ImportableItemByName) !void {
-        const string_type_reference = try self.arena.create(symbols.ResolvedTypeReference);
-        string_type_reference.* = .{ .builtin = .string };
-        const function_id = try self.symbol_table.insertSymbol(.{
-            .name = "getArguments",
-            .declared_at = null,
-            .kind = .{ .function = .{
-                .parameter_symbol_ids = &.{},
-                .return_type_reference = .{ .array = string_type_reference },
-                .implementation_kind = .builtin_get_arguments,
-            } },
-        });
-        try builtin_item_table.put("getArguments", .{ .symbol_id = function_id, .is_exported = true });
-    }
-
-    fn addStartProcessBuiltinFunction(self: *@This(), builtin_item_table: *ImportableItemByName) !void {
-        const string_type_reference = try self.arena.create(symbols.ResolvedTypeReference);
-        string_type_reference.* = .{ .builtin = .string };
-        const command_parameter_id = try self.symbol_table.insertSymbol(.{
-            .name = "command",
-            .declared_at = null,
-            .kind = .{ .binding = .{
-                .binding_mutability = .immutable,
-                .declared_type_reference = .{ .builtin = .string },
-            } },
-        });
-        const arguments_parameter_id = try self.symbol_table.insertSymbol(.{
-            .name = "arguments",
-            .declared_at = null,
-            .kind = .{ .binding = .{
-                .binding_mutability = .immutable,
-                .declared_type_reference = .{ .array = string_type_reference },
-            } },
-        });
-        const function_id = try self.symbol_table.insertSymbol(.{
-            .name = "startProcess",
-            .declared_at = null,
-            .kind = .{ .function = .{
-                .parameter_symbol_ids = try self.arena.dupe(
-                    symbols.SymbolId,
-                    &.{ command_parameter_id, arguments_parameter_id },
-                ),
-                .return_type_reference = .{ .builtin = .string },
-                .implementation_kind = .builtin_start_process,
-            } },
-        });
-        try builtin_item_table.put("startProcess", .{ .symbol_id = function_id, .is_exported = true });
     }
 
     fn buildModuleScope(self: *@This(), module: *const ast.Module) CompileError!scope.ModuleScope {
@@ -837,7 +786,7 @@ pub const NameResolver = struct {
                 .name = parameter_name,
                 .declared_at = parameter.name,
                 .kind = .{ .binding = .{
-                    .binding_mutability = .mutable,
+                    .binding_mutability = .immutable,
                     .declared_type_reference = parameter_type,
                 } },
             });
@@ -1017,10 +966,13 @@ pub const NameResolver = struct {
                 };
             },
             .array => |array_type_expression| block: {
-                const array_type_reference = try self.arena.create(symbols.ResolvedTypeReference);
-                array_type_reference.* = try self.resolveTypeExpression(array_type_expression.element_type, module_scope);
+                const element_type_reference = try self.arena.create(symbols.ResolvedTypeReference);
+                element_type_reference.* = try self.resolveTypeExpression(array_type_expression.element_type, module_scope);
 
-                break :block .{ .array = array_type_reference };
+                break :block .{ .array = .{
+                    .element_type_reference = element_type_reference,
+                    .length = @intCast(array_type_expression.length_token.kind.int_literal),
+                } };
             },
         };
     }

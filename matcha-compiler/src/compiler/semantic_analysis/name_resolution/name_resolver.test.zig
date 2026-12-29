@@ -56,7 +56,7 @@ test "NameResolver > resolveProgram: resolves forward union and structure refere
 }
 
 test "NameResolver > resolveProgram: resolves self references and array payload types" {
-    const source = "item Tree = union { Leaf: int, Parent: Tree, Children: Tree[], };";
+    const source = "item Tree = union { Leaf: int, Parent: Tree, Children: [2]Tree, };";
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
@@ -69,7 +69,7 @@ test "NameResolver > resolveProgram: resolves self references and array payload 
             .cases = .{
                 .{ .name = "Leaf", .type_reference = .{ .builtin = .integer } },
                 .{ .name = "Parent", .type_reference = .{ .symbol = tree_id } },
-                .{ .name = "Children", .type_reference = .{ .array = .{ .symbol = tree_id } } },
+                .{ .name = "Children", .type_reference = .{ .array = .{ .element_type_reference = .{ .symbol = tree_id }, .length = 2 } } },
             },
         } },
     });
@@ -401,7 +401,7 @@ test "NameResolver > resolveProgram: records function signatures with typed para
 test "NameResolver > resolveProgram: records declared type annotations on binding symbols" {
     const source =
         \\item User = structure { name: string; };
-        \\val users: User[] = 1;
+        \\val users: [2]User = 1;
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -412,15 +412,15 @@ test "NameResolver > resolveProgram: records declared type annotations on bindin
     const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
     const declaration_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[1].id).?;
     try expect(result.symbol_table.getSymbol(declaration_id)).toMatch(.{
-        .kind = .{ .binding = .{ .declared_type_reference = .{ .array = .{ .symbol = user_id } } } },
+        .kind = .{ .binding = .{ .declared_type_reference = .{ .array = .{ .element_type_reference = .{ .symbol = user_id }, .length = 2 } } } },
     });
     try expect(fixture.diagnostic_store.items()).toMatch(.{});
 }
 
 test "NameResolver > resolveProgram: resolves array type expressions recursively" {
     const source =
-        \\item User = structure { friends: User[]; labels: string[][]; };
-        \\item echo(users: User[]): string[] = "hi";
+        \\item User = structure { friends: [3]User; labels: [4][5]string; };
+        \\item echo(users: [2]User): [6]string = "hi";
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -433,18 +433,18 @@ test "NameResolver > resolveProgram: resolves array type expressions recursively
     try expect(result.symbol_table.getSymbol(user_id)).toMatch(.{
         .kind = .{ .structure = .{
             .fields = .{
-                .{ .name = "friends", .type_reference = .{ .array = .{ .symbol = user_id } } },
-                .{ .name = "labels", .type_reference = .{ .array = .{ .array = .{ .builtin = .string } } } },
+                .{ .name = "friends", .type_reference = .{ .array = .{ .element_type_reference = .{ .symbol = user_id }, .length = 3 } } },
+                .{ .name = "labels", .type_reference = .{ .array = .{ .length = 4, .element_type_reference = .{ .array = .{ .length = 5, .element_type_reference = .{ .builtin = .string } } } } } },
             },
         } },
     });
     const echo_symbol = result.symbol_table.getSymbol(echo_id);
     try expect(echo_symbol).toMatch(.{
-        .kind = .{ .function = .{ .return_type_reference = .{ .array = .{ .builtin = .string } } } },
+        .kind = .{ .function = .{ .return_type_reference = .{ .array = .{ .element_type_reference = .{ .builtin = .string }, .length = 6 } } } },
     });
     const parameter_id = echo_symbol.kind.function.parameter_symbol_ids[0];
     try expect(result.symbol_table.getSymbol(parameter_id)).toMatch(.{
-        .kind = .{ .binding = .{ .declared_type_reference = .{ .array = .{ .symbol = user_id } } } },
+        .kind = .{ .binding = .{ .declared_type_reference = .{ .array = .{ .element_type_reference = .{ .symbol = user_id }, .length = 2 } } } },
     });
     try expect(fixture.diagnostic_store.items()).toMatch(.{});
 }
@@ -859,7 +859,7 @@ pub const NameResolver = struct {
             test "rejects a for-in binding with the name of a parameter" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item sum(numbers: int[], number: int): int = {
+                    \\item sum(numbers: [3]int, number: int): int = {
                     \\    for number in numbers {
                     \\        printInt(number);
                     \\    }
@@ -881,7 +881,7 @@ pub const NameResolver = struct {
             test "rejects a for-in binding with the name of a binding in an enclosing block" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item sum(numbers: int[]): int = {
+                    \\item sum(numbers: [3]int): int = {
                     \\    val number = 1;
                     \\    for number in numbers {
                     \\        printInt(number);
@@ -904,7 +904,7 @@ pub const NameResolver = struct {
             test "rejects a for-in binding with the name of a for-in binding in an enclosing loop" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item sum(numbers: int[]): int = {
+                    \\item sum(numbers: [3]int): int = {
                     \\    for number in numbers {
                     \\        for number in numbers {
                     \\            printInt(number);
@@ -949,7 +949,7 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item number(): int = 1;
-                    \\item sum(numbers: int[]): int = {
+                    \\item sum(numbers: [3]int): int = {
                     \\    for number in numbers {
                     \\        printInt(number);
                     \\    }

@@ -27,7 +27,16 @@ const top_level_params = clap.parseParamsComptime(
 const command_params = clap.parseParamsComptime(
     \\-h, --help            Display this help and exit.
     \\    --output <str>    Write output to this path.
-    \\    --next            Use the next compiler path (not implemented yet).
+    \\    --next            Use the next compiler path. It does not support strings yet.
+    \\<str>
+    \\
+);
+
+const emit_params = clap.parseParamsComptime(
+    \\-h, --help            Display this help and exit.
+    \\    --output <str>    Write output to this path.
+    \\    --next            Use the next compiler path. It does not support strings yet.
+    \\    --mir             Emit the MIR of the next compiler path instead of LLVM IR.
     \\<str>
     \\
 );
@@ -80,12 +89,12 @@ pub fn writeHelp(io: std.Io, topic: ?HelpTopic) !void {
                 "  matcha help\n" ++
                 "  matcha --help\n" ++
                 "  matcha --version\n" ++
-                "  matcha emit [--next] <input.mt> [--output <file.ll>]\n" ++
+                "  matcha emit [--next] [--mir] <input.mt> [--output <file.ll>]\n" ++
                 "  matcha build [--next] <input.mt> [--output <binary>]\n" ++
                 "  matcha run [--next] <input.mt> [-- <program args...>]\n\n" ++
                 "Commands:\n" ++
                 "  help     Show this help message\n" ++
-                "  emit     Emit LLVM IR\n" ++
+                "  emit     Emit LLVM IR or MIR\n" ++
                 "  build    Build a native binary\n" ++
                 "  run      Build and run a native binary without keeping artifacts\n",
         );
@@ -93,21 +102,21 @@ pub fn writeHelp(io: std.Io, topic: ?HelpTopic) !void {
     }
 
     switch (topic.?) {
-        .emit => try clap.helpToFile(io, .stdout(), clap.Help, &command_params, .{}),
+        .emit => try clap.helpToFile(io, .stdout(), clap.Help, &emit_params, .{}),
         .build => try clap.helpToFile(io, .stdout(), clap.Help, &command_params, .{}),
         .run => try stdout.writeAll(
             "Usage:\n" ++
                 "  matcha run [--next] <input.mt> [-- <program args...>]\n\n" ++
                 "Options:\n" ++
                 "  -h, --help  Display this help and exit.\n" ++
-                "      --next  Use the next compiler path (not implemented yet).\n",
+                "      --next  Use the next compiler path. It does not support strings yet.\n",
         ),
     }
 }
 
 const run_params = clap.parseParamsComptime(
     \\-h, --help  Display this help and exit.
-    \\    --next  Use the next compiler path (not implemented yet).
+    \\    --next  Use the next compiler path. It does not support strings yet.
     \\<str>
     \\
 );
@@ -155,7 +164,7 @@ fn parseEmitCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: any
     var diagnostic = clap.Diagnostic{};
     const result = clap.parseEx(
         clap.Help,
-        &command_params,
+        &emit_params,
         clap.parsers.default,
         argument_iterator,
         .{
@@ -176,6 +185,7 @@ fn parseEmitCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: any
     return .{ .emit = .{
         .input_path = input_path,
         .output_path = result.args.output,
+        .format = if (result.args.mir != 0) .mir else .llvm_ir,
         .compiler_path = selectCompilerPath(result.args.next),
     } };
 }

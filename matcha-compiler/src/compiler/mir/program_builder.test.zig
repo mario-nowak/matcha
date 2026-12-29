@@ -1,0 +1,727 @@
+const std = @import("std");
+const printMir = @import("testing").printMir;
+const setupProgramBuilderFixture = @import("testing").setupProgramBuilderFixture;
+const expect = @import("testing").expect;
+
+pub const ProgramBuilder = struct {
+    pub const buildProgram = struct {
+        pub const values = struct {
+            test "copies a whole structure into the new binding" {
+                const source =
+                    \\item Point = structure { x: int; y: int; };
+                    \\val point = Point { x = 1, y = 2 };
+                    \\val copied = point;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val point: Point
+                    \\  val copied: Point
+                    \\block0:
+                    \\  t0 = Point(1, 2)
+                    \\  store point, t0
+                    \\  t1 = copy point
+                    \\  store copied, t1
+                    \\  return unit
+                    \\
+                );
+            }
+
+            test "lists structure fields in the order of the type but computes them in the order of the source" {
+                const source =
+                    \\item one(): int = 1;
+                    \\item two(): int = 2;
+                    \\item Point = structure { x: int; y: int; };
+                    \\val point = Point { y = two(), x = one() };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val point: Point
+                    \\block0:
+                    \\  t0 = call two()
+                    \\  t1 = call one()
+                    \\  t2 = Point(t1, t0)
+                    \\  store point, t2
+                    \\  return unit
+                    \\
+                    \\function one(): int
+                    \\block0:
+                    \\  return 1
+                    \\
+                    \\function two(): int
+                    \\block0:
+                    \\  return 2
+                    \\
+                );
+            }
+
+            test "computes the operands of a binary expression from left to right" {
+                const source =
+                    \\item one(): int = 1;
+                    \\item two(): int = 2;
+                    \\val sum = one() + two() * 3;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val sum: int
+                    \\block0:
+                    \\  t0 = call one()
+                    \\  t1 = call two()
+                    \\  t2 = multiply t1, 3
+                    \\  t3 = add t0, t2
+                    \\  store sum, t3
+                    \\  return unit
+                    \\
+                    \\function one(): int
+                    \\block0:
+                    \\  return 1
+                    \\
+                    \\function two(): int
+                    \\block0:
+                    \\  return 2
+                    \\
+                );
+            }
+
+            test "uses the declared length for the length of an array" {
+                const source =
+                    \\val numbers = [1, 2, 3];
+                    \\val length = numbers.length;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val numbers: [3]int
+                    \\  val length: int
+                    \\block0:
+                    \\  t0 = [1, 2, 3]
+                    \\  store numbers, t0
+                    \\  store length, 3
+                    \\  return unit
+                    \\
+                );
+            }
+
+            test "gives a union case without a payload the payload unit" {
+                const source =
+                    \\item Answer = union { None, Some: int };
+                    \\val none = Answer.None;
+                    \\val some = Answer.Some(4);
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val none: Answer
+                    \\  val some: Answer
+                    \\block0:
+                    \\  t0 = Answer.None(unit)
+                    \\  store none, t0
+                    \\  t1 = Answer.Some(4)
+                    \\  store some, t1
+                    \\  return unit
+                    \\
+                );
+            }
+        };
+
+        pub const places = struct {
+            test "writes to a nested part of a binding" {
+                const source =
+                    \\item Line = structure { ends: [2]int; };
+                    \\var line = Line { ends = [1, 2] };
+                    \\line.ends[0] = 3;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  var line: Line
+                    \\block0:
+                    \\  t0 = [1, 2]
+                    \\  t1 = Line(t0)
+                    \\  store line, t1
+                    \\  check_index 0, 2
+                    \\  store line.ends[0], 3
+                    \\  return unit
+                    \\
+                );
+            }
+
+            test "checks the index before it computes the assigned value" {
+                const source =
+                    \\item one(): int = 1;
+                    \\var numbers = [1, 2];
+                    \\numbers[one()] = one();
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  var numbers: [2]int
+                    \\block0:
+                    \\  t0 = [1, 2]
+                    \\  store numbers, t0
+                    \\  t1 = call one()
+                    \\  check_index t1, 2
+                    \\  t2 = call one()
+                    \\  store numbers[t1], t2
+                    \\  return unit
+                    \\
+                    \\function one(): int
+                    \\block0:
+                    \\  return 1
+                    \\
+                );
+            }
+
+            test "reads the current value after it computes the right side of a compound assignment" {
+                const source =
+                    \\item one(): int = 1;
+                    \\var number = 5;
+                    \\number += one();
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  var number: int
+                    \\block0:
+                    \\  store number, 5
+                    \\  t0 = call one()
+                    \\  t1 = copy number
+                    \\  t2 = add t1, t0
+                    \\  store number, t2
+                    \\  return unit
+                    \\
+                    \\function one(): int
+                    \\block0:
+                    \\  return 1
+                    \\
+                );
+            }
+        };
+
+        pub const calls = struct {
+            test "passes the receiver of a method as the first argument" {
+                const source =
+                    \\item Counter = structure { count: int; item plus(self: Counter, amount: int): int = self.count + amount; };
+                    \\val counter = Counter { count = 1 };
+                    \\val sum = counter.plus(2);
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val counter: Counter
+                    \\  val sum: int
+                    \\block0:
+                    \\  t0 = Counter(1)
+                    \\  store counter, t0
+                    \\  t1 = copy counter
+                    \\  t2 = call Counter.plus(t1, 2)
+                    \\  store sum, t2
+                    \\  return unit
+                    \\
+                    \\function Counter.plus(self: Counter, amount: int): int
+                    \\block0:
+                    \\  t0 = copy self.count
+                    \\  t1 = copy amount
+                    \\  t2 = add t0, t1
+                    \\  return t2
+                    \\
+                );
+            }
+
+            test "returns unit when a return statement has no value" {
+                const source =
+                    \\item stop(): unit = { return; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\block0:
+                    \\  return unit
+                    \\
+                    \\function stop(): unit
+                    \\block0:
+                    \\  return unit
+                    \\
+                );
+            }
+        };
+
+        pub const branches = struct {
+            test "fills one temporary from both branches of an if expression" {
+                const source =
+                    \\val number = if true { 1 } else { 2 };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val number: int
+                    \\block0:
+                    \\  branch true, block1, block2
+                    \\block1:
+                    \\  store t0, 1
+                    \\  jump block3
+                    \\block2:
+                    \\  store t0, 2
+                    \\  jump block3
+                    \\block3:
+                    \\  store number, t0
+                    \\  return unit
+                    \\
+                );
+            }
+
+            test "skips the right side of an and expression when the left side is false" {
+                const source =
+                    \\item isReady(): boolean = true;
+                    \\val both = isReady() and isReady();
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val both: boolean
+                    \\block0:
+                    \\  t1 = call isReady()
+                    \\  store t0, t1
+                    \\  branch t1, block1, block2
+                    \\block1:
+                    \\  t2 = call isReady()
+                    \\  store t0, t2
+                    \\  jump block2
+                    \\block2:
+                    \\  store both, t0
+                    \\  return unit
+                    \\
+                    \\function isReady(): boolean
+                    \\block0:
+                    \\  return true
+                    \\
+                );
+            }
+
+            test "skips the right side of an or expression when the left side is true" {
+                const source =
+                    \\item isReady(): boolean = true;
+                    \\val either = isReady() or isReady();
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val either: boolean
+                    \\block0:
+                    \\  t1 = call isReady()
+                    \\  store t0, t1
+                    \\  branch t1, block2, block1
+                    \\block1:
+                    \\  t2 = call isReady()
+                    \\  store t0, t2
+                    \\  jump block2
+                    \\block2:
+                    \\  store either, t0
+                    \\  return unit
+                    \\
+                    \\function isReady(): boolean
+                    \\block0:
+                    \\  return true
+                    \\
+                );
+            }
+
+            test "drops the code after a return" {
+                const source =
+                    \\item getFirst(): int = { return 1; return 2; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\block0:
+                    \\  return unit
+                    \\
+                    \\function getFirst(): int
+                    \\block0:
+                    \\  return 1
+                    \\
+                );
+            }
+
+            test "has no block after an if expression when both branches return" {
+                const source =
+                    \\item choose(flag: boolean): int = { if flag { return 1; } else { return 2; } };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\block0:
+                    \\  return unit
+                    \\
+                    \\function choose(flag: boolean): int
+                    \\block0:
+                    \\  t0 = copy flag
+                    \\  branch t0, block1, block2
+                    \\block1:
+                    \\  return 1
+                    \\block2:
+                    \\  return 2
+                    \\
+                );
+            }
+        };
+
+        pub const matches = struct {
+            test "binds the payload of a case and needs no test for the last case" {
+                const source =
+                    \\item Shape = union { Empty, Square: int };
+                    \\item measure(shape: Shape): int = match shape {
+                    \\    .Empty => 0,
+                    \\    .Square(side) => side,
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\block0:
+                    \\  return unit
+                    \\
+                    \\function measure(shape: Shape): int
+                    \\  val side: int
+                    \\block0:
+                    \\  t0 = copy shape
+                    \\  t2 = union_case_index t0
+                    \\  t3 = equal t2, 0
+                    \\  branch t3, block1, block2
+                    \\block1:
+                    \\  store t1, 0
+                    \\  jump block3
+                    \\block2:
+                    \\  t4 = copy t0.Square
+                    \\  store side, t4
+                    \\  t5 = copy side
+                    \\  store t1, t5
+                    \\  jump block3
+                    \\block3:
+                    \\  return t1
+                    \\
+                );
+            }
+
+            test "falls through to the else arm when no pattern matches" {
+                const source =
+                    \\item name(number: int): int = match number {
+                    \\    1 => 10,
+                    \\    -2 => 20,
+                    \\    else => 30,
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\block0:
+                    \\  return unit
+                    \\
+                    \\function name(number: int): int
+                    \\block0:
+                    \\  t0 = copy number
+                    \\  t2 = equal t0, 1
+                    \\  branch t2, block1, block2
+                    \\block1:
+                    \\  store t1, 10
+                    \\  jump block5
+                    \\block2:
+                    \\  t3 = equal t0, -2
+                    \\  branch t3, block3, block4
+                    \\block3:
+                    \\  store t1, 20
+                    \\  jump block5
+                    \\block4:
+                    \\  store t1, 30
+                    \\  jump block5
+                    \\block5:
+                    \\  return t1
+                    \\
+                );
+            }
+
+            test "tests the conditions of a match without a subject in order" {
+                const source =
+                    \\item sign(number: int): int = match {
+                    \\    number < 0 => -1,
+                    \\    number > 0 => 1,
+                    \\    else => 0,
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\block0:
+                    \\  return unit
+                    \\
+                    \\function sign(number: int): int
+                    \\block0:
+                    \\  t1 = copy number
+                    \\  t2 = less_than t1, 0
+                    \\  branch t2, block1, block2
+                    \\block1:
+                    \\  t3 = negate 1
+                    \\  store t0, t3
+                    \\  jump block5
+                    \\block2:
+                    \\  t4 = copy number
+                    \\  t5 = greater_than t4, 0
+                    \\  branch t5, block3, block4
+                    \\block3:
+                    \\  store t0, 1
+                    \\  jump block5
+                    \\block4:
+                    \\  store t0, 0
+                    \\  jump block5
+                    \\block5:
+                    \\  return t0
+                    \\
+                );
+            }
+        };
+
+        pub const loops = struct {
+            test "runs the update of a while loop after a continue" {
+                const source =
+                    \\var index = 0;
+                    \\while index < 3 : index += 1 {
+                    \\    if index == 1 { continue; }
+                    \\}
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  var index: int
+                    \\block0:
+                    \\  store index, 0
+                    \\  jump block1
+                    \\block1:
+                    \\  t0 = copy index
+                    \\  t1 = less_than t0, 3
+                    \\  branch t1, block2, block6
+                    \\block2:
+                    \\  t2 = copy index
+                    \\  t3 = equal t2, 1
+                    \\  branch t3, block3, block4
+                    \\block3:
+                    \\  jump block5
+                    \\block4:
+                    \\  jump block5
+                    \\block5:
+                    \\  t4 = copy index
+                    \\  t5 = add t4, 1
+                    \\  store index, t5
+                    \\  jump block1
+                    \\block6:
+                    \\  return unit
+                    \\
+                );
+            }
+
+            test "continues after a loop at the target of leave" {
+                const source =
+                    \\loop { leave; }
+                    \\val after = 1;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  val after: int
+                    \\block0:
+                    \\  jump block1
+                    \\block1:
+                    \\  jump block2
+                    \\block2:
+                    \\  store after, 1
+                    \\  return unit
+                    \\
+                );
+            }
+
+            test "has no block after a loop that never leaves" {
+                const source =
+                    \\item wait(): int = { loop { continue; } };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\block0:
+                    \\  return unit
+                    \\
+                    \\function wait(): int
+                    \\block0:
+                    \\  jump block1
+                    \\block1:
+                    \\  jump block1
+                    \\
+                );
+            }
+
+            test "iterates over a copy of the array" {
+                const source =
+                    \\var numbers = [1, 2];
+                    \\for number in numbers { numbers[0] = number; }
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(try printMir(&arena, &program)).toMatch(
+                    \\main
+                    \\  var numbers: [2]int
+                    \\  val number: int
+                    \\block0:
+                    \\  t0 = [1, 2]
+                    \\  store numbers, t0
+                    \\  t1 = copy numbers
+                    \\  store t2, 0
+                    \\  jump block1
+                    \\block1:
+                    \\  t3 = less_than t2, 2
+                    \\  branch t3, block2, block4
+                    \\block2:
+                    \\  t4 = copy t1[t2]
+                    \\  store number, t4
+                    \\  check_index 0, 2
+                    \\  t5 = copy number
+                    \\  store numbers[0], t5
+                    \\  jump block3
+                    \\block3:
+                    \\  t6 = add t2, 1
+                    \\  store t2, t6
+                    \\  jump block1
+                    \\block4:
+                    \\  return unit
+                    \\
+                );
+            }
+        };
+
+        pub const unsupported_types = struct {
+            test "rejects a string" {
+                const source =
+                    \\val name = "Matcha";
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramBuilderFixture(&arena, source);
+
+                const result = fixture.program_builder.buildProgram(fixture.analyzed_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "strings are not supported with --next yet" },
+                });
+            }
+        };
+    };
+};

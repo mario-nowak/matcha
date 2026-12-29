@@ -6,7 +6,8 @@ pub const StructureTypeRenderer = struct {
     pub const renderStructureTypeDefinitions = struct {
         test "renders each field with its llvm type in definition order" {
             const source =
-                \\item Node = structure { value: int; label: string; next: Node; };
+                \\item Label = structure { text: string; };
+                \\item Node = structure { value: int; name: string; label: Label; };
             ;
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
@@ -14,7 +15,7 @@ pub const StructureTypeRenderer = struct {
 
             const rendered = try fixture.structure_type_renderer.renderStructureTypeDefinitions(&fixture.lowered_program);
 
-            try expect(rendered).toMatch("%matcha.module.main.structure.Node = type { i64, %matcha.compiler_module.builtin.type.string, ptr }");
+            try expect(rendered).toMatch("%matcha.module.main.structure.Label = type { %matcha.compiler_module.builtin.type.string }\n%matcha.module.main.structure.Node = type { i64, %matcha.compiler_module.builtin.type.string, ptr }");
         }
 
         test "omits fields without a runtime representation" {

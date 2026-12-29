@@ -1,4 +1,5 @@
 const CompilerPath = @import("matcha").compiler.pipeline.CompilerPath;
+const EmitFormat = @import("matcha").compiler.pipeline.EmitFormat;
 
 pub const HelpTopic = enum {
     emit,
@@ -12,6 +13,7 @@ pub const Command = union(enum) {
     emit: struct {
         input_path: []const u8,
         output_path: ?[]const u8,
+        format: EmitFormat,
         compiler_path: CompilerPath,
     },
     build: struct {

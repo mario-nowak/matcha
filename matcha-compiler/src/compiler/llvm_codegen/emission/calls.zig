@@ -303,7 +303,7 @@ fn emitArrayAppendCall(
 
     const array_type_id = lowered_program.analyzed_program.type_id_by_node_id.get(callee_member_expression.base.id) orelse unreachable;
     const element_type_id = switch (lowered_program.analyzed_program.type_store.getType(array_type_id)) {
-        .array => |id| id,
+        .array => |array_type| array_type.element_type_id,
         else => unreachable,
     };
 

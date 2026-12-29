@@ -9,6 +9,7 @@ pub const UnionType = @import("type.zig").UnionType;
 pub const UnionTypeCase = @import("type.zig").UnionTypeCase;
 pub const UnionConstructor = @import("type.zig").UnionConstructor;
 pub const FunctionType = @import("type.zig").FunctionType;
+pub const ArrayType = @import("type.zig").ArrayType;
 pub const ArrayInstanceMethod = @import("type.zig").ArrayInstanceMethod;
 pub const ArrayInstanceField = @import("type.zig").ArrayInstanceField;
 pub const StringInstanceMethod = @import("type.zig").StringInstanceMethod;

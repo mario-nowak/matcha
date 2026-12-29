@@ -1,16 +1,22 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const ast = @import("ast");
 const parsing = @import("parsing");
 const loading = @import("loading");
 const sources = @import("sources");
 const diagnostics = @import("diagnostics");
 const semantic_analysis = @import("semantic_analysis");
+const mir = @import("mir");
+const llvm_emission = @import("llvm_emission");
 const llvm_codegen = @import("llvm_codegen");
 
 pub const CompilerPath = enum {
     current,
     next,
+};
+
+pub const EmitFormat = enum {
+    llvm_ir,
+    mir,
 };
 
 pub fn generateLlvmIrFromFile(
@@ -21,6 +27,21 @@ pub fn generateLlvmIrFromFile(
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
+    const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
+
+    return switch (compiler_path) {
+        .current => generateLlvmIrOnCurrentPath(arena, io, &analyzed_program, source_registry),
+        .next => generateLlvmIrOnNextPath(arena, io, &analyzed_program, diagnostic_store, source_registry),
+    };
+}
+
+fn analyzeFile(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    input_path: []const u8,
+    diagnostic_store: *diagnostics.DiagnosticStore,
+    source_registry: *sources.SourceRegistry,
+) !semantic_analysis.AnalyzedProgram {
     const file_contents = readInputFile(arena, io, input_path) catch |read_error| {
         var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
         try stderr_writer.interface.print("error: cannot read input file '{s}': {s}\n", .{ input_path, @errorName(read_error) });
@@ -31,25 +52,6 @@ pub fn generateLlvmIrFromFile(
     var module_loader = loading.ModuleLoader.init(arena, io, diagnostic_store, source_registry, &parser);
     const program = try module_loader.load(input_path, file_contents);
 
-    return switch (compiler_path) {
-        .current => generateLlvmIrOnCurrentPath(arena, io, &program, diagnostic_store, source_registry),
-        .next => generateLlvmIrOnNextPath(io),
-    };
-}
-
-fn generateLlvmIrOnNextPath(io: std.Io) ![]const u8 {
-    var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
-    try stderr_writer.interface.print("error: the compiler path behind --next is not implemented yet\n", .{});
-    return error.NextCompilerPathNotImplemented;
-}
-
-fn generateLlvmIrOnCurrentPath(
-    arena: std.mem.Allocator,
-    io: std.Io,
-    program: *const ast.Program,
-    diagnostic_store: *diagnostics.DiagnosticStore,
-    source_registry: *sources.SourceRegistry,
-) ![]const u8 {
     const name_resolver = semantic_analysis.name_resolution.NameResolver.init(arena, diagnostic_store);
     const node_type_analyzer = try semantic_analysis.type_checking.NodeTypeAnalyzer.init(arena, diagnostic_store);
     const structural_validator = semantic_analysis.control_flow_validation.StructuralValidator.init(diagnostic_store);
@@ -70,8 +72,32 @@ fn generateLlvmIrOnCurrentPath(
         control_flow_validator,
         runtime_representation_analyzer,
     );
-    const analyzed_program = try semantic_analyzer.analyzeProgram(program);
+    return semantic_analyzer.analyzeProgram(&program);
+}
 
+fn generateLlvmIrOnNextPath(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    analyzed_program: *const semantic_analysis.AnalyzedProgram,
+    diagnostic_store: *diagnostics.DiagnosticStore,
+    source_registry: *const sources.SourceRegistry,
+) ![]const u8 {
+    var program_builder = mir.ProgramBuilder.init(arena, diagnostic_store);
+    const program = try program_builder.buildProgram(analyzed_program);
+
+    const working_directory = try std.process.currentPathAlloc(io, arena);
+    const module_name_lowerer = llvm_codegen.lowering.ModuleNameLowerer.init(arena, working_directory, source_registry);
+    var program_emitter: llvm_emission.ProgramEmitter = undefined;
+    try program_emitter.init(arena, &program, source_registry, &module_name_lowerer);
+    return program_emitter.emitProgram(getLlvmTargetTriple());
+}
+
+fn generateLlvmIrOnCurrentPath(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    analyzed_program: *const semantic_analysis.AnalyzedProgram,
+    source_registry: *sources.SourceRegistry,
+) ![]const u8 {
     var llvm_type_table_lowerer = llvm_codegen.lowering.LlvmTypeTableLowerer.init(arena);
     var call_lowerer = llvm_codegen.lowering.CallLowerer.init(arena);
     var member_access_lowerer = llvm_codegen.lowering.MemberAccessLowerer.init(arena);
@@ -138,7 +164,21 @@ fn generateLlvmIrOnCurrentPath(
         &llvm_module_renderer,
     );
 
-    return llvm_ir_code_generator.generateLlvmIr(&analyzed_program);
+    return llvm_ir_code_generator.generateLlvmIr(analyzed_program);
+}
+
+fn generateMirTextFromFile(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    input_path: []const u8,
+    diagnostic_store: *diagnostics.DiagnosticStore,
+    source_registry: *sources.SourceRegistry,
+) ![]const u8 {
+    const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
+    var program_builder = mir.ProgramBuilder.init(arena, diagnostic_store);
+    const program = try program_builder.buildProgram(&analyzed_program);
+    var program_printer = try mir.ProgramPrinter.init(arena, &program);
+    return program_printer.printProgram();
 }
 
 pub fn emitFile(
@@ -146,13 +186,20 @@ pub fn emitFile(
     io: std.Io,
     input_path: []const u8,
     output_path: ?[]const u8,
+    format: EmitFormat,
     compiler_path: CompilerPath,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) !void {
-    const llvm_ir = try generateLlvmIrFromFile(arena, io, input_path, compiler_path, diagnostic_store, source_registry);
-    const resolved_output_path = output_path orelse try getDefaultLlvmOutputPath(arena, input_path);
-    writeFile(io, resolved_output_path, llvm_ir) catch |write_error| {
+    const emitted_text = switch (format) {
+        .llvm_ir => try generateLlvmIrFromFile(arena, io, input_path, compiler_path, diagnostic_store, source_registry),
+        .mir => try generateMirTextFromFile(arena, io, input_path, diagnostic_store, source_registry),
+    };
+    const resolved_output_path = output_path orelse switch (format) {
+        .llvm_ir => try getDefaultLlvmOutputPath(arena, input_path),
+        .mir => try getDefaultMirOutputPath(arena, input_path),
+    };
+    writeFile(io, resolved_output_path, emitted_text) catch |write_error| {
         var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
         try stderr_writer.interface.print("error: cannot write output file '{s}': {s}\n", .{ resolved_output_path, @errorName(write_error) });
         return error.OutputFileUnwritable;
@@ -167,6 +214,10 @@ pub fn getDefaultLlvmOutputPath(arena: std.mem.Allocator, input_path: []const u8
         "{s}-llvm-codegen.ll",
         .{stemWithoutMatchaExtension(input_path)},
     );
+}
+
+pub fn getDefaultMirOutputPath(arena: std.mem.Allocator, input_path: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(arena, "{s}-mir.txt", .{stemWithoutMatchaExtension(input_path)});
 }
 
 pub fn getDefaultBinaryOutputPath(arena: std.mem.Allocator, input_path: []const u8) ![]const u8 {

@@ -47,24 +47,6 @@ pub const NodeTypeAnalyzer = struct {
                     });
                 }
 
-                test "resolves a case payload that references the union itself" {
-                    const source =
-                        \\item List = union { Nil, Cons: List };
-                    ;
-                    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                    defer arena.deinit();
-                    const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id) orelse unreachable;
-
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
-
-                    const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
-                    try expect(result.type_store.getType(union_type_id)).toMatch(.{ .@"union" = .{ .cases = .{
-                        .{ .type_id = result.type_store.unit_type_id },
-                        .{ .type_id = union_type_id },
-                    } } });
-                }
-
                 test "resolves a case payload that references a structure defined later" {
                     const source =
                         \\item Event = union { Click: Point };
@@ -720,7 +702,7 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves implicit cases against the element type when they are array elements" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val results: Result[] = [.Some(1), .None];
+                        \\val results: [2]Result = [.Some(1), .None];
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -1189,7 +1171,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "binary operator '==' expects right operand of type int[], found string[]" },
+                    .{ .message = "binary operator '==' expects right operand of type [1]int, found [1]string" },
                 });
             }
 
@@ -1230,7 +1212,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "types array parameters and returns in a function signature as arrays" {
                 const source =
-                    \\item identity(values: int[]): int[] = values;
+                    \\item identity(values: [3]int): [3]int = values;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -1239,7 +1221,8 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
-                try expect(result.type_store.getType(result.type_id_by_symbol_id.get(function_symbol_id).?)).toMatch(.{ .function = .{ .parameter_type_ids = .{result.type_store.getArrayType(result.type_store.integer_type_id).?}, .return_type_id = result.type_store.getArrayType(result.type_store.integer_type_id).? } });
+                const array_type_id = result.type_store.getArrayType(.{ .element_type_id = result.type_store.integer_type_id, .length = 3 }).?;
+                try expect(result.type_store.getType(result.type_id_by_symbol_id.get(function_symbol_id).?)).toMatch(.{ .function = .{ .parameter_type_ids = .{array_type_id}, .return_type_id = array_type_id } });
             }
         };
 
@@ -2138,38 +2121,6 @@ pub const NodeTypeAnalyzer = struct {
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(member_expression.id).?)).toMatch(.integer);
             }
 
-            test "records append on an array as an array method access" {
-                const source =
-                    \\val numbers = [1];
-                    \\numbers.append(2);
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const callee = fixture.resolved_program.program.modules[0].statements[1].kind.expression_statement.expression.kind.call_expression.callee;
-
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
-
-                try expect(result.member_access_by_node_id.get(callee.id).?).toMatch(.{ .array_instance_method_access = .append });
-            }
-
-            test "rejects join on an array that does not hold strings" {
-                const source =
-                    \\val numbers = [1, 2];
-                    \\val joined = numbers.join(", ");
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
-
-                try expect(result).toBeError(error.DiagnosticsEmitted);
-                try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .severity = .@"error", .message = "'join' is only available on arrays of strings" },
-                });
-            }
-
             test "rejects an empty array literal when the expected type is an integer" {
                 const source =
                     \\val x: int = [];
@@ -2188,33 +2139,157 @@ pub const NodeTypeAnalyzer = struct {
 
             test "types an empty array literal as the first arm type when it is the else arm of a match" {
                 const source =
+                    \\item getNumbers(): [0]int = [];
                     \\val numbers = match 1 {
-                    \\    1 => [1],
+                    \\    1 => getNumbers(),
                     \\    else => [],
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const else_arm_node = fixture.resolved_program.program.modules[0].statements[0].kind.binding_declaration.value.kind.match_expression.else_arm_expression orelse unreachable;
+                const else_arm_node = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value.kind.match_expression.else_arm_expression orelse unreachable;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(else_arm_node.id) orelse unreachable)).toMatch(.{ .array = result.type_store.integer_type_id });
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(else_arm_node.id) orelse unreachable)).toMatch(.{ .array = .{ .element_type_id = result.type_store.integer_type_id, .length = 0 } });
             }
 
             test "types an empty array literal as the then branch type when it is the else branch of an if" {
                 const source =
-                    \\val numbers = if true { [1] } else { [] };
+                    \\item getNumbers(): [0]int = [];
+                    \\val numbers = if true { getNumbers() } else { [] };
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const else_block_node = fixture.resolved_program.program.modules[0].statements[0].kind.binding_declaration.value.kind.if_expression.else_block;
+                const else_block_node = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value.kind.if_expression.else_block;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(else_block_node.id) orelse unreachable)).toMatch(.{ .array = result.type_store.integer_type_id });
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(else_block_node.id) orelse unreachable)).toMatch(.{ .array = .{ .element_type_id = result.type_store.integer_type_id, .length = 0 } });
+            }
+
+            test "rejects an array literal when its length differs from the declared length" {
+                const source =
+                    \\val numbers: [4]int = [1, 2, 3];
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "declaration 'numbers' expects [4]int, found [3]int" },
+                });
+            }
+        };
+
+        pub const written_places = struct {
+            test "rejects a write to a field when the structure is in a val" {
+                const source =
+                    \\item Point = structure { x: int; };
+                    \\val point = Point { x = 1 };
+                    \\point.x = 2;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot assign to immutable binding 'point'" },
+                });
+            }
+
+            test "rejects a write to an element when the array is in a val" {
+                const source =
+                    \\val numbers = [1, 2];
+                    \\numbers[0] = 3;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot assign to immutable binding 'numbers'" },
+                });
+            }
+
+            test "rejects a write to a nested part when the outermost value is in a val" {
+                const source =
+                    \\item Point = structure { x: int; };
+                    \\val points = [Point { x = 1 }];
+                    \\points[0].x = 2;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot assign to immutable binding 'points'" },
+                });
+            }
+
+            test "rejects a write to a field of a parameter" {
+                const source =
+                    \\item Point = structure { x: int; item move(self: Point): unit = { self.x = 2; }; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot assign to immutable binding 'self'" },
+                });
+            }
+        };
+
+        pub const infinite_types = struct {
+            test "rejects a structure that contains itself" {
+                const source =
+                    \\item Node = structure { next: Node; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "type 'Node' contains itself, so its size would be infinite" },
+                });
+            }
+
+            test "rejects a union that contains itself through another type" {
+                const source =
+                    \\item Tree = union { Leaf, Branch: Children };
+                    \\item Children = structure { pair: [2]Tree; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "type 'Tree' contains itself, so its size would be infinite" },
+                });
             }
         };
     };

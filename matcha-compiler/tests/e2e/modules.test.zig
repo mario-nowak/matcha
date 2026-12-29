@@ -27,6 +27,6 @@ pub const imports = struct {
         var result = try e2e.runFile("tests/e2e/programs/modules/panic/main.mt");
         defer result.deinit();
 
-        try e2e.expectRuntimeError(&result, "runtime error: division by zero\n  --> tests/e2e/programs/modules/panic/statistics.mt:1:55\n");
+        try e2e.expectRuntimeError(&result, "runtime error: division by zero\n  --> tests/e2e/programs/modules/panic/statistics.mt:1:56\n");
     }
 };

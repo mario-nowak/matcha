@@ -295,7 +295,7 @@ pub fn emitForInArrayLoop(
 
     const iterable_type_id = lowered_program.analyzed_program.type_id_by_node_id.get(for_in.iterable.id) orelse unreachable;
     const element_type_id = switch (lowered_program.analyzed_program.type_store.getType(iterable_type_id)) {
-        .array => |id| id,
+        .array => |array_type| array_type.element_type_id,
         else => unreachable,
     };
     const element_llvm_type = lowered_program.getLlvmIrType(element_type_id);

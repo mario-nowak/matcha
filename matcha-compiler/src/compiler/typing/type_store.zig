@@ -3,6 +3,7 @@ const std = @import("std");
 const TypeId = @import("type.zig").TypeId;
 const TypeKind = @import("type.zig").TypeKind;
 const Type = @import("type.zig").Type;
+const ArrayType = @import("type.zig").ArrayType;
 const PreliminaryType = @import("type.zig").PreliminaryType;
 
 /// Table for storing types by their ID.
@@ -11,7 +12,7 @@ pub const TypeStore = struct {
     preliminary_entries: std.AutoHashMap(TypeId, PreliminaryType),
     entries: std.AutoHashMap(TypeId, Type),
     next_type_id: TypeId,
-    array_type_id_by_element_type_id: std.AutoHashMap(TypeId, TypeId),
+    type_id_by_array_type: std.AutoHashMap(ArrayType, TypeId),
     unit_type_id: TypeId,
     boolean_type_id: TypeId,
     integer_type_id: TypeId,
@@ -37,7 +38,7 @@ pub const TypeStore = struct {
             .preliminary_entries = std.AutoHashMap(TypeId, PreliminaryType).init(arena),
             .entries = std.AutoHashMap(TypeId, Type).init(arena),
             .next_type_id = 0,
-            .array_type_id_by_element_type_id = std.AutoHashMap(TypeId, TypeId).init(arena),
+            .type_id_by_array_type = std.AutoHashMap(ArrayType, TypeId).init(arena),
             .unit_type_id = undefined,
             .boolean_type_id = undefined,
             .integer_type_id = undefined,
@@ -90,17 +91,17 @@ pub const TypeStore = struct {
         };
     }
 
-    pub fn getArrayType(self: *const @This(), element_type_id: TypeId) ?TypeId {
-        return self.array_type_id_by_element_type_id.get(element_type_id);
+    pub fn getArrayType(self: *const @This(), array_type: ArrayType) ?TypeId {
+        return self.type_id_by_array_type.get(array_type);
     }
 
-    pub fn getOrCreateArrayType(self: *@This(), element_type_id: TypeId) !TypeId {
-        if (self.array_type_id_by_element_type_id.get(element_type_id)) |existing_type_id| {
+    pub fn getOrCreateArrayType(self: *@This(), array_type: ArrayType) !TypeId {
+        if (self.type_id_by_array_type.get(array_type)) |existing_type_id| {
             return existing_type_id;
         }
 
-        const type_id = try self.addType(.{ .array = element_type_id });
-        try self.array_type_id_by_element_type_id.put(element_type_id, type_id);
+        const type_id = try self.addType(.{ .array = array_type });
+        try self.type_id_by_array_type.put(array_type, type_id);
         return type_id;
     }
 

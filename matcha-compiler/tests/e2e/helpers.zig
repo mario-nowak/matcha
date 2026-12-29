@@ -85,6 +85,9 @@ fn runPath(allocator: std.mem.Allocator, file_path: []const u8, options: RunOpti
     try argv.append(allocator, e2e_options.matcha_binary_path);
     try argv.append(allocator, "run");
     try argv.appendSlice(allocator, options.compiler_arguments);
+    if (e2e_options.use_next_path) {
+        try argv.append(allocator, "--next");
+    }
     try argv.append(allocator, file_path);
 
     if (options.program_arguments.len > 0) {

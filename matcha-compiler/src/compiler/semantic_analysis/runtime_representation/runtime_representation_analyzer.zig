@@ -93,8 +93,8 @@ pub const RuntimeRepresentationAnalyzer = struct {
             .@"union",
             => .present,
             .structure => |structure_type| try self.resolveRuntimeRepresentationOfStructureType(type_store, structure_type),
-            .array => |element_type_id| block: {
-                _ = try self.resolveRuntimeRepresentationOfType(type_store, element_type_id);
+            .array => |array_type| block: {
+                _ = try self.resolveRuntimeRepresentationOfType(type_store, array_type.element_type_id);
                 break :block .present;
             },
         };

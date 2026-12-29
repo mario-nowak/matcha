@@ -251,7 +251,7 @@ pub fn emitArrayLiteral(
     const builder = emitter.function_ir_builder;
     const array_type_id = lowered_program.analyzed_program.type_id_by_node_id.get(node.id) orelse unreachable;
     const element_type_id = switch (lowered_program.analyzed_program.type_store.getType(array_type_id)) {
-        .array => |id| id,
+        .array => |array_type| array_type.element_type_id,
         else => unreachable,
     };
     const element_llvm_type = lowered_program.getLlvmIrType(element_type_id);
@@ -335,7 +335,7 @@ pub fn emitIndexExpression(
 
     const base_type_id = lowered_program.analyzed_program.type_id_by_node_id.get(index_expression.base.id) orelse unreachable;
     const element_type_id = switch (lowered_program.analyzed_program.type_store.getType(base_type_id)) {
-        .array => |id| id,
+        .array => |array_type| array_type.element_type_id,
         else => unreachable,
     };
     const element_runtime_representation = lowered_program

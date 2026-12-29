@@ -43,13 +43,12 @@ test "compound addition appends to a string variable" {
     try e2e.expectSuccessOutput(&result, "ab\n");
 }
 
-test "string helpers trim split toInt and toString work together" {
+test "string helpers trim toInt and toString work together" {
     const source =
         \\item { printInt, printString } = import "builtin";
-        \\val input = " 1,2 ";
+        \\val input = " 12 ";
         \\val trimmed = input.trim();
-        \\val parts = trimmed.split(",");
-        \\val sum = parts[0].toInt() + parts[1].toInt();
+        \\val sum = trimmed.toInt() + 1;
         \\printInt(sum);
         \\printString(sum.toString());
         \\printInt(trimmed.length);
@@ -58,7 +57,7 @@ test "string helpers trim split toInt and toString work together" {
     var result = try e2e.runSource("strings_helpers.mt", source);
     defer result.deinit();
 
-    try e2e.expectSuccessOutput(&result, "3\n3\n3\n");
+    try e2e.expectSuccessOutput(&result, "13\n13\n2\n");
 }
 
 test "printString with int argument reports a semantic diagnostic" {
@@ -131,25 +130,6 @@ pub const Matcha = struct {
                 try e2e.expectRuntimeError(&result, "runtime error: string index out of bounds\n  --> ");
                 try e2e.expectContains(result.stderr, "/string_byte_out_of_bounds.mt:3:15\n");
                 try e2e.expectContains(result.stderr, "index 3 is out of bounds for length 3");
-            }
-        };
-
-        pub const string_joining = struct {
-            test "puts the separator only between elements" {
-                const source =
-                    \\item { printString } = import "builtin";
-                    \\val several: string[] = ["a", "b", "c"];
-                    \\val single: string[] = ["a"];
-                    \\val none: string[] = [];
-                    \\printString(several.join(", "));
-                    \\printString(single.join(", "));
-                    \\printString(none.join(", "));
-                ;
-
-                var result = try e2e.runSource("string_joining.mt", source);
-                defer result.deinit();
-
-                try e2e.expectSuccessOutput(&result, "a, b, c\na\n\n");
             }
         };
     };

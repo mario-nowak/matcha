@@ -1,0 +1,19 @@
+pub const Program = @import("program.zig").Program;
+pub const Function = @import("program.zig").Function;
+pub const Body = @import("program.zig").Body;
+pub const Local = @import("program.zig").Local;
+pub const LocalId = @import("program.zig").LocalId;
+pub const Block = @import("program.zig").Block;
+pub const BlockId = @import("program.zig").BlockId;
+pub const Place = @import("program.zig").Place;
+pub const Projection = @import("program.zig").Projection;
+pub const Operand = @import("program.zig").Operand;
+pub const Constant = @import("program.zig").Constant;
+pub const Instruction = @import("program.zig").Instruction;
+pub const InstructionKind = @import("program.zig").InstructionKind;
+pub const Value = @import("program.zig").Value;
+pub const BinaryOperation = @import("program.zig").BinaryOperation;
+pub const Terminator = @import("program.zig").Terminator;
+
+pub const ProgramBuilder = @import("program_builder.zig").ProgramBuilder;
+pub const ProgramPrinter = @import("program_printer.zig").ProgramPrinter;

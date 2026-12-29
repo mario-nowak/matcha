@@ -43,21 +43,6 @@ pub const RuntimeRepresentationAnalyzer = struct {
             try expect(result.runtime_representation_by_type_id.get(structure_type_id).?).toMatch(.present);
         }
 
-        test "gives a self-recursive structure a runtime representation" {
-            const source =
-                \\item Chain = structure { value: unit; next: Chain; };
-            ;
-            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-            defer arena.deinit();
-            const fixture = try setupRuntimeRepresentationAnalyzerFixture(&arena, source);
-            const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id).?;
-            const structure_type_id = fixture.type_check_result.type_id_by_symbol_id.get(structure_symbol_id).?;
-
-            const result = try fixture.runtime_representation_analyzer.analyzeRuntimeRepresentations(&fixture.type_check_result);
-
-            try expect(result.runtime_representation_by_type_id.get(structure_type_id).?).toMatch(.present);
-        }
-
         test "gives an array of unit elements a runtime representation" {
             const source =
                 \\val values = [unit];

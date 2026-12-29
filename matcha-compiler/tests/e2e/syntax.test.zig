@@ -34,33 +34,33 @@ test "missing declaration semicolon reports a parser diagnostic" {
 
 test "malformed declaration array type reports a parser diagnostic" {
     const source =
-        \\val xs: int[ = [1];
+        \\val xs: [1 = [1];
     ;
 
     var result = try e2e.runSource("malformed_declaration_array_type.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "expected ']' after array type suffix");
+    try e2e.expectCompileDiagnostic(&result, "expected ']' after the length of the array type");
 }
 
-test "missing declaration type base reports a parser diagnostic" {
+test "missing array type length reports a parser diagnostic" {
     const source =
         \\val xs: [] = [];
     ;
 
-    var result = try e2e.runSource("missing_declaration_type_base.mt", source);
+    var result = try e2e.runSource("missing_array_type_length.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "expected type annotation");
+    try e2e.expectCompileDiagnostic(&result, "expected the length of the array type");
 }
 
 test "malformed function parameter array type reports a parser diagnostic" {
     const source =
-        \\item f(xs: int[): int = 0;
+        \\item f(xs: [1): int = 0;
     ;
 
     var result = try e2e.runSource("malformed_function_parameter_array_type.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "expected ']' after array type suffix");
+    try e2e.expectCompileDiagnostic(&result, "expected ']' after the length of the array type");
 }

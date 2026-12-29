@@ -35,13 +35,10 @@ test "anonymous structure literals contextual typing and instance methods work t
         \\    x: int;
         \\    y: int;
         \\
-        \\    item invert(self: Point): unit = {
-        \\        self.x *= -1;
-        \\        self.y *= -1;
-        \\    };
+        \\    item inverted(self: Point): Point = .{ x = -self.x, y = -self.y };
         \\};
         \\var point: Point = .{ x = 3, y = 4 };
-        \\point.invert();
+        \\point = point.inverted();
         \\printInt(point.x);
         \\printInt(point.y);
     ;
@@ -217,32 +214,6 @@ test "structure aliases preserve identity" {
     defer result.deinit();
 
     try e2e.expectSuccessOutput(&result, "1\n0\n0\n1\n");
-}
-
-test "empty structure identity survives function calls and array storage" {
-    const source =
-        \\item { printInt } = import "builtin";
-        \\item Empty = structure {};
-        \\item identity(value: Empty): Empty = value;
-        \\val original = Empty {};
-        \\val other = Empty {};
-        \\val returned = identity(original);
-        \\var instances: Empty[] = [other];
-        \\instances.append(returned);
-        \\val retrieved = instances[1];
-        \\printInt(if returned == original { 1 } else { 0 });
-        \\printInt(if returned != original { 1 } else { 0 });
-        \\printInt(if instances[0] == other { 1 } else { 0 });
-        \\printInt(if retrieved == original { 1 } else { 0 });
-        \\printInt(if retrieved != original { 1 } else { 0 });
-        \\printInt(if retrieved == instances[0] { 1 } else { 0 });
-        \\printInt(if retrieved != instances[0] { 1 } else { 0 });
-    ;
-
-    var result = try e2e.runSource("empty_structure_identity_storage.mt", source);
-    defer result.deinit();
-
-    try e2e.expectSuccessOutput(&result, "1\n0\n1\n1\n0\n0\n1\n");
 }
 
 test "structures with only unit fields have distinct identities" {

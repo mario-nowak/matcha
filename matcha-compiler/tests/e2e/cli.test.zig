@@ -16,14 +16,13 @@ pub const Matcha = struct {
         };
 
         pub const next_path = struct {
-            test "reports that the next path is not implemented" {
-                const source = "val answer = 42;";
+            test "reports that strings are not supported" {
+                const source = "val name = \"Matcha\";";
 
                 var result = try e2e.runSourceWith("main.mt", source, .{ .compiler_arguments = &.{"--next"} });
                 defer result.deinit();
 
-                try std.testing.expectEqual(@as(u32, 1), result.exit_code);
-                try std.testing.expectEqualStrings("error: the compiler path behind --next is not implemented yet\n", result.stderr);
+                try e2e.expectCompileDiagnostic(&result, "strings are not supported with --next yet");
             }
 
             test "reports a syntax error from the shared parser" {

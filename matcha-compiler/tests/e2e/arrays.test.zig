@@ -1,10 +1,9 @@
 const e2e = @import("helpers.zig");
 
-test "arrays support append indexing length and for-in iteration" {
+test "arrays support indexing length and for-in iteration" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val numbers = [1, 2, 3];
-        \\numbers.append(4);
+        \\var numbers: [4]int = [1, 2, 3, 4];
         \\numbers[0] = 10;
         \\var sum = 0;
         \\for number in numbers {

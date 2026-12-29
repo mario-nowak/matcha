@@ -61,8 +61,8 @@ test "type expression parser parses named types" {
     }
 }
 
-test "type expression parser parses array suffixes" {
-    const source = "string[][]";
+test "type expression parser parses nested array types" {
+    const source = "[2][3]string";
 
     var parsed = try parseTypeExpression(source);
     defer parsed.deinit();
@@ -80,13 +80,13 @@ test "type expression parser parses array suffixes" {
 }
 
 test "type expression parser rejects missing right bracket" {
-    const source = "int[";
+    const source = "[3int";
 
     try expectTypeExpressionDiagnostic(source);
 }
 
-test "type expression parser rejects missing base type" {
-    const source = "[]";
+test "type expression parser rejects an array type without a length" {
+    const source = "[]int";
 
     try expectTypeExpressionDiagnostic(source);
 }

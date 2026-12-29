@@ -107,7 +107,12 @@ pub const BindingMutability = enum {
 pub const ResolvedTypeReference = union(enum) {
     builtin: BuiltinType,
     symbol: SymbolId,
-    array: *ResolvedTypeReference,
+    array: ResolvedArrayTypeReference,
+};
+
+pub const ResolvedArrayTypeReference = struct {
+    element_type_reference: *const ResolvedTypeReference,
+    length: u64,
 };
 
 pub const BuiltinType = enum {
