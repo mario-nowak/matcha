@@ -176,8 +176,7 @@ pub fn getDefaultBinaryOutputPath(arena: std.mem.Allocator, input_path: []const 
 // The macOS version the compiler was built on. Baking it into the triple keeps
 // the linked binaries consistent with libmatcha_runtime.a, which zig builds for
 // the same native version in the same `zig build`.
-const native_macos_version = if (builtin.os.tag == .macos)
-blk: {
+const native_macos_version = if (builtin.os.tag == .macos) blk: {
     const version = builtin.target.os.version_range.semver.min;
     break :blk std.fmt.comptimePrint("{d}.{d}.{d}", .{ version.major, version.minor, version.patch });
 } else "";
