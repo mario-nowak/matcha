@@ -112,9 +112,10 @@ jobs:
       - name: Upload release archive
         uses: actions/upload-artifact@v4
         with:
-          name: compiler-${{ needs.prepare.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}-${{ github.run_attempt }}
+          name: compiler-${{ needs.prepare.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: matcha-compiler-v${{ needs.prepare.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
 
   rehearse:
@@ -131,7 +132,7 @@ jobs:
       - name: Download release archives
         uses: actions/download-artifact@v4
         with:
-          pattern: compiler-${{ needs.prepare.outputs.version }}-*-${{ github.run_attempt }}
+          pattern: compiler-${{ needs.prepare.outputs.version }}-*
           path: dist
           merge-multiple: true
 
@@ -165,7 +166,7 @@ jobs:
       - name: Download release archives
         uses: actions/download-artifact@v4
         with:
-          pattern: compiler-${{ needs.prepare.outputs.version }}-*-${{ github.run_attempt }}
+          pattern: compiler-${{ needs.prepare.outputs.version }}-*
           path: dist
           merge-multiple: true
 
