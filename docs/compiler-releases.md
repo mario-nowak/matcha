@@ -46,6 +46,8 @@ A non-dry release runs full compiler verification before remote changes. It then
 
 The workflow safely resumes matching draft releases and tags. It rejects conflicting release state.
 
+GitHub sometimes has no free macOS runner and cancels a job after 15 minutes. Then select **Re-run failed jobs**. The restart keeps the finished builds.
+
 ## Publish the compiler release
 
 1. Open the draft on the GitHub Releases page.
