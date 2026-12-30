@@ -7,20 +7,20 @@ const symbols = @import("symbols");
 const typing = @import("typing");
 const CompileError = diagnostics.CompileError;
 
-const program_module = @import("program.zig");
-const Block = program_module.Block;
-const BlockId = program_module.BlockId;
-const Body = program_module.Body;
-const Local = program_module.Local;
-const LocalId = program_module.LocalId;
-const Operand = program_module.Operand;
-const Place = program_module.Place;
-const Projection = program_module.Projection;
-const Terminator = program_module.Terminator;
-const Value = program_module.Value;
+const lowered_program_module = @import("lowered_program.zig");
+const Block = lowered_program_module.Block;
+const BlockId = lowered_program_module.BlockId;
+const FunctionControlFlowGraph = lowered_program_module.FunctionControlFlowGraph;
+const Local = lowered_program_module.Local;
+const LocalId = lowered_program_module.LocalId;
+const Operand = lowered_program_module.Operand;
+const Place = lowered_program_module.Place;
+const Projection = lowered_program_module.Projection;
+const Terminator = lowered_program_module.Terminator;
+const Value = lowered_program_module.Value;
 
 const UnfinishedBlock = struct {
-    instructions: std.ArrayList(program_module.Instruction),
+    instructions: std.ArrayList(lowered_program_module.Instruction),
     terminator: ?Terminator,
 };
 
@@ -34,13 +34,14 @@ const Callee = struct {
     receiver: ?*const ast.Node,
 };
 
-/// Builds the MIR of one function body, or of the top-level statements.
+/// Builds the control flow graph of one function, or of the top-level statements.
 ///
 /// Code after a `return`, `leave` or `continue` goes into a new block that nothing jumps to. `finish` drops every block
 /// that cannot be reached, so the methods in between never have to ask whether the current code can run.
-pub const BodyBuilder = struct {
+pub const FunctionControlFlowGraphBuilder = struct {
     arena: std.mem.Allocator,
     diagnostic_store: *diagnostics.DiagnosticStore,
+    // The function that is being built.
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
     locals: std.ArrayList(Local),
     local_id_by_symbol_id: std.AutoHashMap(symbols.SymbolId, LocalId),
@@ -49,15 +50,11 @@ pub const BodyBuilder = struct {
     started_block_ids: std.ArrayList(BlockId),
     loop_context: ?LoopContext,
 
-    pub fn init(
-        arena: std.mem.Allocator,
-        diagnostic_store: *diagnostics.DiagnosticStore,
-        analyzed_program: *const semantic_analysis.AnalyzedProgram,
-    ) @This() {
+    pub fn init(arena: std.mem.Allocator, diagnostic_store: *diagnostics.DiagnosticStore) @This() {
         return .{
             .arena = arena,
             .diagnostic_store = diagnostic_store,
-            .analyzed_program = analyzed_program,
+            .analyzed_program = undefined,
             .locals = .empty,
             .local_id_by_symbol_id = std.AutoHashMap(symbols.SymbolId, LocalId).init(arena),
             .blocks = .empty,
@@ -66,7 +63,12 @@ pub const BodyBuilder = struct {
         };
     }
 
-    pub fn buildMainBody(self: *@This(), statements: []const ast.Node) CompileError!Body {
+    pub fn buildMain(
+        self: *@This(),
+        analyzed_program: *const semantic_analysis.AnalyzedProgram,
+        statements: []const ast.Node,
+    ) CompileError!FunctionControlFlowGraph {
+        self.resetState(analyzed_program);
         self.startBlock(try self.reserveBlock());
         for (statements) |*statement| {
             try self.buildStatement(statement);
@@ -76,11 +78,13 @@ pub const BodyBuilder = struct {
         return self.finish();
     }
 
-    pub fn buildFunctionBody(
+    pub fn buildFunction(
         self: *@This(),
+        analyzed_program: *const semantic_analysis.AnalyzedProgram,
         function_symbol_id: symbols.SymbolId,
         function_definition: *const ast.FunctionDefinition,
-    ) CompileError!Body {
+    ) CompileError!FunctionControlFlowGraph {
+        self.resetState(analyzed_program);
         const function_information = self.analyzed_program.resolved_program.symbol_table.getSymbol(function_symbol_id).kind.function;
         for (function_information.parameter_symbol_ids, function_definition.parameters) |parameter_symbol_id, *parameter| {
             try self.rejectString(self.analyzed_program.type_id_by_symbol_id.get(parameter_symbol_id).?, parameter.name);
@@ -95,6 +99,15 @@ pub const BodyBuilder = struct {
         return self.finish();
     }
 
+    fn resetState(self: *@This(), analyzed_program: *const semantic_analysis.AnalyzedProgram) void {
+        self.analyzed_program = analyzed_program;
+        self.locals = .empty;
+        self.local_id_by_symbol_id.clearRetainingCapacity();
+        self.blocks = .empty;
+        self.started_block_ids = .empty;
+        self.loop_context = null;
+    }
+
     // # Statements
 
     fn buildStatement(self: *@This(), node: *const ast.Node) CompileError!void {
@@ -103,7 +116,7 @@ pub const BodyBuilder = struct {
                 const value = try self.buildExpression(binding_declaration.value);
                 try self.declareBinding(node, self.getSymbolId(node.id), value);
             },
-            // Items have their own bodies.
+            // Functions in items have their own graphs.
             .item_definition => {},
             .return_statement => |return_statement| {
                 const value: Operand = if (return_statement.value) |value_node|
@@ -561,7 +574,7 @@ pub const BodyBuilder = struct {
         try self.declareBinding(node, symbol_id, payload);
     }
 
-    fn getPatternConstant(self: *const @This(), pattern: *const ast.Pattern) program_module.Constant {
+    fn getPatternConstant(self: *const @This(), pattern: *const ast.Pattern) lowered_program_module.Constant {
         return switch (pattern.kind) {
             .integer_literal => |integer_literal| .{ .integer = integer_literal.value() },
             .boolean_literal => |token| .{ .boolean = token.kind.boolean_literal },
@@ -637,7 +650,7 @@ pub const BodyBuilder = struct {
         try self.appendInstruction(node, .{ .store = .{ .place = place, .value = value } });
     }
 
-    fn appendInstruction(self: *@This(), node: *const ast.Node, kind: program_module.InstructionKind) CompileError!void {
+    fn appendInstruction(self: *@This(), node: *const ast.Node, kind: lowered_program_module.InstructionKind) CompileError!void {
         try self.getCurrentBlock().instructions.append(self.arena, .{ .source_node = node, .kind = kind });
     }
 
@@ -675,7 +688,7 @@ pub const BodyBuilder = struct {
     }
 
     /// Drops the blocks that no path reaches and numbers the others in the order of the source.
-    fn finish(self: *@This()) CompileError!Body {
+    fn finish(self: *@This()) CompileError!FunctionControlFlowGraph {
         const is_reachable = try self.arena.alloc(bool, self.blocks.items.len);
         @memset(is_reachable, false);
         try self.markReachableBlocks(is_reachable);
@@ -756,7 +769,7 @@ pub const BodyBuilder = struct {
     }
 };
 
-fn getBinaryOperation(operator: ast.BinaryOperator) program_module.BinaryOperation {
+fn getBinaryOperation(operator: ast.BinaryOperator) lowered_program_module.BinaryOperation {
     return switch (operator) {
         .add => .add,
         .subtract => .subtract,

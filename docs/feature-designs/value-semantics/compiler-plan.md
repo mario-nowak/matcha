@@ -31,7 +31,7 @@ The pipeline is easy to extend. Each pass is a small struct with one entry funct
 Decided on 2026-12-20: a hybrid restart.
 
 **Why not evolve in place.**
-1. The new model needs an IR with control flow (a MIR) for the checker, for frees, and for `defer` and `errdefer`. Today LLVM IR is emitted straight from the AST, so moving to a MIR rewrites the 5,000-line backend (lowering and emission) anyway.
+1. The new model needs a control flow graph for each function: for the checker, for frees, and for `defer` and `errdefer`. Before, LLVM IR came straight from the AST, so moving to these graphs rewrites the 5,000-line backend (lowering and emission) anyway.
 2. The backend is built around heap structures with identity and GC calls. Each step towards value semantics would touch all of it.
 3. Every intermediate state would have to keep the GC, the identity semantics and the old tests working. That is compatibility code that gets deleted later.
 
@@ -47,16 +47,16 @@ Decided on 2026-12-20: a hybrid restart.
 - name resolution and type checking. The rules for plain values are almost the same as today. Stage 5 (generics) is the most likely point for a larger rebuild.
 
 **What is rebuilt:**
-- a new MIR with basic blocks
-- the reference checker on the MIR, which follows `path-model.md`
-- LLVM emission from the MIR, with explicit memory and no GC from the start
+- a lowered program, with a control flow graph for each function
+- the reference checker on the control flow graphs, which follows `path-model.md`
+- LLVM IR from the control flow graphs, with explicit memory and no GC from the start
 
 ## How: one compiler that breaks for a while
 
 Decided on 2026-12-29. Before, the new compiler was a second path next to the old one, and both had to work.
 
 1. **One path.** The compiler on `main` may stop working while the new backend is built. Users have the released version 0.3.0. Commit `5240348` is the last one with a complete old compiler, and it is newer: 0.3.0 has no modules, so it cannot compile the two target programs.
-2. **The `--next` flag.** It exists already, and the pipeline forks after semantic analysis. `matcha emit --mir` writes the MIR as text, and `zig build e2e -Dnext` runs every e2e test on the new path. Nobody has to keep the path without the flag working. The flag goes away together with the old backend, at the end of stage 1.
+2. **The `--next` flag.** It exists already, and the pipeline forks after semantic analysis. `matcha emit --control-flow-graphs` writes the graphs as text, and `zig build e2e -Dnext` runs every e2e test on the new path. Nobody has to keep the path without the flag working. The flag goes away together with the old backend, at the end of stage 1.
 3. **Tests go with their feature.** When a feature is removed, its e2e tests and example programs are removed too. So a green run still means something.
 
 ## The two target programs
@@ -79,8 +79,8 @@ Each stage ends with working programs and e2e tests. From stage 3 on, it also en
 
 1. **Plain values.** `int`, `boolean`, `unit`, structures, unions and fixed arrays, with functions, `if`, `match` and loops. Nothing needs a heap. The steps, in this order:
    1. **Front end.** Fixed arrays such as `[4]int` arrive, and `T[]` goes away. A field of a `val` or of a parameter cannot be written. A type that contains itself by value is an error, because its size is infinite.
-   2. **MIR.** The types, a printer for tests, and the builder for all plain values.
-   3. **LLVM emission from the MIR,** with a small runtime without a GC. A union is a plain value here: its case number, and space for its largest payload.
+   2. **Control flow graphs.** The types, a printer for tests, and the builder for all plain values.
+   3. **LLVM IR from the control flow graphs,** with a small runtime without a GC. A union is a plain value here: its case number, and space for its largest payload.
    4. **Clean-up.** The old backend, the `--next` flag and the tests of removed features go away.
    5. **Optional: `text` literals.** Until then, `printInt` is the only output. A literal such as `"Report"` points into the program itself, so it needs no heap. Everything else about strings waits for stage 7.
 2. **References.**
@@ -109,9 +109,9 @@ Changed on 2026-12-29. Unions without references moved from stage 8 to stage 1, 
 2. **Types and syntax:** `reference-rules.md`, the rules marked `checker type`. Its section "Stages" maps topics to the stage numbers from before 2026-12-28. Its section "How the checker works" describes the old checker and is out of date.
 3. **Strictness, generics, the unsafe layer, containers and allocators:** `linearity-and-allocators.md`. It is a sketch, and nothing in it has run in a checker. Where it differs from the two documents above, it is the newer one. It has no `^` on parameters and calls, and no built-in `Box` or `List`.
 
-## What the checker needs from the MIR
+## What the checker needs from the control flow graphs
 
-The checker sees only a few basic operations. The MIR must contain them, or the checker must be able to derive them.
+The checker sees only a few basic operations. The graphs must contain them, or the checker must be able to derive them.
 
 | Operations | Stage |
 |---|---|
@@ -124,7 +124,7 @@ The checker sees only a few basic operations. The MIR must contain them, or the 
 | `bundle` for closures | 10 |
 
 1. **Each value on its way gets a temporary.** The checker needs to know what a half-finished statement holds, for example when a `try` fails in the middle.
-2. **Each exit is explicit.** For `return`, `fail` and `try`, the MIR contains the deferred statements and the ends of all names, block by block.
+2. **Each exit is explicit.** For `return`, `fail` and `try`, the graph contains the deferred statements and the ends of all names, block by block.
 3. **Internal names cannot be written in a program.** The prototype once confused a field called `own` with an internal step. A separate type for steps, instead of text, avoids that.
 4. **Speed is open.** The prototype copies its state at each step, and the number of names grows with nested calls. One extreme expression took 21 seconds. The real checker needs a compact state from the start, for example numbers for paths and bit sets for locks.
 
@@ -157,6 +157,6 @@ The prototype keeps paying off if the real compiler can be compared against it.
 
 | Part | Estimate |
 |---|---|
-| Stage 1 (front-end changes, MIR, LLVM emission from the MIR) | the largest step, about 3,000 to 4,000 lines with tests. This estimate is from before 2026-12-29, with a new type checker but without unions and fixed arrays. |
+| Stage 1 (front-end changes, control flow graphs, LLVM IR from them) | the largest step, about 3,000 to 4,000 lines with tests. This estimate is from before 2026-12-29, with a new type checker but without unions and fixed arrays. |
 | The checker, stages 3 to 10 | about 3,000 lines with tests. The TypeScript checker has about 1,850 lines for the whole language, and it uses the type pass of the prototype. |
 | Stages 6 and 7 (the unsafe layer and library containers) | runtime, library code and emission, about 2,000 lines. This estimate is from the older stage 5, with built-in containers. |

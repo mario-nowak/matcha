@@ -1,6 +1,5 @@
-//! The MIR (middle intermediate representation) of a program. It sits between the typed AST and the LLVM emission.
-//! Each function body is a control-flow graph of blocks. Every line of a block does one small step.
-//! Names, types and mutability are not copied into the MIR. They stay in the tables of the analyzed program.
+//! The form of a program between the typed AST and LLVM IR. Each function is a control flow graph.
+//! Names, types and mutability are not copied. They stay in the tables of the analyzed program.
 
 const std = @import("std");
 const ast = @import("ast");
@@ -8,14 +7,14 @@ const semantic_analysis = @import("semantic_analysis");
 const symbols = @import("symbols");
 const typing = @import("typing");
 
-pub const Program = struct {
+pub const LoweredProgram = struct {
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
     /// The top-level statements of the root module.
-    main: Body,
-    functions: []const Function,
+    main: FunctionControlFlowGraph,
+    functions: []const LoweredFunction,
 
-    pub fn getLocalTypeId(self: *const @This(), body: *const Body, local_id: LocalId) typing.TypeId {
-        return switch (body.getLocal(local_id)) {
+    pub fn getLocalTypeId(self: *const @This(), control_flow_graph: *const FunctionControlFlowGraph, local_id: LocalId) typing.TypeId {
+        return switch (control_flow_graph.getLocal(local_id)) {
             .parameter, .binding => |symbol_id| self.analyzed_program.type_id_by_symbol_id.get(symbol_id).?,
             .temporary => |type_id| type_id,
         };
@@ -32,30 +31,26 @@ pub const Program = struct {
     }
 };
 
-pub const Function = struct {
+pub const LoweredFunction = struct {
     symbol_id: symbols.SymbolId,
-    body: Body,
+    control_flow_graph: FunctionControlFlowGraph,
 };
 
-pub const Body = struct {
+pub const FunctionControlFlowGraph = struct {
     /// The parameters come first, in the order of the function's signature.
     locals: []const Local,
-    /// The body starts at the first block.
+    /// The function starts at the first block.
     blocks: []const Block,
 
     pub fn getLocal(self: *const @This(), local_id: LocalId) Local {
         return self.locals[@backingInt(local_id)];
     }
-
-    pub fn getBlock(self: *const @This(), block_id: BlockId) *const Block {
-        return &self.blocks[@backingInt(block_id)];
-    }
 };
 
-/// The position of a local in `Body.locals`.
+/// The position of a local in `FunctionControlFlowGraph.locals`.
 pub const LocalId = enum(u32) { _ };
 
-/// A slot that holds one value while the body runs.
+/// A slot that holds one value while the function runs.
 pub const Local = union(enum) {
     parameter: symbols.SymbolId,
     /// A `val` or `var`, the item of a `for` loop, or the payload binding of a `match` arm.
@@ -65,7 +60,7 @@ pub const Local = union(enum) {
     temporary: typing.TypeId,
 };
 
-/// The position of a block in `Body.blocks`.
+/// The position of a block in `FunctionControlFlowGraph.blocks`.
 pub const BlockId = enum(u32) { _ };
 
 /// Instructions that always run together, one after the other.

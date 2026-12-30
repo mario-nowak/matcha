@@ -170,8 +170,8 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const mir_module = b.addModule("mir", .{
-        .root_source_file = b.path("src/compiler/mir/root.zig"),
+    const program_lowering_module = b.addModule("program_lowering", .{
+        .root_source_file = b.path("src/compiler/program_lowering/root.zig"),
         .target = target,
         .imports = &.{
             .{ .name = "ast", .module = ast_module },
@@ -242,13 +242,13 @@ pub fn build(b: *std.Build) void {
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
         },
     });
-    const llvm_emission_module = b.addModule("llvm_emission", .{
-        .root_source_file = b.path("src/compiler/llvm_emission/root.zig"),
+    const llvm_ir_rendering_module = b.addModule("llvm_ir_rendering", .{
+        .root_source_file = b.path("src/compiler/llvm_ir_rendering/root.zig"),
         .target = target,
         .imports = &.{
             .{ .name = "ast", .module = ast_module },
             .{ .name = "llvm_codegen", .module = llvm_codegen_module },
-            .{ .name = "mir", .module = mir_module },
+            .{ .name = "program_lowering", .module = program_lowering_module },
             .{ .name = "runtime_symbols", .module = runtime_symbols_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
             .{ .name = "sources", .module = sources_module },
@@ -271,9 +271,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "typing", .module = typing_module },
             .{ .name = "runtime_symbols", .module = runtime_symbols_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
-            .{ .name = "mir", .module = mir_module },
+            .{ .name = "program_lowering", .module = program_lowering_module },
             .{ .name = "llvm_codegen", .module = llvm_codegen_module },
-            .{ .name = "llvm_emission", .module = llvm_emission_module },
+            .{ .name = "llvm_ir_rendering", .module = llvm_ir_rendering_module },
         },
     });
 
@@ -297,7 +297,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "sources", .module = sources_module },
             .{ .name = "diagnostics", .module = diagnostics_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
-            .{ .name = "mir", .module = mir_module },
+            .{ .name = "program_lowering", .module = program_lowering_module },
             .{ .name = "llvm_codegen", .module = llvm_codegen_module },
         },
     });
@@ -319,7 +319,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "typing", .module = typing_module },
             .{ .name = "runtime_symbols", .module = runtime_symbols_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
-            .{ .name = "mir", .module = mir_module },
+            .{ .name = "program_lowering", .module = program_lowering_module },
             .{ .name = "llvm_codegen", .module = llvm_codegen_module },
         },
     });

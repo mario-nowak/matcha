@@ -1,10 +1,10 @@
 const std = @import("std");
-const printMir = @import("testing").printMir;
-const setupProgramBuilderFixture = @import("testing").setupProgramBuilderFixture;
+const printLoweredProgram = @import("testing").printLoweredProgram;
+const setupProgramLowererFixture = @import("testing").setupProgramLowererFixture;
 const expect = @import("testing").expect;
 
-pub const ProgramBuilder = struct {
-    pub const buildProgram = struct {
+pub const ProgramLowerer = struct {
+    pub const lowerProgram = struct {
         pub const values = struct {
             test "copies a whole structure into the new binding" {
                 const source =
@@ -14,11 +14,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val point: Point
                     \\  val copied: Point
@@ -41,11 +41,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val point: Point
                     \\block0:
@@ -74,11 +74,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val sum: int
                     \\block0:
@@ -107,11 +107,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val numbers: [3]int
                     \\  val length: int
@@ -132,11 +132,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val none: Answer
                     \\  val some: Answer
@@ -160,11 +160,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  var line: Line
                     \\block0:
@@ -186,11 +186,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  var numbers: [2]int
                     \\block0:
@@ -217,11 +217,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  var number: int
                     \\block0:
@@ -249,11 +249,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val counter: Counter
                     \\  val sum: int
@@ -281,11 +281,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\block0:
                     \\  return unit
@@ -305,11 +305,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val number: int
                     \\block0:
@@ -334,11 +334,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val both: boolean
                     \\block0:
@@ -367,11 +367,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val either: boolean
                     \\block0:
@@ -399,11 +399,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\block0:
                     \\  return unit
@@ -421,11 +421,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\block0:
                     \\  return unit
@@ -454,11 +454,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\block0:
                     \\  return unit
@@ -495,11 +495,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\block0:
                     \\  return unit
@@ -537,11 +537,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\block0:
                     \\  return unit
@@ -582,11 +582,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  var index: int
                     \\block0:
@@ -622,11 +622,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  val after: int
                     \\block0:
@@ -646,11 +646,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\block0:
                     \\  return unit
@@ -671,11 +671,11 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const program = try fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
-                try expect(try printMir(&arena, &program)).toMatch(
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\main
                     \\  var numbers: [2]int
                     \\  val number: int
@@ -713,9 +713,9 @@ pub const ProgramBuilder = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupProgramBuilderFixture(&arena, source);
+                var fixture = try setupProgramLowererFixture(&arena, source);
 
-                const result = fixture.program_builder.buildProgram(fixture.analyzed_program);
+                const result = fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{

@@ -4,32 +4,31 @@ const diagnostics = @import("diagnostics");
 const semantic_analysis = @import("semantic_analysis");
 const CompileError = diagnostics.CompileError;
 
-const program_module = @import("program.zig");
-const BodyBuilder = @import("body_builder.zig").BodyBuilder;
+const lowered_program_module = @import("lowered_program.zig");
+const FunctionControlFlowGraphBuilder = @import("function_control_flow_graph_builder.zig").FunctionControlFlowGraphBuilder;
 
-/// Builds the MIR of an analyzed program.
-pub const ProgramBuilder = struct {
+/// Turns the functions of an analyzed program into control flow graphs.
+pub const ProgramLowerer = struct {
     arena: std.mem.Allocator,
-    diagnostic_store: *diagnostics.DiagnosticStore,
+    function_control_flow_graph_builder: *FunctionControlFlowGraphBuilder,
 
-    pub fn init(arena: std.mem.Allocator, diagnostic_store: *diagnostics.DiagnosticStore) @This() {
+    pub fn init(arena: std.mem.Allocator, function_control_flow_graph_builder: *FunctionControlFlowGraphBuilder) @This() {
         return .{
             .arena = arena,
-            .diagnostic_store = diagnostic_store,
+            .function_control_flow_graph_builder = function_control_flow_graph_builder,
         };
     }
 
-    pub fn buildProgram(self: *@This(), analyzed_program: *const semantic_analysis.AnalyzedProgram) CompileError!program_module.Program {
+    pub fn lowerProgram(self: *@This(), analyzed_program: *const semantic_analysis.AnalyzedProgram) CompileError!lowered_program_module.LoweredProgram {
         const modules = analyzed_program.resolved_program.program.modules;
 
-        var main_builder = BodyBuilder.init(self.arena, self.diagnostic_store, analyzed_program);
-        const main = try main_builder.buildMainBody(modules[0].statements);
+        const main = try self.function_control_flow_graph_builder.buildMain(analyzed_program, modules[0].statements);
 
-        var functions = std.ArrayList(program_module.Function).empty;
+        var functions = std.ArrayList(lowered_program_module.LoweredFunction).empty;
         for (modules) |*module| {
             for (module.statements) |*statement| {
                 switch (statement.kind) {
-                    .item_definition => |*item_definition| try self.buildItemFunctions(statement, item_definition, analyzed_program, &functions),
+                    .item_definition => |*item_definition| try self.lowerItemFunctions(statement, item_definition, analyzed_program, &functions),
                     else => {},
                 }
             }
@@ -42,25 +41,24 @@ pub const ProgramBuilder = struct {
         };
     }
 
-    fn buildItemFunctions(
+    fn lowerItemFunctions(
         self: *@This(),
         node: *const ast.Node,
         item_definition: *const ast.ItemDefinition,
         analyzed_program: *const semantic_analysis.AnalyzedProgram,
-        functions: *std.ArrayList(program_module.Function),
+        functions: *std.ArrayList(lowered_program_module.LoweredFunction),
     ) CompileError!void {
         switch (item_definition.definition) {
             .function => |*function_definition| {
                 const symbol_id = analyzed_program.resolved_program.symbol_id_by_node_id.get(node.id).?;
-                var body_builder = BodyBuilder.init(self.arena, self.diagnostic_store, analyzed_program);
                 try functions.append(self.arena, .{
                     .symbol_id = symbol_id,
-                    .body = try body_builder.buildFunctionBody(symbol_id, function_definition),
+                    .control_flow_graph = try self.function_control_flow_graph_builder.buildFunction(analyzed_program, symbol_id, function_definition),
                 });
             },
             inline .structure, .@"union" => |type_definition| {
                 for (type_definition.function_definitions) |*function_node| {
-                    try self.buildItemFunctions(function_node, &function_node.kind.item_definition, analyzed_program, functions);
+                    try self.lowerItemFunctions(function_node, &function_node.kind.item_definition, analyzed_program, functions);
                 }
             },
             .import => {},

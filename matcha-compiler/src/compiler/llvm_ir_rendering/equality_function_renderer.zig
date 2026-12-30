@@ -5,8 +5,8 @@ const FunctionWriter = @import("function_writer.zig").FunctionWriter;
 const type_layouts_module = @import("type_layouts.zig");
 const TypeLayouts = type_layouts_module.TypeLayouts;
 
-/// Emits one LLVM function for each aggregate type that the program compares. It compares the contents of two values.
-pub const EqualityEmitter = struct {
+/// Renders one LLVM function for each aggregate type that the program compares. It compares the contents of two values.
+pub const EqualityFunctionRenderer = struct {
     arena: std.mem.Allocator,
     type_layouts: *TypeLayouts,
     is_requested_by_type_id: std.AutoHashMap(typing.TypeId, void),
@@ -46,11 +46,11 @@ pub const EqualityEmitter = struct {
         }
     }
 
-    /// Emits all requested functions, and those that they need themselves.
-    pub fn emitFunctions(self: *@This(), output: *std.ArrayList(u8)) !void {
+    /// Renders all requested functions, and those that they need themselves.
+    pub fn renderRequestedFunctions(self: *@This(), output: *std.ArrayList(u8)) !void {
         while (self.pending_type_ids.pop()) |type_id| {
             try output.append(self.arena, '\n');
-            try output.appendSlice(self.arena, try self.emitFunction(type_id));
+            try output.appendSlice(self.arena, try self.renderFunction(type_id));
         }
     }
 
@@ -58,7 +58,7 @@ pub const EqualityEmitter = struct {
         return std.fmt.allocPrint(self.arena, "matcha.compiler_module.equality.function.type_{d}", .{type_id});
     }
 
-    fn emitFunction(self: *@This(), type_id: typing.TypeId) ![]const u8 {
+    fn renderFunction(self: *@This(), type_id: typing.TypeId) ![]const u8 {
         var writer = FunctionWriter.init(self.arena);
         const llvm_type = try self.type_layouts.getLlvmType(type_id);
 

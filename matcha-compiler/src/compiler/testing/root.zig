@@ -18,5 +18,5 @@ pub const setupLoweringAnalyzerFixture = @import("lowering_analyzer_helpers.zig"
 pub const setupStructureTypeRendererFixture = @import("structure_type_renderer_helpers.zig").setupStructureTypeRendererFixture;
 pub const setupLlvmIrCodeGeneratorFixture = @import("llvm_ir_code_generator_helpers.zig").setupLlvmIrCodeGeneratorFixture;
 pub const setupUnionTypeRendererFixture = @import("union_type_renderer_helpers.zig").setupUnionTypeRendererFixture;
-pub const setupProgramBuilderFixture = @import("program_builder_helpers.zig").setupProgramBuilderFixture;
-pub const printMir = @import("program_builder_helpers.zig").printMir;
+pub const setupProgramLowererFixture = @import("program_lowerer_helpers.zig").setupProgramLowererFixture;
+pub const printLoweredProgram = @import("program_lowerer_helpers.zig").printLoweredProgram;

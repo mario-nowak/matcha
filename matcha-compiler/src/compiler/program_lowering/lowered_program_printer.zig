@@ -2,24 +2,24 @@ const std = @import("std");
 const symbols = @import("symbols");
 const typing = @import("typing");
 
-const program_module = @import("program.zig");
-const Body = program_module.Body;
-const LocalId = program_module.LocalId;
-const Operand = program_module.Operand;
-const Place = program_module.Place;
-const Program = program_module.Program;
+const lowered_program_module = @import("lowered_program.zig");
+const FunctionControlFlowGraph = lowered_program_module.FunctionControlFlowGraph;
+const LocalId = lowered_program_module.LocalId;
+const Operand = lowered_program_module.Operand;
+const Place = lowered_program_module.Place;
+const LoweredProgram = lowered_program_module.LoweredProgram;
 
-/// Writes the MIR as text, for tests and debugging.
-pub const ProgramPrinter = struct {
+/// Writes a lowered program as text, for tests and debugging.
+pub const LoweredProgramPrinter = struct {
     arena: std.mem.Allocator,
-    program: *const Program,
+    lowered_program: *const LoweredProgram,
     output: std.ArrayList(u8),
     /// The type that a function belongs to, for names such as `Point.origin`.
     owner_name_by_function_symbol_id: std.AutoHashMap(symbols.SymbolId, []const u8),
 
-    pub fn init(arena: std.mem.Allocator, program: *const Program) !@This() {
+    pub fn init(arena: std.mem.Allocator, lowered_program: *const LoweredProgram) !@This() {
         var owner_name_by_function_symbol_id = std.AutoHashMap(symbols.SymbolId, []const u8).init(arena);
-        var symbol_iterator = program.analyzed_program.resolved_program.symbol_table.iterator();
+        var symbol_iterator = lowered_program.analyzed_program.resolved_program.symbol_table.iterator();
         while (symbol_iterator.next()) |symbol| {
             const function_symbol_ids = switch (symbol.kind) {
                 .structure => |structure| structure.function_symbol_ids,
@@ -33,7 +33,7 @@ pub const ProgramPrinter = struct {
 
         return .{
             .arena = arena,
-            .program = program,
+            .lowered_program = lowered_program,
             .output = .empty,
             .owner_name_by_function_symbol_id = owner_name_by_function_symbol_id,
         };
@@ -41,23 +41,23 @@ pub const ProgramPrinter = struct {
 
     pub fn printProgram(self: *@This()) ![]const u8 {
         try self.write("main\n", .{});
-        try self.printBody(&self.program.main);
-        for (self.program.functions) |*function| {
+        try self.printControlFlowGraph(&self.lowered_program.main);
+        for (self.lowered_program.functions) |*function| {
             try self.write("\nfunction ", .{});
             try self.printFunctionName(function.symbol_id);
             try self.printSignature(function);
             try self.write("\n", .{});
-            try self.printBody(&function.body);
+            try self.printControlFlowGraph(&function.control_flow_graph);
         }
 
         return self.output.items;
     }
 
-    fn printSignature(self: *@This(), function: *const program_module.Function) !void {
-        const function_type_id = self.program.analyzed_program.type_id_by_symbol_id.get(function.symbol_id).?;
-        const function_type = self.program.analyzed_program.type_store.getType(function_type_id).function;
+    fn printSignature(self: *@This(), function: *const lowered_program_module.LoweredFunction) !void {
+        const function_type_id = self.lowered_program.analyzed_program.type_id_by_symbol_id.get(function.symbol_id).?;
+        const function_type = self.lowered_program.analyzed_program.type_store.getType(function_type_id).function;
         try self.write("(", .{});
-        for (function_type.parameter_type_ids, function.body.locals[0..function_type.parameter_type_ids.len], 0..) |type_id, parameter, index| {
+        for (function_type.parameter_type_ids, function.control_flow_graph.locals[0..function_type.parameter_type_ids.len], 0..) |type_id, parameter, index| {
             if (index > 0) try self.write(", ", .{});
             try self.write("{s}: ", .{self.getSymbol(parameter.parameter).name});
             try self.printType(type_id);
@@ -66,9 +66,9 @@ pub const ProgramPrinter = struct {
         try self.printType(function_type.return_type_id);
     }
 
-    fn printBody(self: *@This(), body: *const Body) !void {
-        const local_names = try self.createLocalNames(body);
-        for (body.locals, local_names) |local, name| {
+    fn printControlFlowGraph(self: *@This(), control_flow_graph: *const FunctionControlFlowGraph) !void {
+        const local_names = try self.createLocalNames(control_flow_graph);
+        for (control_flow_graph.locals, local_names) |local, name| {
             switch (local) {
                 .binding => |symbol_id| {
                     const keyword = switch (self.getSymbol(symbol_id).kind.binding.binding_mutability) {
@@ -76,18 +76,18 @@ pub const ProgramPrinter = struct {
                         .mutable => "var",
                     };
                     try self.write("  {s} {s}: ", .{ keyword, name });
-                    try self.printType(self.program.analyzed_program.type_id_by_symbol_id.get(symbol_id).?);
+                    try self.printType(self.lowered_program.analyzed_program.type_id_by_symbol_id.get(symbol_id).?);
                     try self.write("\n", .{});
                 },
                 .parameter, .temporary => {},
             }
         }
 
-        for (body.blocks, 0..) |*block, block_index| {
+        for (control_flow_graph.blocks, 0..) |*block, block_index| {
             try self.write("block{d}:\n", .{block_index});
             for (block.instructions) |*instruction| {
                 try self.write("  ", .{});
-                try self.printInstruction(body, local_names, instruction);
+                try self.printInstruction(control_flow_graph, local_names, instruction);
                 try self.write("\n", .{});
             }
             try self.write("  ", .{});
@@ -108,11 +108,11 @@ pub const ProgramPrinter = struct {
     }
 
     /// Temporaries are numbered on their own. A name that appears again in an inner scope gets a number too.
-    fn createLocalNames(self: *@This(), body: *const Body) ![]const []const u8 {
-        const local_names = try self.arena.alloc([]const u8, body.locals.len);
+    fn createLocalNames(self: *@This(), control_flow_graph: *const FunctionControlFlowGraph) ![]const []const u8 {
+        const local_names = try self.arena.alloc([]const u8, control_flow_graph.locals.len);
         var temporary_count: u32 = 0;
         var count_by_name = std.StringHashMap(u32).init(self.arena);
-        for (body.locals, local_names) |local, *local_name| {
+        for (control_flow_graph.locals, local_names) |local, *local_name| {
             switch (local) {
                 .parameter, .binding => |symbol_id| {
                     const name = self.getSymbol(symbol_id).name;
@@ -131,18 +131,18 @@ pub const ProgramPrinter = struct {
 
     fn printInstruction(
         self: *@This(),
-        body: *const Body,
+        control_flow_graph: *const FunctionControlFlowGraph,
         local_names: []const []const u8,
-        instruction: *const program_module.Instruction,
+        instruction: *const lowered_program_module.Instruction,
     ) !void {
         switch (instruction.kind) {
             .evaluate => |evaluate| {
                 try self.write("{s} = ", .{local_names[@backingInt(evaluate.into)]});
-                try self.printValue(body, local_names, evaluate.into, evaluate.value);
+                try self.printValue(control_flow_graph, local_names, evaluate.into, evaluate.value);
             },
             .store => |store| {
                 try self.write("store ", .{});
-                try self.printPlace(body, local_names, store.place);
+                try self.printPlace(control_flow_graph, local_names, store.place);
                 try self.write(", ", .{});
                 try self.printOperand(local_names, store.value);
             },
@@ -156,15 +156,15 @@ pub const ProgramPrinter = struct {
 
     fn printValue(
         self: *@This(),
-        body: *const Body,
+        control_flow_graph: *const FunctionControlFlowGraph,
         local_names: []const []const u8,
         into: LocalId,
-        value: program_module.Value,
+        value: lowered_program_module.Value,
     ) !void {
         switch (value) {
             .copy => |place| {
                 try self.write("copy ", .{});
-                try self.printPlace(body, local_names, place);
+                try self.printPlace(control_flow_graph, local_names, place);
             },
             .unary => |unary| {
                 try self.write("{s} ", .{@tagName(unary.operator)});
@@ -177,19 +177,19 @@ pub const ProgramPrinter = struct {
                 try self.printOperand(local_names, binary.right);
             },
             .structure => |structure| {
-                try self.printType(self.program.getLocalTypeId(body, into));
+                try self.printType(self.lowered_program.getLocalTypeId(control_flow_graph, into));
                 try self.printOperands(local_names, "(", structure.field_values, ")");
             },
             .array => |array| try self.printOperands(local_names, "[", array.elements, "]"),
             .union_case => |union_case| {
-                const union_type_id = self.program.getLocalTypeId(body, into);
+                const union_type_id = self.lowered_program.getLocalTypeId(control_flow_graph, into);
                 try self.printType(union_type_id);
                 try self.write(".{s}", .{self.getUnionCaseName(union_type_id, union_case.case_index)});
                 try self.printOperands(local_names, "(", &.{union_case.payload}, ")");
             },
             .union_case_index => |place| {
                 try self.write("union_case_index ", .{});
-                try self.printPlace(body, local_names, place);
+                try self.printPlace(control_flow_graph, local_names, place);
             },
             .call => |call| {
                 try self.write("call ", .{});
@@ -199,13 +199,13 @@ pub const ProgramPrinter = struct {
         }
     }
 
-    fn printPlace(self: *@This(), body: *const Body, local_names: []const []const u8, place: Place) !void {
+    fn printPlace(self: *@This(), control_flow_graph: *const FunctionControlFlowGraph, local_names: []const []const u8, place: Place) !void {
         try self.write("{s}", .{local_names[@backingInt(place.local_id)]});
-        var type_id = self.program.getLocalTypeId(body, place.local_id);
+        var type_id = self.lowered_program.getLocalTypeId(control_flow_graph, place.local_id);
         for (place.projections) |projection| {
             switch (projection) {
                 .field => |field_index| {
-                    const structure_type = self.program.analyzed_program.type_store.getType(type_id).structure;
+                    const structure_type = self.lowered_program.analyzed_program.type_store.getType(type_id).structure;
                     try self.write(".{s}", .{structure_type.fields[field_index].name});
                 },
                 .union_payload => |case_index| try self.write(".{s}", .{self.getUnionCaseName(type_id, case_index)}),
@@ -215,7 +215,7 @@ pub const ProgramPrinter = struct {
                     try self.write("]", .{});
                 },
             }
-            type_id = self.program.getProjectedTypeId(type_id, projection);
+            type_id = self.lowered_program.getProjectedTypeId(type_id, projection);
         }
     }
 
@@ -253,7 +253,7 @@ pub const ProgramPrinter = struct {
     }
 
     fn printType(self: *@This(), type_id: typing.TypeId) !void {
-        const analyzed_program = self.program.analyzed_program;
+        const analyzed_program = self.lowered_program.analyzed_program;
         const name = try analyzed_program.type_store.getType(type_id).name(
             &analyzed_program.type_store,
             &analyzed_program.resolved_program.symbol_table,
@@ -263,12 +263,12 @@ pub const ProgramPrinter = struct {
     }
 
     fn getUnionCaseName(self: *const @This(), union_type_id: typing.TypeId, case_index: u32) []const u8 {
-        const union_type = self.program.analyzed_program.type_store.getType(union_type_id).@"union";
+        const union_type = self.lowered_program.analyzed_program.type_store.getType(union_type_id).@"union";
         return self.getSymbol(union_type.symbol_id).kind.@"union".cases[case_index].name;
     }
 
     fn getSymbol(self: *const @This(), symbol_id: symbols.SymbolId) symbols.Symbol {
-        return self.program.analyzed_program.resolved_program.symbol_table.getSymbol(symbol_id);
+        return self.lowered_program.analyzed_program.resolved_program.symbol_table.getSymbol(symbol_id);
     }
 
     fn write(self: *@This(), comptime format: []const u8, arguments: anytype) !void {

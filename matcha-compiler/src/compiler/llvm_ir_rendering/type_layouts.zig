@@ -6,7 +6,7 @@ const typing = @import("typing");
 
 const ModuleNameLowerer = llvm_codegen.lowering.ModuleNameLowerer;
 
-/// How the emitted code handles the values of a type.
+/// How the LLVM IR handles the values of a type.
 pub const ValueClass = enum {
     /// `unit` has only one value, so there is nothing to compute, copy or pass.
     empty,
@@ -52,7 +52,7 @@ pub const TypeLayouts = struct {
             .unit => .empty,
             .boolean, .integer => .scalar,
             .structure, .@"union", .array => .aggregate,
-            // The MIR contains no values of these types.
+            // A lowered program contains no values of these types.
             .string, .function, .union_constructor => unreachable,
         };
     }

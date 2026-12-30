@@ -7,6 +7,6 @@ pub const sources = @import("sources");
 pub const diagnostics = @import("diagnostics");
 pub const typing = @import("typing");
 pub const semantic_analysis = @import("semantic_analysis");
-pub const mir = @import("mir");
+pub const program_lowering = @import("program_lowering");
 pub const llvm_codegen = @import("llvm_codegen");
 pub const pipeline = @import("pipeline.zig");

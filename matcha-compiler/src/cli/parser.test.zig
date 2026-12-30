@@ -198,8 +198,8 @@ pub const Parser = struct {
         };
 
         pub const emit_format = struct {
-            test "emits the MIR when emit has the --mir flag" {
-                const command_line = "matcha emit --mir examples/learning-matcha.mt";
+            test "emits the control flow graphs when emit has the --control-flow-graphs flag" {
+                const command_line = "matcha emit --control-flow-graphs examples/learning-matcha.mt";
                 var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena_state.deinit();
                 var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
@@ -208,7 +208,7 @@ pub const Parser = struct {
 
                 const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
 
-                try std.testing.expectEqual(.mir, command.emit.format);
+                try std.testing.expectEqual(.control_flow_graphs, command.emit.format);
             }
         };
     };

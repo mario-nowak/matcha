@@ -5,8 +5,8 @@ const loading = @import("loading");
 const sources = @import("sources");
 const diagnostics = @import("diagnostics");
 const semantic_analysis = @import("semantic_analysis");
-const mir = @import("mir");
-const llvm_emission = @import("llvm_emission");
+const program_lowering = @import("program_lowering");
+const llvm_ir_rendering = @import("llvm_ir_rendering");
 const llvm_codegen = @import("llvm_codegen");
 
 pub const CompilerPath = enum {
@@ -16,7 +16,7 @@ pub const CompilerPath = enum {
 
 pub const EmitFormat = enum {
     llvm_ir,
-    mir,
+    control_flow_graphs,
 };
 
 pub fn generateLlvmIrFromFile(
@@ -82,14 +82,46 @@ fn generateLlvmIrOnNextPath(
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *const sources.SourceRegistry,
 ) ![]const u8 {
-    var program_builder = mir.ProgramBuilder.init(arena, diagnostic_store);
-    const program = try program_builder.buildProgram(analyzed_program);
+    const lowered_program = try lowerProgram(arena, analyzed_program, diagnostic_store);
 
     const working_directory = try std.process.currentPathAlloc(io, arena);
     const module_name_lowerer = llvm_codegen.lowering.ModuleNameLowerer.init(arena, working_directory, source_registry);
-    var program_emitter: llvm_emission.ProgramEmitter = undefined;
-    try program_emitter.init(arena, &program, source_registry, &module_name_lowerer);
-    return program_emitter.emitProgram(getLlvmTargetTriple());
+    var type_layouts = llvm_ir_rendering.TypeLayouts.init(arena, analyzed_program, &module_name_lowerer);
+    const function_signatures = try llvm_ir_rendering.FunctionSignatures.init(
+        arena,
+        analyzed_program,
+        &module_name_lowerer,
+        &type_layouts,
+    );
+    const source_path_renderer = llvm_ir_rendering.SourcePathRenderer.init(arena, source_registry);
+    var equality_function_renderer = llvm_ir_rendering.EqualityFunctionRenderer.init(arena, &type_layouts);
+    var function_renderer = llvm_ir_rendering.FunctionRenderer.init(
+        arena,
+        &type_layouts,
+        &function_signatures,
+        &source_path_renderer,
+        &equality_function_renderer,
+    );
+    var llvm_ir_renderer = llvm_ir_rendering.LlvmIrRenderer.init(
+        arena,
+        getLlvmTargetTriple(),
+        &type_layouts,
+        &source_path_renderer,
+        &equality_function_renderer,
+        &function_renderer,
+    );
+
+    return llvm_ir_renderer.renderProgram(&lowered_program);
+}
+
+fn lowerProgram(
+    arena: std.mem.Allocator,
+    analyzed_program: *const semantic_analysis.AnalyzedProgram,
+    diagnostic_store: *diagnostics.DiagnosticStore,
+) !program_lowering.LoweredProgram {
+    var function_control_flow_graph_builder = program_lowering.FunctionControlFlowGraphBuilder.init(arena, diagnostic_store);
+    var program_lowerer = program_lowering.ProgramLowerer.init(arena, &function_control_flow_graph_builder);
+    return program_lowerer.lowerProgram(analyzed_program);
 }
 
 fn generateLlvmIrOnCurrentPath(
@@ -167,7 +199,7 @@ fn generateLlvmIrOnCurrentPath(
     return llvm_ir_code_generator.generateLlvmIr(analyzed_program);
 }
 
-fn generateMirTextFromFile(
+fn generateControlFlowGraphTextFromFile(
     arena: std.mem.Allocator,
     io: std.Io,
     input_path: []const u8,
@@ -175,10 +207,9 @@ fn generateMirTextFromFile(
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
     const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
-    var program_builder = mir.ProgramBuilder.init(arena, diagnostic_store);
-    const program = try program_builder.buildProgram(&analyzed_program);
-    var program_printer = try mir.ProgramPrinter.init(arena, &program);
-    return program_printer.printProgram();
+    const lowered_program = try lowerProgram(arena, &analyzed_program, diagnostic_store);
+    var lowered_program_printer = try program_lowering.LoweredProgramPrinter.init(arena, &lowered_program);
+    return lowered_program_printer.printProgram();
 }
 
 pub fn emitFile(
@@ -193,11 +224,11 @@ pub fn emitFile(
 ) !void {
     const emitted_text = switch (format) {
         .llvm_ir => try generateLlvmIrFromFile(arena, io, input_path, compiler_path, diagnostic_store, source_registry),
-        .mir => try generateMirTextFromFile(arena, io, input_path, diagnostic_store, source_registry),
+        .control_flow_graphs => try generateControlFlowGraphTextFromFile(arena, io, input_path, diagnostic_store, source_registry),
     };
     const resolved_output_path = output_path orelse switch (format) {
         .llvm_ir => try getDefaultLlvmOutputPath(arena, input_path),
-        .mir => try getDefaultMirOutputPath(arena, input_path),
+        .control_flow_graphs => try getDefaultControlFlowGraphOutputPath(arena, input_path),
     };
     writeFile(io, resolved_output_path, emitted_text) catch |write_error| {
         var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
@@ -216,8 +247,8 @@ pub fn getDefaultLlvmOutputPath(arena: std.mem.Allocator, input_path: []const u8
     );
 }
 
-pub fn getDefaultMirOutputPath(arena: std.mem.Allocator, input_path: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(arena, "{s}-mir.txt", .{stemWithoutMatchaExtension(input_path)});
+pub fn getDefaultControlFlowGraphOutputPath(arena: std.mem.Allocator, input_path: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(arena, "{s}-control-flow-graphs.txt", .{stemWithoutMatchaExtension(input_path)});
 }
 
 pub fn getDefaultBinaryOutputPath(arena: std.mem.Allocator, input_path: []const u8) ![]const u8 {
