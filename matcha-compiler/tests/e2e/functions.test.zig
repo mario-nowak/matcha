@@ -131,23 +131,27 @@ test "type name used as a value reports a diagnostic" {
     try e2e.expectCompileDiagnostic(&result, "'SomeStructure' is a type and cannot be used as a value");
 }
 
-test "a call of a function that returns never fits every type" {
-    const source =
-        \\item { printInt } = import "builtin";
-        \\item stop(code: i64): never = {
-        \\    loop { printInt(code / 0); }
-        \\};
-        \\item pick(value: i64): i64 = if value > 0 { value } else { stop(value) };
-        \\item main(): unit = {
-        \\    printInt(pick(5));
-        \\    printInt(pick(-5));
-        \\};
-    ;
+pub const never_type = struct {
+    pub const calls = struct {
+        test "fits every type when a function returns never" {
+            const source =
+                \\item { printInt } = import "builtin";
+                \\item stop(code: i64): never = {
+                \\    loop { printInt(code / 0); }
+                \\};
+                \\item pick(value: i64): i64 = if value > 0 { value } else { stop(value) };
+                \\item main(): unit = {
+                \\    printInt(pick(5));
+                \\    printInt(pick(-5));
+                \\};
+            ;
 
-    var result = try e2e.runSource("never_function.mt", source);
-    defer result.deinit();
+            var result = try e2e.runSource("never_function.mt", source);
+            defer result.deinit();
 
-    try std.testing.expectEqualStrings("5\n", result.stdout);
-    try e2e.expectContains(result.stderr, "runtime error: division by zero\n");
-    try std.testing.expectEqual(@as(u32, 1), result.exit_code);
-}
+            try std.testing.expectEqualStrings("5\n", result.stdout);
+            try e2e.expectContains(result.stderr, "runtime error: division by zero\n");
+            try std.testing.expectEqual(@as(u32, 1), result.exit_code);
+        }
+    };
+};
