@@ -42,7 +42,7 @@ pub const TypeLayouts = struct {
 
     pub fn getValueClass(self: *const @This(), type_id: typing.TypeId) ValueClass {
         return switch (self.analyzed_program.type_store.getType(type_id)) {
-            .unit => .empty,
+            .unit, .never => .empty,
             .boolean, .integer => .scalar,
             .structure, .@"union", .array => .aggregate,
             .function, .union_constructor => unreachable,
@@ -53,7 +53,7 @@ pub const TypeLayouts = struct {
         if (self.llvm_type_by_type_id.get(type_id)) |llvm_type| return llvm_type;
 
         const llvm_type = switch (self.analyzed_program.type_store.getType(type_id)) {
-            .unit => "{}",
+            .unit, .never => "{}",
             .boolean => "i1",
             .integer => "i64",
             .array => |array_type| try std.fmt.allocPrint(self.arena, "[{d} x {s}]", .{
@@ -89,7 +89,7 @@ pub const TypeLayouts = struct {
 
     fn getLayout(self: *const @This(), type_id: typing.TypeId) Layout {
         return switch (self.analyzed_program.type_store.getType(type_id)) {
-            .unit => .{ .size = 0, .alignment = 1 },
+            .unit, .never => .{ .size = 0, .alignment = 1 },
             .boolean => .{ .size = 1, .alignment = 1 },
             .integer => .{ .size = 8, .alignment = 8 },
             .array => |array_type| block: {

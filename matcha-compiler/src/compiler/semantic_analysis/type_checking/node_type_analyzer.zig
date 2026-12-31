@@ -5,7 +5,6 @@ const diagnostics = @import("diagnostics");
 const CompileError = diagnostics.CompileError;
 const symbols = @import("symbols");
 const typing = @import("typing");
-const control_flow_validation = @import("control_flow_validation");
 const type_checking_types = @import("type_checking_types.zig");
 
 const ExhaustivenessClass = type_checking_types.ExhaustivenessClass;
@@ -39,7 +38,6 @@ pub const NodeTypeAnalyzer = struct {
     union_case_index_by_pattern_id: typing.UnionCaseIndexByPatternId,
     // Per-run inputs, valid from the start of `analyzeProgram` until it returns.
     resolved_program: *const symbols.ResolvedProgram,
-    exit_behavior_by_node_id: control_flow_validation.ExitBehaviorByNodeId,
 
     pub fn init(arena: std.mem.Allocator, diagnostic_store: *diagnostics.DiagnosticStore) !@This() {
         return .{
@@ -51,7 +49,6 @@ pub const NodeTypeAnalyzer = struct {
             .member_access_by_node_id = typing.MemberAccessByNodeId.init(arena),
             .union_case_index_by_pattern_id = typing.UnionCaseIndexByPatternId.init(arena),
             .resolved_program = undefined,
-            .exit_behavior_by_node_id = undefined,
         };
     }
 
@@ -66,11 +63,9 @@ pub const NodeTypeAnalyzer = struct {
     pub fn analyzeProgram(
         self: *@This(),
         resolved_program: *const symbols.ResolvedProgram,
-        exit_behavior_by_node_id: control_flow_validation.ExitBehaviorByNodeId,
     ) CompileError!TypeCheckResult {
         try self.resetState();
         self.resolved_program = resolved_program;
-        self.exit_behavior_by_node_id = exit_behavior_by_node_id;
         try self.seedModuleLevelItemTypes();
         try self.rejectTypesThatContainThemselves();
 
@@ -214,7 +209,7 @@ pub const NodeTypeAnalyzer = struct {
             .@"union" => |union_type| for (union_type.cases) |case| {
                 try self.rejectTypeThatContainsItself(case.type_id, containment_states);
             },
-            .unit, .boolean, .integer, .array, .function, .union_constructor => {},
+            .unit, .boolean, .integer, .never, .array, .function, .union_constructor => {},
         }
         containment_states[type_id] = .finite;
     }
@@ -265,7 +260,7 @@ pub const NodeTypeAnalyzer = struct {
             .loop => |loop| try self.checkLoopNode(node.id, &loop, environment),
             .@"while" => |while_statement| try self.checkWhileNode(node.id, &while_statement, environment),
             .for_in => |for_in| try self.checkForInNode(node.id, &for_in, environment),
-            .leave_statement => try self.checkLeaveStatementNode(node.id),
+            .leave_statement => try self.checkLeaveStatementNode(node.id, environment),
             .continue_statement => try self.checkContinueStatementNode(node.id),
             .call_expression => |call_expression| try self.checkCallExpressionNode(node.id, &call_expression, parent_node_expectation, environment),
             .member_expression => |member_expression| try self.checkMemberExpressionNode(node.id, &member_expression, parent_node_expectation, environment),
@@ -325,7 +320,7 @@ pub const NodeTypeAnalyzer = struct {
     ) CompileError!typing.TypeId {
         const node_type_id = try self.checkNode(node, .asExpressionWithType(expected_type_id), environment);
 
-        if (node_type_id != expected_type_id) {
+        if (!self.fitsType(node_type_id, expected_type_id)) {
             const expected_type_name = try self.getTypeName(expected_type_id);
             const actual_type_name = try self.getTypeName(node_type_id);
             switch (reason) {
@@ -380,6 +375,7 @@ pub const NodeTypeAnalyzer = struct {
         switch (item_definition.definition) {
             .function => |function_definition| try self.checkFunctionDefinitionNode(
                 node_id,
+                item_definition.declared_names.single,
                 &function_definition,
             ),
             .structure => |structure_definition| {
@@ -387,6 +383,7 @@ pub const NodeTypeAnalyzer = struct {
                     const function_definition = function_definition_node.kind.item_definition.definition.function;
                     try self.checkFunctionDefinitionNode(
                         function_definition_node.id,
+                        function_definition_node.kind.item_definition.declared_names.single,
                         &function_definition,
                     );
                 }
@@ -396,6 +393,7 @@ pub const NodeTypeAnalyzer = struct {
                     const function_definition = function_definition_node.kind.item_definition.definition.function;
                     try self.checkFunctionDefinitionNode(
                         function_definition_node.id,
+                        function_definition_node.kind.item_definition.declared_names.single,
                         &function_definition,
                     );
                 }
@@ -540,8 +538,8 @@ pub const NodeTypeAnalyzer = struct {
         else
             try self.checkNode(binding_declaration.value, .as_expression, environment);
 
-        try self.type_id_by_symbol_id.put(symbol_id, value_type_id);
-        return self.recordNodeType(node_id, self.type_store.unit_type_id);
+        try self.type_id_by_symbol_id.put(symbol_id, annotated_type_id_or_null orelse value_type_id);
+        return self.recordNodeType(node_id, self.getStatementTypeId(value_type_id));
     }
 
     fn checkReturnStatementNode(
@@ -568,7 +566,7 @@ pub const NodeTypeAnalyzer = struct {
             return error.DiagnosticsEmitted;
         }
 
-        return self.recordNodeType(node_id, self.type_store.unit_type_id);
+        return self.recordNodeType(node_id, self.type_store.never_type_id);
     }
 
     fn checkAssignmentStatementNode(
@@ -579,16 +577,14 @@ pub const NodeTypeAnalyzer = struct {
     ) CompileError!typing.TypeId {
         const place = try self.checkPlaceNode(assignment_statement.target, environment);
 
-        switch (assignment_statement.operator) {
-            .assign => {
-                _ = try self.checkNodeAgainstExpectedType(
-                    assignment_statement.value,
-                    place.type_id,
-                    .{ .assignment_value = assignment_statement.assignment_token },
-                    environment,
-                );
-            },
-            .compound => |binary_operator| {
+        const value_type_id = switch (assignment_statement.operator) {
+            .assign => try self.checkNodeAgainstExpectedType(
+                assignment_statement.value,
+                place.type_id,
+                .{ .assignment_value = assignment_statement.assignment_token },
+                environment,
+            ),
+            .compound => |binary_operator| block: {
                 const operator_signature = try self.findBinaryOperatorSignature(
                     assignment_statement.assignment_token,
                     binary_operator,
@@ -610,10 +606,11 @@ pub const NodeTypeAnalyzer = struct {
                     );
                     return error.DiagnosticsEmitted;
                 }
+                break :block value_type;
             },
-        }
+        };
 
-        return self.recordNodeType(node_id, self.type_store.unit_type_id);
+        return self.recordNodeType(node_id, self.getStatementTypeId(value_type_id));
     }
 
     fn checkPlaceNode(
@@ -699,8 +696,16 @@ pub const NodeTypeAnalyzer = struct {
         loop: *const ast.Loop,
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
-        _ = try self.checkNode(loop.body_block, .as_statement, environment);
-        return self.recordNodeType(node_id, self.type_store.unit_type_id);
+        const has_leave = try self.checkLoopBody(loop.body_block, environment);
+        return self.recordNodeType(node_id, if (has_leave) self.type_store.unit_type_id else self.type_store.never_type_id);
+    }
+
+    fn checkLoopBody(self: *@This(), body_block: *const ast.Node, environment: TypeCheckEnvironment) CompileError!bool {
+        var has_leave = false;
+        var body_environment = environment;
+        body_environment.innermost_loop_has_leave = &has_leave;
+        _ = try self.checkNode(body_block, .as_statement, body_environment);
+        return has_leave;
     }
 
     fn checkWhileNode(
@@ -710,7 +715,7 @@ pub const NodeTypeAnalyzer = struct {
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
         const while_condition_type = try self.checkNode(while_statement.condition, .as_expression, environment);
-        if (while_condition_type != self.type_store.boolean_type_id) {
+        if (!self.fitsType(while_condition_type, self.type_store.boolean_type_id)) {
             try self.diagnostic_store.emitFormattedErrorFromToken(
                 self.arena,
                 while_statement.while_token,
@@ -724,7 +729,7 @@ pub const NodeTypeAnalyzer = struct {
             _ = try self.checkNode(update, .as_statement, environment);
         }
 
-        _ = try self.checkNode(while_statement.body_block, .as_statement, environment);
+        _ = try self.checkLoopBody(while_statement.body_block, environment);
         return self.recordNodeType(node_id, self.type_store.unit_type_id);
     }
 
@@ -751,22 +756,24 @@ pub const NodeTypeAnalyzer = struct {
         const item_symbol_id = self.resolved_program.symbol_id_by_node_id.get(node_id).?;
         try self.type_id_by_symbol_id.put(item_symbol_id, item_type_id);
 
-        _ = try self.checkNode(for_in.body_block, .as_statement, environment);
+        _ = try self.checkLoopBody(for_in.body_block, environment);
         return self.recordNodeType(node_id, self.type_store.unit_type_id);
     }
 
     fn checkLeaveStatementNode(
         self: *@This(),
         node_id: ast.NodeId,
+        environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
-        return self.recordNodeType(node_id, self.type_store.unit_type_id);
+        environment.innermost_loop_has_leave.?.* = true;
+        return self.recordNodeType(node_id, self.type_store.never_type_id);
     }
 
     fn checkContinueStatementNode(
         self: *@This(),
         node_id: ast.NodeId,
     ) CompileError!typing.TypeId {
-        return self.recordNodeType(node_id, self.type_store.unit_type_id);
+        return self.recordNodeType(node_id, self.type_store.never_type_id);
     }
 
     fn checkCallExpressionNode(
@@ -1162,7 +1169,7 @@ pub const NodeTypeAnalyzer = struct {
         operator_signature: typing.BinaryOperatorSignature,
         right_operand_type: typing.TypeId,
     ) CompileError!typing.TypeId {
-        if (operator_signature.argument_type_id != right_operand_type) {
+        if (!self.fitsType(right_operand_type, operator_signature.argument_type_id)) {
             try self.diagnostic_store.emitFormattedErrorFromToken(
                 self.arena,
                 operator_token,
@@ -1216,15 +1223,17 @@ pub const NodeTypeAnalyzer = struct {
             return error.DiagnosticsEmitted;
         }
 
+        var has_never_statement = false;
         for (block.statements) |*statement| {
-            _ = try self.checkNode(statement, .as_statement, environment);
+            const statement_type_id = try self.checkNode(statement, .as_statement, environment);
+            if (statement_type_id == self.type_store.never_type_id) has_never_statement = true;
         }
-        if (block.result) |result_node| {
-            const result_type = try self.checkNode(result_node, parent_node_expectation.forwarded(), environment);
-            return self.recordNodeType(node_id, result_type);
-        }
+        const result_type_id = if (block.result) |result_node|
+            try self.checkNode(result_node, parent_node_expectation.forwarded(), environment)
+        else
+            self.type_store.unit_type_id;
 
-        return self.recordNodeType(node_id, self.type_store.unit_type_id);
+        return self.recordNodeType(node_id, if (has_never_statement) self.type_store.never_type_id else result_type_id);
     }
 
     fn checkIntegerLiteralNode(
@@ -1281,7 +1290,7 @@ pub const NodeTypeAnalyzer = struct {
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
         const if_condition_type = try self.checkNode(if_statement.condition, .as_expression, environment);
-        if (if_condition_type != self.type_store.boolean_type_id) {
+        if (!self.fitsType(if_condition_type, self.type_store.boolean_type_id)) {
             try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, if_statement.if_token, "if condition must be boolean, found {s}", .{try self.getTypeName(if_condition_type)});
             return error.DiagnosticsEmitted;
         }
@@ -1298,7 +1307,7 @@ pub const NodeTypeAnalyzer = struct {
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
         const if_condition_type = try self.checkNode(if_expression.condition, .as_expression, environment);
-        if (if_condition_type != self.type_store.boolean_type_id) {
+        if (!self.fitsType(if_condition_type, self.type_store.boolean_type_id)) {
             try self.diagnostic_store.emitFormattedErrorFromToken(
                 self.arena,
                 if_expression.if_token,
@@ -1309,23 +1318,16 @@ pub const NodeTypeAnalyzer = struct {
         }
 
         const then_block_type = try self.checkNode(if_expression.then_block, parent_node_expectation.forwarded(), environment);
-        const then_block_terminates = self.terminates(if_expression.then_block);
         const else_block_type = try self.checkNode(
             if_expression.else_block,
-            getBranchExpectation(parent_node_expectation, if (then_block_terminates) null else then_block_type),
+            getBranchExpectation(parent_node_expectation, self.getValueTypeId(then_block_type)),
             environment,
         );
 
-        // If either the "then" or "else" block terminate this control flow path they cannot produce a value, hence
-        // the if expression has the type of the non terminating path.
-        if (then_block_terminates) {
+        const then_value_type_id = self.getValueTypeId(then_block_type) orelse {
             return self.recordNodeType(node_id, else_block_type);
-        }
-        if (self.terminates(if_expression.else_block)) {
-            return self.recordNodeType(node_id, then_block_type);
-        }
-
-        if (then_block_type != else_block_type) {
+        };
+        if (!self.fitsType(else_block_type, then_value_type_id)) {
             try self.diagnostic_store.emitFormattedErrorFromToken(
                 self.arena,
                 if_expression.else_token,
@@ -1395,23 +1397,26 @@ pub const NodeTypeAnalyzer = struct {
             }));
         }
 
-        const first_element_type = try self.checkNode(&array_literal.elements[0], .asExpressionWithType(expected_element_type_id), environment);
-
-        for (array_literal.elements[1..]) |*element| {
-            const element_type = try self.checkNode(element, .asExpressionWithType(expected_element_type_id orelse first_element_type), environment);
-            if (element_type != first_element_type) {
+        var known_element_type_id: ?typing.TypeId = null;
+        for (array_literal.elements) |*element| {
+            const element_type = try self.checkNode(element, .asExpressionWithType(expected_element_type_id orelse known_element_type_id), environment);
+            const required_element_type_id = known_element_type_id orelse {
+                known_element_type_id = self.getValueTypeId(element_type);
+                continue;
+            };
+            if (!self.fitsType(element_type, required_element_type_id)) {
                 try self.diagnostic_store.emitFormattedErrorFromToken(
                     self.arena,
                     element.primaryToken(),
                     "array literal elements must all have the same type, expected {s}, found {s}",
-                    .{ try self.getTypeName(first_element_type), try self.getTypeName(element_type) },
+                    .{ try self.getTypeName(required_element_type_id), try self.getTypeName(element_type) },
                 );
                 return error.DiagnosticsEmitted;
             }
         }
 
         const array_type_id = try self.type_store.getOrCreateArrayType(.{
-            .element_type_id = first_element_type,
+            .element_type_id = known_element_type_id orelse expected_element_type_id orelse self.type_store.never_type_id,
             .length = array_literal.elements.len,
         });
         return self.recordNodeType(node_id, array_type_id);
@@ -1433,7 +1438,7 @@ pub const NodeTypeAnalyzer = struct {
         };
 
         const index_type_id = try self.checkNode(index_expression.index, .as_expression, environment);
-        if (index_type_id != self.type_store.integer_type_id) {
+        if (!self.fitsType(index_type_id, self.type_store.integer_type_id)) {
             try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, index_expression.index.primaryToken(), "array index must be int, found {s}", .{try self.getTypeName(index_type_id)});
             return error.DiagnosticsEmitted;
         }
@@ -1448,17 +1453,18 @@ pub const NodeTypeAnalyzer = struct {
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
         const expression_type = try self.checkNode(expression_statement.expression, .as_statement, environment);
-        if (expression_type != self.type_store.unit_type_id) {
+        if (!self.fitsType(expression_type, self.type_store.unit_type_id)) {
             try self.diagnostic_store.emitErrorFromToken(expression_statement.expression.primaryToken(), "expression statement must evaluate to unit");
             return error.DiagnosticsEmitted;
         }
 
-        return self.recordNodeType(node_id, self.type_store.unit_type_id);
+        return self.recordNodeType(node_id, expression_type);
     }
 
     fn checkFunctionDefinitionNode(
         self: *@This(),
         function_definition_node_id: ast.NodeId,
+        function_name_token: lexing.Token,
         function_definition: *const ast.FunctionDefinition,
     ) CompileError!void {
         const function_symbol_id = self.resolved_program.symbol_id_by_node_id.get(function_definition_node_id).?;
@@ -1474,6 +1480,7 @@ pub const NodeTypeAnalyzer = struct {
 
         try self.checkFunctionDefinitionReturnValue(
             function_definition_node_id,
+            function_name_token,
             function_definition,
         );
     }
@@ -1481,6 +1488,7 @@ pub const NodeTypeAnalyzer = struct {
     fn checkFunctionDefinitionReturnValue(
         self: *@This(),
         function_node_id: ast.NodeId,
+        function_name_token: lexing.Token,
         function_definition: *const ast.FunctionDefinition,
     ) CompileError!void {
         const symbol_id = self.resolved_program.symbol_id_by_node_id.get(function_node_id).?;
@@ -1490,38 +1498,24 @@ pub const NodeTypeAnalyzer = struct {
         const body_expression_type = try self.checkNode(
             function_definition.body_expression,
             .asExpressionWithType(function_return_type),
-            .{ .function_return_type_id = function_return_type },
+            .{ .function_return_type_id = function_return_type, .innermost_loop_has_leave = null },
         );
 
-        const body_exit_behavior = self.exit_behavior_by_node_id.get(
-            function_definition.body_expression.id,
-        ) orelse unreachable;
-        switch (body_exit_behavior) {
-            // This is okay, all control flow paths return and we validated that all return statements return the correct type
-            .terminates => {},
-            .falls_through_without_value => {
-                if (function_return_type != self.type_store.unit_type_id) {
-                    try self.diagnostic_store.emitFormattedErrorFromToken(
-                        self.arena,
-                        function_definition.body_expression.primaryToken(),
-                        "function declared to return {s} has a path that falls through without returning a value",
-                        .{try self.getTypeName(function_return_type)},
-                    );
-                    return error.DiagnosticsEmitted;
-                }
-            },
-            .falls_through_with_value => {
-                if (function_return_type != body_expression_type) {
-                    try self.diagnostic_store.emitFormattedErrorFromToken(
-                        self.arena,
-                        function_definition.body_expression.primaryToken(),
-                        "function declared to return {s} cannot fall through with a value of type {s}",
-                        .{ try self.getTypeName(function_return_type), try self.getTypeName(body_expression_type) },
-                    );
-                    return error.DiagnosticsEmitted;
-                }
-            },
+        if (self.fitsType(body_expression_type, function_return_type)) return;
+
+        if (function_return_type == self.type_store.never_type_id) {
+            try self.diagnostic_store.emitErrorFromToken(function_name_token, "function declared to return never can reach its end");
+        } else if (body_expression_type == self.type_store.unit_type_id) {
+            try self.diagnostic_store.emitErrorFromToken(function_name_token, "not all control-flow paths in this function return a value");
+        } else {
+            try self.diagnostic_store.emitFormattedErrorFromToken(
+                self.arena,
+                function_definition.body_expression.primaryToken(),
+                "function declared to return {s} cannot fall through with a value of type {s}",
+                .{ try self.getTypeName(function_return_type), try self.getTypeName(body_expression_type) },
+            );
         }
+        return error.DiagnosticsEmitted;
     }
 
     pub fn resolveTypeReference(
@@ -1533,6 +1527,7 @@ pub const NodeTypeAnalyzer = struct {
                 .unit => self.type_store.unit_type_id,
                 .boolean => self.type_store.boolean_type_id,
                 .integer => self.type_store.integer_type_id,
+                .never => self.type_store.never_type_id,
             },
             .symbol => |symbol_id| self.type_id_by_symbol_id.get(symbol_id) orelse unreachable,
             .array => |array_type_reference| try self.type_store.getOrCreateArrayType(.{
@@ -1723,7 +1718,7 @@ pub const NodeTypeAnalyzer = struct {
         var arm_result_type: ?typing.TypeId = null;
         for (subjectless_match_expression.arms) |arm| {
             const condition_type = try self.checkNode(arm.condition, .as_expression, environment);
-            if (condition_type != self.type_store.boolean_type_id) {
+            if (!self.fitsType(condition_type, self.type_store.boolean_type_id)) {
                 try self.diagnostic_store.emitFormattedErrorFromToken(
                     self.arena,
                     arm.condition.primaryToken(),
@@ -1756,11 +1751,8 @@ pub const NodeTypeAnalyzer = struct {
             getBranchExpectation(parent_node_expectation, arm_result_type.*),
             environment,
         );
-        if (self.terminates(arm_body)) {
-            return;
-        }
         if (arm_result_type.*) |expected_type| {
-            if (expected_type != body_type) {
+            if (!self.fitsType(body_type, expected_type)) {
                 try self.diagnostic_store.emitFormattedErrorFromToken(
                     self.arena,
                     arm_body.primaryToken(),
@@ -1770,7 +1762,7 @@ pub const NodeTypeAnalyzer = struct {
                 return error.DiagnosticsEmitted;
             }
         } else {
-            arm_result_type.* = body_type;
+            arm_result_type.* = self.getValueTypeId(body_type);
         }
     }
 
@@ -1786,11 +1778,8 @@ pub const NodeTypeAnalyzer = struct {
             getBranchExpectation(parent_node_expectation, arm_result_type.*),
             environment,
         );
-        if (self.terminates(else_arm)) {
-            return;
-        }
         if (arm_result_type.*) |expected_type| {
-            if (expected_type != else_type) {
+            if (!self.fitsType(else_type, expected_type)) {
                 try self.diagnostic_store.emitFormattedErrorFromToken(
                     self.arena,
                     else_arm.primaryToken(),
@@ -1800,7 +1789,7 @@ pub const NodeTypeAnalyzer = struct {
                 return error.DiagnosticsEmitted;
             }
         } else {
-            arm_result_type.* = else_type;
+            arm_result_type.* = self.getValueTypeId(else_type);
         }
     }
 
@@ -1841,8 +1830,8 @@ pub const NodeTypeAnalyzer = struct {
             return error.DiagnosticsEmitted;
         }
 
-        const result_type = arm_result_type orelse self.type_store.unit_type_id;
-        if (parent_node_expectation.node_role == .statement and result_type != self.type_store.unit_type_id) {
+        const result_type = arm_result_type orelse self.type_store.never_type_id;
+        if (parent_node_expectation.node_role == .statement and !self.fitsType(result_type, self.type_store.unit_type_id)) {
             try self.diagnostic_store.emitErrorFromToken(match_token, "match expression used as a statement must evaluate to unit");
             return error.DiagnosticsEmitted;
         }
@@ -1850,11 +1839,16 @@ pub const NodeTypeAnalyzer = struct {
         return result_type;
     }
 
-    /// A branch that terminates on every path, for example a block that ends in `return`, never produces a value. So
-    /// it takes no part when its sibling branches agree on a type.
-    fn terminates(self: *const @This(), node: *const ast.Node) bool {
-        const exit_behavior = self.exit_behavior_by_node_id.get(node.id) orelse return false;
-        return exit_behavior == .terminates;
+    fn fitsType(self: *const @This(), type_id: typing.TypeId, expected_type_id: typing.TypeId) bool {
+        return type_id == expected_type_id or type_id == self.type_store.never_type_id;
+    }
+
+    fn getValueTypeId(self: *const @This(), type_id: typing.TypeId) ?typing.TypeId {
+        return if (type_id == self.type_store.never_type_id) null else type_id;
+    }
+
+    fn getStatementTypeId(self: *const @This(), value_type_id: typing.TypeId) typing.TypeId {
+        return if (value_type_id == self.type_store.never_type_id) value_type_id else self.type_store.unit_type_id;
     }
 
     fn recordNodeType(

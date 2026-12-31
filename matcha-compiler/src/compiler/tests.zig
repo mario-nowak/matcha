@@ -11,7 +11,6 @@ comptime {
     referenceAllTestsRecursive(@import("loading/module_loader.test.zig"));
     _ = @import("pipeline.test.zig");
     referenceAllTestsRecursive(@import("semantic_analysis/control_flow/structural_validator.test.zig"));
-    referenceAllTestsRecursive(@import("semantic_analysis/control_flow/exit_behavior_analyzer.test.zig"));
     referenceAllTestsRecursive(@import("semantic_analysis/name_resolution/name_resolver.test.zig"));
     referenceAllTestsRecursive(@import("semantic_analysis/type_checking/node_type_analyzer.test.zig"));
     referenceAllTestsRecursive(@import("semantic_analysis/main_function_finder.test.zig"));

@@ -147,4 +147,5 @@ pub const Terminator = union(enum) {
         else_block: BlockId,
     },
     @"return": Operand,
+    @"unreachable",
 };

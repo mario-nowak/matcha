@@ -44,19 +44,11 @@ fn analyzeFile(
     const name_resolver = semantic_analysis.name_resolution.NameResolver.init(arena, diagnostic_store);
     const node_type_analyzer = try semantic_analysis.type_checking.NodeTypeAnalyzer.init(arena, diagnostic_store);
     const structural_validator = semantic_analysis.control_flow_validation.StructuralValidator.init(diagnostic_store);
-    const exit_behavior_analyzer = semantic_analysis.control_flow_validation.ExitBehaviorAnalyzer.init(
-        arena,
-        diagnostic_store,
-    );
-    const control_flow_validator = semantic_analysis.control_flow_validation.ControlFlowValidator.init(
-        structural_validator,
-        exit_behavior_analyzer,
-    );
     const main_function_finder = semantic_analysis.MainFunctionFinder.init(diagnostic_store);
     var semantic_analyzer = semantic_analysis.SemanticAnalyzer.init(
         name_resolver,
         node_type_analyzer,
-        control_flow_validator,
+        structural_validator,
         main_function_finder,
     );
     return semantic_analyzer.analyzeProgram(&program);

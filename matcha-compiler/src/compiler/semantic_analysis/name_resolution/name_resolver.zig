@@ -859,6 +859,7 @@ pub const NameResolver = struct {
         if (std.mem.eql(u8, name, "unit")) return .unit;
         if (std.mem.eql(u8, name, "boolean")) return .boolean;
         if (std.mem.eql(u8, name, "int")) return .integer;
+        if (std.mem.eql(u8, name, "never")) return .never;
         return null;
     }
 };

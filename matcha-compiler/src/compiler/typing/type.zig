@@ -10,6 +10,7 @@ pub const TypeKind = enum {
     unit,
     boolean,
     integer,
+    never,
     structure,
     function,
     array,
@@ -22,6 +23,7 @@ pub const Type = union(TypeKind) {
     unit,
     boolean,
     integer,
+    never,
 
     structure: StructureType,
     function: FunctionType,
@@ -35,6 +37,7 @@ pub const Type = union(TypeKind) {
             .unit => arena.dupe(u8, "unit"),
             .boolean => arena.dupe(u8, "boolean"),
             .integer => arena.dupe(u8, "int"),
+            .never => arena.dupe(u8, "never"),
             .structure => |structure_type| arena.dupe(u8, symbol_table.getSymbol(structure_type.symbol_id).name),
             .array => |array_type| std.fmt.allocPrint(arena, "[{d}]{s}", .{ array_type.length, try store.getType(array_type.element_type_id).name(store, symbol_table, arena) }),
             .function => |function_type| {

@@ -128,8 +128,6 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "ast", .module = ast_module },
             .{ .name = "diagnostics", .module = diagnostics_module },
-            .{ .name = "lexing", .module = lexing_module },
-            .{ .name = "type_expressions", .module = type_expressions_module },
         },
     });
 
@@ -142,7 +140,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "lexing", .module = lexing_module },
             .{ .name = "symbols", .module = symbols_module },
             .{ .name = "typing", .module = typing_module },
-            .{ .name = "control_flow_validation", .module = control_flow_validation_module },
         },
     });
 

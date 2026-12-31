@@ -418,6 +418,39 @@ pub const ProgramLowerer = struct {
                 );
             }
 
+            test "ends the block after a call of a function that returns never" {
+                const source =
+                    \\item spin(): never = { loop { unit; } };
+                    \\item main(): unit = {
+                    \\    val value = 1;
+                    \\    spin();
+                    \\    val other = 2;
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramLowererFixture(&arena, source);
+
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
+
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
+                    \\function spin(): never
+                    \\block0:
+                    \\  jump block1
+                    \\block1:
+                    \\  jump block1
+                    \\
+                    \\function main(): unit
+                    \\  val value: int
+                    \\  val other: int
+                    \\block0:
+                    \\  store value, 1
+                    \\  t0 = call spin()
+                    \\  unreachable
+                    \\
+                );
+            }
+
             test "drops the code after a return" {
                 const source =
                     \\item getFirst(): int = { return 1; return 2; };
