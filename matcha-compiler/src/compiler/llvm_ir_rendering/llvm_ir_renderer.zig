@@ -1,9 +1,11 @@
 const std = @import("std");
 const program_lowering = @import("program_lowering");
 const runtime_symbols = @import("runtime_symbols");
+const symbols = @import("symbols");
 
 const EqualityFunctionRenderer = @import("equality_function_renderer.zig").EqualityFunctionRenderer;
 const FunctionRenderer = @import("function_renderer.zig").FunctionRenderer;
+const FunctionSignatures = @import("function_signatures.zig").FunctionSignatures;
 const SourcePathRenderer = @import("source_path_renderer.zig").SourcePathRenderer;
 const TypeLayouts = @import("type_layouts.zig").TypeLayouts;
 
@@ -25,6 +27,7 @@ pub const LlvmIrRenderer = struct {
     arena: std.mem.Allocator,
     target_triple: []const u8,
     type_layouts: *TypeLayouts,
+    function_signatures: *const FunctionSignatures,
     source_path_renderer: *const SourcePathRenderer,
     equality_function_renderer: *EqualityFunctionRenderer,
     function_renderer: *FunctionRenderer,
@@ -33,6 +36,7 @@ pub const LlvmIrRenderer = struct {
         arena: std.mem.Allocator,
         target_triple: []const u8,
         type_layouts: *TypeLayouts,
+        function_signatures: *const FunctionSignatures,
         source_path_renderer: *const SourcePathRenderer,
         equality_function_renderer: *EqualityFunctionRenderer,
         function_renderer: *FunctionRenderer,
@@ -41,6 +45,7 @@ pub const LlvmIrRenderer = struct {
             .arena = arena,
             .target_triple = target_triple,
             .type_layouts = type_layouts,
+            .function_signatures = function_signatures,
             .source_path_renderer = source_path_renderer,
             .equality_function_renderer = equality_function_renderer,
             .function_renderer = function_renderer,
@@ -49,7 +54,7 @@ pub const LlvmIrRenderer = struct {
 
     pub fn renderProgram(self: *@This(), lowered_program: *const program_lowering.LoweredProgram) ![]const u8 {
         var functions = std.ArrayList(u8).empty;
-        try functions.appendSlice(self.arena, try self.function_renderer.renderMain(lowered_program));
+        try functions.appendSlice(self.arena, try self.renderEntryPoint(lowered_program.analyzed_program.main_function_symbol_id));
         for (lowered_program.functions) |*function| {
             try functions.append(self.arena, '\n');
             try functions.appendSlice(self.arena, try self.function_renderer.renderFunction(lowered_program, function));
@@ -64,5 +69,15 @@ pub const LlvmIrRenderer = struct {
             try self.source_path_renderer.renderConstants(),
             functions.items,
         });
+    }
+
+    fn renderEntryPoint(self: *const @This(), main_function_symbol_id: symbols.SymbolId) ![]const u8 {
+        return std.fmt.allocPrint(self.arena,
+            \\define i32 @main() {{
+            \\    call void @{s}()
+            \\    ret i32 0
+            \\}}
+            \\
+        , .{try self.function_signatures.getLlvmFunctionName(main_function_symbol_id)});
     }
 };

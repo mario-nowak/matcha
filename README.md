@@ -35,17 +35,19 @@ item Shape = union {
     };
 };
 
-val shapes: [3]Shape = [.Square(2), .Rectangle(.{ width = 3, height = 4 }), .Empty];
-var total_area = 0;
-for shape in shapes {
-    total_area += shape.area();
-}
-printInt(total_area);
+item main(): unit = {
+    val shapes: [3]Shape = [.Square(2), .Rectangle(.{ width = 3, height = 4 }), .Empty];
+    var total_area = 0;
+    for shape in shapes {
+        total_area += shape.area();
+    }
+    printInt(total_area);
 
-val original = Size { width = 1, height = 2 };
-var copied = original;
-copied.width = 9;
-printInt(original.width);
+    val original = Size { width = 1, height = 2 };
+    var copied = original;
+    copied.width = 9;
+    printInt(original.width);
+};
 ```
 
 ## Start here
@@ -89,6 +91,7 @@ For full setup, source builds, and compiler usage, see [`matcha-compiler/README.
 
 Today, the compiler on `main` supports:
 
+- a `main` item as the start of the program
 - `val` and `var`
 - `int`, `boolean`, and `unit`
 - fixed arrays such as `[4]int`, with indexing and `length`

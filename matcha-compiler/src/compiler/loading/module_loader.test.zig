@@ -16,8 +16,8 @@ pub const ModuleLoader = struct {
             const program = try fixture.load("main.mt");
 
             try expect(program.modules).toMatch(.{
-                .{ .statements = .{.{ .kind = .{ .item_definition = .{ .definition = .{ .import = .{} } } } }} },
-                .{ .statements = .{.{ .kind = .{ .item_definition = .{ .definition = .{ .structure = .{} } } } }} },
+                .{ .items = .{.{ .kind = .{ .item_definition = .{ .definition = .{ .import = .{} } } } }} },
+                .{ .items = .{.{ .kind = .{ .item_definition = .{ .definition = .{ .structure = .{} } } } }} },
             });
             try expect(fixture.source_registry.get(1).path).toMatch(try fixture.pathOf("geometry.mt"));
         }
@@ -33,7 +33,7 @@ pub const ModuleLoader = struct {
 
             const program = try fixture.load("main.mt");
 
-            const import_node_id = program.modules[0].statements[0].id;
+            const import_node_id = program.modules[0].items[0].id;
             try expect(program.import_target_by_node_id.get(import_node_id).?).toMatch(.{ .module = 1 });
         }
 
@@ -96,7 +96,7 @@ pub const ModuleLoader = struct {
             const program = try fixture.load("main.mt");
 
             try std.testing.expectEqual(2, program.modules.len);
-            try expect(program.import_target_by_node_id.get(program.modules[1].statements[0].id).?).toMatch(.{ .module = 0 });
+            try expect(program.import_target_by_node_id.get(program.modules[1].items[0].id).?).toMatch(.{ .module = 0 });
         }
 
         test "reports a missing module at its import path" {
@@ -126,7 +126,7 @@ pub const ModuleLoader = struct {
             const program = try fixture.load("main.mt");
 
             try std.testing.expectEqual(1, program.modules.len);
-            try expect(program.import_target_by_node_id.get(program.modules[0].statements[0].id).?).toMatch(.builtins);
+            try expect(program.import_target_by_node_id.get(program.modules[0].items[0].id).?).toMatch(.builtins);
         }
 
         test "reports an import path without the .mt extension" {

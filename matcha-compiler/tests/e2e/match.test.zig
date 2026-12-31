@@ -3,16 +3,18 @@ const e2e = @import("helpers.zig");
 test "subjectful and subjectless match expressions choose the right arm" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val yes_or_no = match true {
-        \\    true => 1,
-        \\    false => 2,
+        \\item main(): unit = {
+        \\    val yes_or_no = match true {
+        \\        true => 1,
+        \\        false => 2,
+        \\    };
+        \\    val sign = match {
+        \\        3 > 0 => 3,
+        \\        else => 4,
+        \\    };
+        \\    printInt(yes_or_no);
+        \\    printInt(sign);
         \\};
-        \\val sign = match {
-        \\    3 > 0 => 3,
-        \\    else => 4,
-        \\};
-        \\printInt(yes_or_no);
-        \\printInt(sign);
     ;
 
     var result = try e2e.runSource("match_subjectful_and_subjectless.mt", source);
@@ -24,17 +26,19 @@ test "subjectful and subjectless match expressions choose the right arm" {
 test "integer matches use else arms when needed" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val level = match 2 {
-        \\    1 => 1,
-        \\    else => 2,
+        \\item main(): unit = {
+        \\    val level = match 2 {
+        \\        1 => 1,
+        \\        else => 2,
+        \\    };
+        \\    val tier = match 3 {
+        \\        4 => 1,
+        \\        3 => 2,
+        \\        else => 3,
+        \\    };
+        \\    printInt(level);
+        \\    printInt(tier);
         \\};
-        \\val tier = match 3 {
-        \\    4 => 1,
-        \\    3 => 2,
-        \\    else => 3,
-        \\};
-        \\printInt(level);
-        \\printInt(tier);
     ;
 
     var result = try e2e.runSource("match_integer.mt", source);
@@ -46,13 +50,15 @@ test "integer matches use else arms when needed" {
 test "negative integer arms match negative subjects" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val number = 0 - 1;
-        \\val name = match number {
-        \\    1 => 1,
-        \\    -1 => 2,
-        \\    else => 3,
+        \\item main(): unit = {
+        \\    val number = 0 - 1;
+        \\    val name = match number {
+        \\        1 => 1,
+        \\        -1 => 2,
+        \\        else => 3,
+        \\    };
+        \\    printInt(name);
         \\};
-        \\printInt(name);
     ;
 
     var result = try e2e.runSource("match_negative_integer.mt", source);
@@ -68,7 +74,9 @@ test "match expressions can be used directly as function bodies" {
         \\    true => 1,
         \\    false => 2,
         \\};
-        \\printInt(describe(true));
+        \\item main(): unit = {
+        \\    printInt(describe(true));
+        \\};
     ;
 
     var result = try e2e.runSource("match_function_body.mt", source);
@@ -79,8 +87,10 @@ test "match expressions can be used directly as function bodies" {
 
 test "non-exhaustive boolean match reports a semantic diagnostic" {
     const source =
-        \\val label = match true {
-        \\    true => 1,
+        \\item main(): unit = {
+        \\    val label = match true {
+        \\        true => 1,
+        \\    };
         \\};
     ;
 
@@ -92,10 +102,12 @@ test "non-exhaustive boolean match reports a semantic diagnostic" {
 
 test "duplicate boolean match arm reports a semantic diagnostic" {
     const source =
-        \\val label = match true {
-        \\    true => 1,
-        \\    true => 2,
-        \\    false => 3,
+        \\item main(): unit = {
+        \\    val label = match true {
+        \\        true => 1,
+        \\        true => 2,
+        \\        false => 3,
+        \\    };
         \\};
     ;
 
@@ -107,9 +119,11 @@ test "duplicate boolean match arm reports a semantic diagnostic" {
 
 test "invalid integer match arm type reports a semantic diagnostic" {
     const source =
-        \\val label = match 1 {
-        \\    true => 1,
-        \\    else => 2,
+        \\item main(): unit = {
+        \\    val label = match 1 {
+        \\        true => 1,
+        \\        else => 2,
+        \\    };
         \\};
     ;
 
@@ -121,10 +135,12 @@ test "invalid integer match arm type reports a semantic diagnostic" {
 
 test "name match arm reports a parse diagnostic" {
     const source =
-        \\val limit = 3;
-        \\val label = match 3 {
-        \\    limit => 1,
-        \\    else => 2,
+        \\item main(): unit = {
+        \\    val limit = 3;
+        \\    val label = match 3 {
+        \\        limit => 1,
+        \\        else => 2,
+        \\    };
         \\};
     ;
 
@@ -136,9 +152,11 @@ test "name match arm reports a parse diagnostic" {
 
 test "statement-position match with non-unit arms reports a semantic diagnostic" {
     const source =
-        \\match true {
-        \\    true => 1,
-        \\    false => 0,
+        \\item main(): unit = {
+        \\    match true {
+        \\        true => 1,
+        \\        false => 0,
+        \\    };
         \\};
     ;
 
@@ -161,8 +179,10 @@ test "match arms that return from the function leave the value to the other arms
         \\    };
         \\    return 200 + value;
         \\};
-        \\printInt(describe(.Ok(21)));
-        \\printInt(describe(.Error(3)));
+        \\item main(): unit = {
+        \\    printInt(describe(.Ok(21)));
+        \\    printInt(describe(.Error(3)));
+        \\};
     ;
 
     var result = try e2e.runSource("match_returning_arms.mt", source);

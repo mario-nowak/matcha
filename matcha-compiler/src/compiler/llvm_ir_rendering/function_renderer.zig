@@ -45,13 +45,6 @@ pub const FunctionRenderer = struct {
         };
     }
 
-    pub fn renderMain(self: *@This(), lowered_program: *const LoweredProgram) ![]const u8 {
-        try self.startFunction(lowered_program, &lowered_program.main);
-        try self.renderStackAllocations();
-        try self.renderBlocks(.main);
-        return self.writer.render("i32 @main()");
-    }
-
     pub fn renderFunction(
         self: *@This(),
         lowered_program: *const LoweredProgram,
@@ -86,18 +79,13 @@ pub const FunctionRenderer = struct {
         }
 
         try self.renderStackAllocations();
-        try self.renderBlocks(.{ .function = return_type_id });
+        try self.renderBlocks(return_type_id);
         return self.writer.render(try std.fmt.allocPrint(self.arena, "internal {s} @{s}({s})", .{
             try self.function_signatures.getLlvmReturnType(return_type_id),
             try self.function_signatures.getLlvmFunctionName(function.symbol_id),
             parameter_list.items,
         }));
     }
-
-    const FunctionKind = union(enum) {
-        main,
-        function: typing.TypeId,
-    };
 
     fn startFunction(self: *@This(), lowered_program: *const LoweredProgram, control_flow_graph: *const FunctionControlFlowGraph) !void {
         self.lowered_program = lowered_program;
@@ -126,18 +114,18 @@ pub const FunctionRenderer = struct {
         }
     }
 
-    fn renderBlocks(self: *@This(), function_kind: FunctionKind) !void {
+    fn renderBlocks(self: *@This(), return_type_id: typing.TypeId) !void {
         try self.writer.writeLine("br label %block.0", .{});
         for (self.control_flow_graph.blocks, 0..) |*block, block_index| {
             try self.writer.writeLabel(try std.fmt.allocPrint(self.arena, "block.{d}", .{block_index}));
             for (block.instructions) |*instruction| {
                 try self.renderInstruction(instruction);
             }
-            try self.renderTerminator(block.terminator, function_kind);
+            try self.renderTerminator(block.terminator, return_type_id);
         }
     }
 
-    fn renderTerminator(self: *@This(), terminator: program_lowering.Terminator, function_kind: FunctionKind) !void {
+    fn renderTerminator(self: *@This(), terminator: program_lowering.Terminator, return_type_id: typing.TypeId) !void {
         switch (terminator) {
             .jump => |target| try self.writer.writeLine("br label %block.{d}", .{@backingInt(target)}),
             .branch => |branch| try self.writer.writeLine("br i1 {s}, label %block.{d}, label %block.{d}", .{
@@ -145,18 +133,15 @@ pub const FunctionRenderer = struct {
                 @backingInt(branch.then_block),
                 @backingInt(branch.else_block),
             }),
-            .@"return" => |value| switch (function_kind) {
-                .main => try self.writer.writeLine("ret i32 0", .{}),
-                .function => |return_type_id| switch (self.type_layouts.getValueClass(return_type_id)) {
-                    .empty => try self.writer.writeLine("ret void", .{}),
-                    .scalar => try self.writer.writeLine("ret {s} {s}", .{
-                        try self.type_layouts.getLlvmType(return_type_id),
-                        try self.renderScalarOperand(value),
-                    }),
-                    .aggregate => {
-                        try self.renderStore(return_type_id, "%result", value);
-                        try self.writer.writeLine("ret void", .{});
-                    },
+            .@"return" => |value| switch (self.type_layouts.getValueClass(return_type_id)) {
+                .empty => try self.writer.writeLine("ret void", .{}),
+                .scalar => try self.writer.writeLine("ret {s} {s}", .{
+                    try self.type_layouts.getLlvmType(return_type_id),
+                    try self.renderScalarOperand(value),
+                }),
+                .aggregate => {
+                    try self.renderStore(return_type_id, "%result", value);
+                    try self.writer.writeLine("ret void", .{});
                 },
             },
         }

@@ -2,7 +2,9 @@ const e2e = @import("helpers.zig");
 
 test "declaration type mismatch reports a semantic diagnostic" {
     const source =
-        \\val x: int = true;
+        \\item main(): unit = {
+        \\    val x: int = true;
+        \\};
     ;
 
     var result = try e2e.runSource("declaration_type_mismatch.mt", source);
@@ -13,8 +15,10 @@ test "declaration type mismatch reports a semantic diagnostic" {
 
 test "rebinding immutable binding reports a semantic diagnostic" {
     const source =
-        \\val answer = 1;
-        \\answer = 2;
+        \\item main(): unit = {
+        \\    val answer = 1;
+        \\    answer = 2;
+        \\};
     ;
 
     var result = try e2e.runSource("rebinding_immutable_binding.mt", source);

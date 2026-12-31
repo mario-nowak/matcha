@@ -20,8 +20,11 @@ pub fn setupAnalyzedProgramFixture(
         node_type_analyzer_fixture.exit_behavior_by_node_id,
     );
 
+    var main_function_finder = semantic_analysis.MainFunctionFinder.init(node_type_analyzer_fixture.diagnostic_store);
+    const main_function_symbol_id = try main_function_finder.findMainFunction(&node_type_analyzer_fixture.resolved_program);
+
     const analyzed_program = try arena_state.allocator().create(AnalyzedProgram);
-    analyzed_program.* = AnalyzedProgram.init(node_type_analyzer_fixture.resolved_program, type_check_result);
+    analyzed_program.* = AnalyzedProgram.init(node_type_analyzer_fixture.resolved_program, type_check_result, main_function_symbol_id);
 
     return .{
         .analyzed_program = analyzed_program,

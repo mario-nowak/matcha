@@ -28,10 +28,12 @@ item Point = structure {
     };
 };
 
-val origin = Point.origin();
-val offset: Point = .{
-    x = 3,
-    y = 6,
+item main(): unit = {
+    val origin = Point.origin();
+    val offset: Point = .{
+        x = 3,
+        y = 6,
+    };
+    val other_point = origin.movedBy(offset).inverted();
+    other_point.print();
 };
-val other_point = origin.movedBy(offset).inverted();
-other_point.print();

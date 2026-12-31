@@ -22,8 +22,10 @@ test "unrecognized character reports a lexer diagnostic" {
 
 test "missing declaration semicolon reports a parser diagnostic" {
     const source =
-        \\val x = 1
-        \\val y = 2;
+        \\item main(): unit = {
+        \\    val x = 1
+        \\    val y = 2;
+        \\};
     ;
 
     var result = try e2e.runSource("missing_declaration_semicolon.mt", source);
@@ -34,7 +36,9 @@ test "missing declaration semicolon reports a parser diagnostic" {
 
 test "malformed declaration array type reports a parser diagnostic" {
     const source =
-        \\val xs: [1 = [1];
+        \\item main(): unit = {
+        \\    val xs: [1 = [1];
+        \\};
     ;
 
     var result = try e2e.runSource("malformed_declaration_array_type.mt", source);
@@ -45,7 +49,9 @@ test "malformed declaration array type reports a parser diagnostic" {
 
 test "missing array type length reports a parser diagnostic" {
     const source =
-        \\val xs: [] = [];
+        \\item main(): unit = {
+        \\    val xs: [] = [];
+        \\};
     ;
 
     var result = try e2e.runSource("missing_array_type_length.mt", source);

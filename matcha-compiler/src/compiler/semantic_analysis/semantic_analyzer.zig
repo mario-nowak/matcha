@@ -4,21 +4,25 @@ const analyzed_program_module = @import("analyzed_program.zig");
 const name_resolution = @import("name_resolution");
 const type_checking = @import("type_checking");
 const control_flow_validation = @import("control_flow_validation");
+const MainFunctionFinder = @import("main_function_finder.zig").MainFunctionFinder;
 
 pub const SemanticAnalyzer = struct {
     name_resolver: name_resolution.NameResolver,
     node_type_analyzer: type_checking.NodeTypeAnalyzer,
     control_flow_validator: control_flow_validation.ControlFlowValidator,
+    main_function_finder: MainFunctionFinder,
 
     pub fn init(
         name_resolver: name_resolution.NameResolver,
         node_type_analyzer: type_checking.NodeTypeAnalyzer,
         control_flow_validator: control_flow_validation.ControlFlowValidator,
+        main_function_finder: MainFunctionFinder,
     ) @This() {
         return .{
             .name_resolver = name_resolver,
             .node_type_analyzer = node_type_analyzer,
             .control_flow_validator = control_flow_validator,
+            .main_function_finder = main_function_finder,
         };
     }
 
@@ -26,7 +30,8 @@ pub const SemanticAnalyzer = struct {
         const exit_behavior_by_node_id = try self.control_flow_validator.validateProgram(program);
         const resolved_program = try self.name_resolver.resolveProgram(program);
         const type_check_result = try self.node_type_analyzer.analyzeProgram(&resolved_program, exit_behavior_by_node_id);
+        const main_function_symbol_id = try self.main_function_finder.findMainFunction(&resolved_program);
 
-        return analyzed_program_module.AnalyzedProgram.init(resolved_program, type_check_result);
+        return analyzed_program_module.AnalyzedProgram.init(resolved_program, type_check_result, main_function_symbol_id);
     }
 };

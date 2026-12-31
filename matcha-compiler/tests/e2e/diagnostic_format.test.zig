@@ -11,10 +11,10 @@ test "diagnostic format renders the full layout" {
     try std.testing.expectEqualStrings("", result.stdout);
     try std.testing.expectEqualStrings(
         "error: expected ';' after declaration\n" ++
-            " --> tests/e2e/programs/diagnostics/missing_declaration_semicolon.mt:2:1\n" ++
+            " --> tests/e2e/programs/diagnostics/missing_declaration_semicolon.mt:3:5\n" ++
             "   |\n" ++
-            " 2 | val y = 2;\n" ++
-            "   |^^^\n\n",
+            " 3 |     val y = 2;\n" ++
+            "   |    ^^^\n\n",
         result.stderr,
     );
 }

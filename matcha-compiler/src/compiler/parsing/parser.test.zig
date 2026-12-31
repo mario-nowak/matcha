@@ -1,6 +1,7 @@
 const std = @import("std");
 const parsing = @import("parsing");
 const expect = @import("testing").expect;
+const getMainBlock = @import("testing").getMainBlock;
 const setupParserFixture = @import("testing").setupParserFixture;
 const setupLexerPipeline = @import("testing").setupLexerPipeline;
 
@@ -8,14 +9,14 @@ pub const Parser = struct {
     pub const parse = struct {
         pub const operator_precedence = struct {
             test "binds multiplication tighter than addition" {
-                const source = "val result = 1 + 2 * 3;";
+                const source = "item main(): unit = { val result = 1 + 2 * 3; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .binary_expression = .{
                             .operator = .add,
@@ -31,14 +32,14 @@ pub const Parser = struct {
             }
 
             test "binds remainder as tightly as multiplication" {
-                const source = "val result = 1 + 2 * 7 % 3;";
+                const source = "item main(): unit = { val result = 1 + 2 * 7 % 3; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .binary_expression = .{
                             .operator = .add,
@@ -58,14 +59,14 @@ pub const Parser = struct {
             }
 
             test "orders arithmetic, comparison, and boolean operators by precedence" {
-                const source = "val result = 1 + 2 >= 3 and false or true;";
+                const source = "item main(): unit = { val result = 1 + 2 >= 3 and false or true; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .binary_expression = .{
                             .operator = .@"or",
@@ -89,14 +90,14 @@ pub const Parser = struct {
             }
 
             test "binds unary not tighter than and" {
-                const source = "val result = not false and true;";
+                const source = "item main(): unit = { val result = not false and true; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .binary_expression = .{
                             .operator = .@"and",
@@ -114,9 +115,11 @@ pub const Parser = struct {
         pub const blocks = struct {
             test "allows an identifier-led block result after statements" {
                 const source =
-                    \\val result = {
-                    \\    val left = 1;
-                    \\    left + right
+                    \\item main(): unit = {
+                    \\    val result = {
+                    \\        val left = 1;
+                    \\        left + right
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -125,7 +128,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .block = .{
                             .statements = .{
@@ -143,9 +146,11 @@ pub const Parser = struct {
 
             test "keeps a block statement-only when it ends with an if statement" {
                 const source =
-                    \\{
-                    \\    if true { val scoped = 1; }
-                    \\}
+                    \\item main(): unit = {
+                    \\    {
+                    \\        if true { val scoped = 1; }
+                    \\    };
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -153,27 +158,27 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
-                    .{ .kind = .{ .block = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
+                    .{ .kind = .{ .expression_statement = .{ .expression = .{ .kind = .{ .block = .{
                         .statements = .{
                             .{ .kind = .{ .if_statement = .{} } },
                         },
                         .result = null,
-                    } } },
+                    } } } } } },
                 } });
             }
         };
 
         pub const while_loops = struct {
             test "treats a bare identifier before a while body as the condition" {
-                const source = "while is_ready { continue; }";
+                const source = "item main(): unit = { while is_ready { continue; } };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .@"while" = .{
                         .condition = .{ .kind = .{ .identifier = .{ .kind = .{ .identifier = "is_ready" } } } },
                     } } },
@@ -183,14 +188,14 @@ pub const Parser = struct {
 
         pub const literals = struct {
             test "treats unit as a literal when used as an expression" {
-                const source = "val value = unit;";
+                const source = "item main(): unit = { val value = unit; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .unit_literal = .{} } },
                     } } },
@@ -200,14 +205,14 @@ pub const Parser = struct {
 
         pub const item_keyword = struct {
             test "allows item as a binding name" {
-                const source = "val item = 1;";
+                const source = "item main(): unit = { val item = 1; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .name = .{ .kind = .{ .identifier = "item" } },
                     } } },
@@ -215,14 +220,14 @@ pub const Parser = struct {
             }
 
             test "allows item as a for-in binding name" {
-                const source = "for item in items { continue; }";
+                const source = "item main(): unit = { for item in items { continue; } };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .for_in = .{
                         .item_name = .{ .kind = .{ .identifier = "item" } },
                     } } },
@@ -230,14 +235,14 @@ pub const Parser = struct {
             }
 
             test "allows item as an identifier expression" {
-                const source = "val value = item;";
+                const source = "item main(): unit = { val value = item; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .identifier = .{ .kind = .{ .identifier = "item" } } } },
                     } } },
@@ -252,7 +257,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{
                         .definition = .{ .structure = .{
                             .fields = .{
@@ -264,14 +269,14 @@ pub const Parser = struct {
             }
 
             test "allows item as a member name" {
-                const source = "val value = point.item;";
+                const source = "item main(): unit = { val value = point.item; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .member_expression = .{
                             .member_name_token = .{ .kind = .{ .identifier = "item" } },
@@ -288,7 +293,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{
                         .declared_names = .{ .single = .{ .kind = .{ .identifier = "Point" } } },
                         .definition = .{ .structure = .{} },
@@ -308,7 +313,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{
                         .definition = .{ .structure = .{
                             .function_definitions = .{
@@ -332,7 +337,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{
                         .export_token = .{ .kind = .@"export" },
                         .declared_names = .{ .single = .{ .kind = .{ .identifier = "Point" } } },
@@ -348,20 +353,20 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{ .export_token = null } } },
                 } });
             }
 
             test "allows export as a binding name" {
-                const source = "val export = 1;";
+                const source = "item main(): unit = { val export = 1; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .name = .{ .kind = .{ .identifier = "export" } },
                     } } },
@@ -396,7 +401,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{
                         .declared_names = .{ .destructuring = .{ .entries = .{
                             .{ .name_token = .{ .kind = .{ .identifier = "Point" } } },
@@ -418,7 +423,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{
                         .declared_names = .{ .destructuring = .{ .entries = .{
                             .{ .name_token = .{ .kind = .{ .identifier = "Point" } } },
@@ -435,20 +440,20 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                const entries = module.statements[0].kind.item_definition.declared_names.destructuring.entries;
+                const entries = module.items[0].kind.item_definition.declared_names.destructuring.entries;
                 try std.testing.expect(entries[0].id != entries[1].id);
-                try std.testing.expect(entries[0].id != module.statements[0].id);
+                try std.testing.expect(entries[0].id != module.items[0].id);
             }
 
             test "allows import as a binding name" {
-                const source = "val import = 1;";
+                const source = "item main(): unit = { val import = 1; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .name = .{ .kind = .{ .identifier = "import" } },
                     } } },
@@ -514,14 +519,14 @@ pub const Parser = struct {
 
         pub const member_access = struct {
             test "parses member access on an identifier" {
-                const source = "val value = point.x;";
+                const source = "item main(): unit = { val value = point.x; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .member_expression = .{
                             .base = .{ .kind = .{ .identifier = .{ .kind = .{ .identifier = "point" } } } },
@@ -532,14 +537,14 @@ pub const Parser = struct {
             }
 
             test "parses nested member access" {
-                const source = "val value = user.location.x;";
+                const source = "item main(): unit = { val value = user.location.x; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .member_expression = .{
                             .base = .{ .kind = .{ .member_expression = .{
@@ -553,14 +558,14 @@ pub const Parser = struct {
             }
 
             test "parses member access on a parenthesized structure literal" {
-                const source = "val value = (Point { x = 1 }).x;";
+                const source = "item main(): unit = { val value = (Point { x = 1 }).x; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .member_expression = .{
                             .base = .{ .kind = .{ .qualified_structure_literal = .{
@@ -575,14 +580,14 @@ pub const Parser = struct {
 
         pub const structure_literals = struct {
             test "parses fields of an anonymous structure literal" {
-                const source = "val point = .{ x = 1, y = 2 };";
+                const source = "item main(): unit = { val point = .{ x = 1, y = 2 }; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .structure_literal = .{
                             .fields = .{
@@ -597,14 +602,14 @@ pub const Parser = struct {
 
         pub const assignments = struct {
             test "parses assignment to a member" {
-                const source = "point.x = 3;";
+                const source = "item main(): unit = { point.x = 3; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .assignment_statement = .{
                         .operator = .assign,
                         .target = .{ .kind = .{ .member_expression = .{
@@ -617,14 +622,14 @@ pub const Parser = struct {
             }
 
             test "parses assignment to a nested member" {
-                const source = "user.location.x = 4;";
+                const source = "item main(): unit = { user.location.x = 4; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .assignment_statement = .{
                         .operator = .assign,
                         .target = .{ .kind = .{ .member_expression = .{
@@ -640,14 +645,14 @@ pub const Parser = struct {
             }
 
             test "parses assignment to an indexed element" {
-                const source = "numbers[0] = 4;";
+                const source = "item main(): unit = { numbers[0] = 4; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .assignment_statement = .{
                         .operator = .assign,
                         .target = .{ .kind = .{ .index_expression = .{
@@ -660,14 +665,14 @@ pub const Parser = struct {
             }
 
             test "parses assignment through mixed member and index access" {
-                const source = "user.points[i].x = 1;";
+                const source = "item main(): unit = { user.points[i].x = 1; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .assignment_statement = .{
                         .operator = .assign,
                         .target = .{ .kind = .{ .member_expression = .{
@@ -687,9 +692,11 @@ pub const Parser = struct {
 
             test "parses compound assignment to identifiers" {
                 const source =
-                    \\counter += 1;
-                    \\balance -= 3;
-                    \\total *= 2;
+                    \\item main(): unit = {
+                    \\    counter += 1;
+                    \\    balance -= 3;
+                    \\    total *= 2;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -697,7 +704,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .assignment_statement = .{
                         .operator = .{ .compound = .add },
                         .target = .{ .kind = .{ .identifier = .{ .kind = .{ .identifier = "counter" } } } },
@@ -717,14 +724,14 @@ pub const Parser = struct {
             }
 
             test "parses compound assignment to an indexed element" {
-                const source = "numbers[i] *= 2;";
+                const source = "item main(): unit = { numbers[i] *= 2; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .assignment_statement = .{
                         .operator = .{ .compound = .multiply },
                         .target = .{ .kind = .{ .index_expression = .{
@@ -751,7 +758,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{
                         .definition = .{ .@"union" = .{
                             .cases = .{
@@ -778,7 +785,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{
                         .definition = .{ .@"union" = .{
                             .cases = .{
@@ -817,7 +824,7 @@ pub const Parser = struct {
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(module).toMatch(.{ .items = .{
                     .{ .kind = .{ .item_definition = .{
                         .definition = .{ .@"union" = .{
                             .function_definitions = .{
@@ -848,14 +855,14 @@ pub const Parser = struct {
 
         pub const union_construction = struct {
             test "parses qualified union construction as a call when given a payload" {
-                const source = "val event = WebEvent.KeyPress(\"A\");";
+                const source = "item main(): unit = { val event = WebEvent.KeyPress(\"A\"); };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .call_expression = .{
                             .callee = .{ .kind = .{ .member_expression = .{
@@ -871,14 +878,14 @@ pub const Parser = struct {
             }
 
             test "parses qualified union construction as member access when given no payload" {
-                const source = "val event = WebEvent.PageLoad;";
+                const source = "item main(): unit = { val event = WebEvent.PageLoad; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .member_expression = .{
                             .base = .{ .kind = .{ .identifier = .{ .kind = .{ .identifier = "WebEvent" } } } },
@@ -889,14 +896,14 @@ pub const Parser = struct {
             }
 
             test "parses an implicit member call when given a payload" {
-                const source = "val event = .KeyPress(\"A\");";
+                const source = "item main(): unit = { val event = .KeyPress(\"A\"); };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .call_expression = .{
                             .callee = .{ .kind = .{ .implicit_member_expression = .{
@@ -911,14 +918,14 @@ pub const Parser = struct {
             }
 
             test "parses an implicit member expression when given no payload" {
-                const source = "val event = .PageLoad;";
+                const source = "item main(): unit = { val event = .PageLoad; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .implicit_member_expression = .{
                             .member_name_token = .{ .kind = .{ .identifier = "PageLoad" } },
@@ -930,14 +937,14 @@ pub const Parser = struct {
 
         pub const match_expressions = struct {
             test "treats a bare identifier before match arms as the subject" {
-                const source = "val result = match is_happy { true => 0 };";
+                const source = "item main(): unit = { val result = match is_happy { true => 0 }; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .match_expression = .{
                             .subject = .{ .kind = .{ .identifier = .{ .kind = .{ .identifier = "is_happy" } } } },
@@ -947,14 +954,14 @@ pub const Parser = struct {
             }
 
             test "allows a structure literal as a match subject when parenthesized" {
-                const source = "val result = match (Point { x = 1 }) { else => 0 };";
+                const source = "item main(): unit = { val result = match (Point { x = 1 }) { else => 0 }; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .match_expression = .{
                             .subject = .{ .kind = .{ .qualified_structure_literal = .{
@@ -966,14 +973,14 @@ pub const Parser = struct {
             }
 
             test "parses match arms with a subject as patterns" {
-                const source = "val result = match level { -1 => 0, else => 1 };";
+                const source = "item main(): unit = { val result = match level { -1 => 0, else => 1 }; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .match_expression = .{
                             .arms = .{
@@ -988,7 +995,7 @@ pub const Parser = struct {
             }
 
             test "rejects an arm after the else arm" {
-                const source = "val result = match level { else => 0, 1 => 1 };";
+                const source = "item main(): unit = { val result = match level { else => 0, 1 => 1 }; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -1002,7 +1009,7 @@ pub const Parser = struct {
             }
 
             test "rejects a second else arm" {
-                const source = "val result = match level { else => 0, else => 1 };";
+                const source = "item main(): unit = { val result = match level { else => 0, else => 1 }; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -1018,14 +1025,14 @@ pub const Parser = struct {
 
         pub const subjectless_match_expressions = struct {
             test "parses a match without a subject with conditions as arms" {
-                const source = "val result = match { level > 1 => 0, else => 1 };";
+                const source = "item main(): unit = { val result = match { level > 1 => 0, else => 1 }; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .subjectless_match_expression = .{
                             .arms = .{
@@ -1037,7 +1044,7 @@ pub const Parser = struct {
             }
 
             test "rejects an arm after the else arm" {
-                const source = "val result = match { else => 0, level > 1 => 1 };";
+                const source = "item main(): unit = { val result = match { else => 0, level > 1 => 1 }; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -1051,7 +1058,7 @@ pub const Parser = struct {
             }
 
             test "rejects a second else arm" {
-                const source = "val result = match { else => 0, else => 1 };";
+                const source = "item main(): unit = { val result = match { else => 0, else => 1 }; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -1067,7 +1074,7 @@ pub const Parser = struct {
 
         pub const call_expressions = struct {
             test "rejects arguments without a comma between them" {
-                const source = "val sum = add(1 2);";
+                const source = "item main(): unit = { val sum = add(1 2); };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -1081,7 +1088,7 @@ pub const Parser = struct {
             }
 
             test "rejects a comma before the first argument" {
-                const source = "val sum = add(, 1);";
+                const source = "item main(): unit = { val sum = add(, 1); };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -1095,7 +1102,7 @@ pub const Parser = struct {
             }
 
             test "rejects two commas between arguments" {
-                const source = "val sum = add(1,, 2);";
+                const source = "item main(): unit = { val sum = add(1,, 2); };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -1109,14 +1116,14 @@ pub const Parser = struct {
             }
 
             test "accepts a trailing comma after the last argument" {
-                const source = "val sum = add(1, 2,);";
+                const source = "item main(): unit = { val sum = add(1, 2,); };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
 
                 const module = try fixture.parser.parse(fixture.lexer.*);
 
-                try expect(module).toMatch(.{ .statements = .{
+                try expect(getMainBlock(&module)).toMatch(.{ .statements = .{
                     .{ .kind = .{ .binding_declaration = .{
                         .value = .{ .kind = .{ .call_expression = .{
                             .arguments = .{
@@ -1129,17 +1136,31 @@ pub const Parser = struct {
             }
         };
 
+        test "rejects a statement at the top level" {
+            const source = "val answer = 42;";
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const fixture = try setupParserFixture(&arena, source);
+
+            const result = fixture.parser.parse(fixture.lexer.*);
+
+            try expect(result).toBeError(error.DiagnosticsEmitted);
+            try expect(fixture.diagnostic_store.items()).toMatch(.{
+                .{ .message = "expected an item, because statements are only allowed inside functions" },
+            });
+        }
+
         test "gives different node ids to modules parsed by one parser" {
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
-            const first_lexer_pipeline = try setupLexerPipeline(&arena, "val first = 1;");
-            const second_lexer_pipeline = try setupLexerPipeline(&arena, "val second = 2;");
+            const first_lexer_pipeline = try setupLexerPipeline(&arena, "item first(): int = 1;");
+            const second_lexer_pipeline = try setupLexerPipeline(&arena, "item second(): int = 2;");
             var parser = parsing.Parser.init(arena.allocator(), first_lexer_pipeline.diagnostic_store);
             const first_module = try parser.parse(first_lexer_pipeline.lexer.*);
 
             const second_module = try parser.parse(second_lexer_pipeline.lexer.*);
 
-            try std.testing.expect(second_module.statements[0].id != first_module.statements[0].id);
+            try std.testing.expect(second_module.items[0].id != first_module.items[0].id);
         }
     };
 };

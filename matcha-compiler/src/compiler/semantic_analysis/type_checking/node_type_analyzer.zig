@@ -74,10 +74,9 @@ pub const NodeTypeAnalyzer = struct {
         try self.seedModuleLevelItemTypes();
         try self.rejectTypesThatContainThemselves();
 
-        const root_environment = TypeCheckEnvironment{ .function_return_type_id = null };
         for (resolved_program.program.modules) |*module| {
-            for (module.statements) |*statement| {
-                _ = try self.checkNode(statement, .as_statement, root_environment);
+            for (module.items) |*item| {
+                _ = try self.checkItemDefinitionNode(item.id, &item.kind.item_definition);
             }
         }
 
@@ -260,7 +259,7 @@ pub const NodeTypeAnalyzer = struct {
     ) CompileError!typing.TypeId {
         const type_id = switch (node.kind) {
             .binding_declaration => |binding_declaration| try self.checkBindingDeclarationNode(node.id, &binding_declaration, environment),
-            .item_definition => |item_definition| try self.checkItemDefinitionNode(node.id, &item_definition, environment),
+            .item_definition => |item_definition| try self.checkItemDefinitionNode(node.id, &item_definition),
             .return_statement => |return_statement| try self.checkReturnStatementNode(node.id, &return_statement, environment),
             .assignment_statement => |assignment_statement| try self.checkAssignmentStatementNode(node.id, &assignment_statement, environment),
             .loop => |loop| try self.checkLoopNode(node.id, &loop, environment),
@@ -377,13 +376,11 @@ pub const NodeTypeAnalyzer = struct {
         self: *@This(),
         node_id: ast.NodeId,
         item_definition: *const ast.ItemDefinition,
-        environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
         switch (item_definition.definition) {
             .function => |function_definition| try self.checkFunctionDefinitionNode(
                 node_id,
                 &function_definition,
-                environment,
             ),
             .structure => |structure_definition| {
                 for (structure_definition.function_definitions) |*function_definition_node| {
@@ -391,7 +388,6 @@ pub const NodeTypeAnalyzer = struct {
                     try self.checkFunctionDefinitionNode(
                         function_definition_node.id,
                         &function_definition,
-                        environment,
                     );
                 }
             },
@@ -401,7 +397,6 @@ pub const NodeTypeAnalyzer = struct {
                     try self.checkFunctionDefinitionNode(
                         function_definition_node.id,
                         &function_definition,
-                        environment,
                     );
                 }
             },
@@ -555,15 +550,7 @@ pub const NodeTypeAnalyzer = struct {
         return_statement: *const ast.ReturnStatement,
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
-        const function_return_type_id = environment.function_return_type_id orelse {
-            // Outside a function there is nothing to check the value against. Control flow validation reports the
-            // misplaced return.
-            if (return_statement.value) |return_value| {
-                _ = try self.checkNode(return_value, .as_expression, environment);
-            }
-            return self.recordNodeType(node_id, self.type_store.unit_type_id);
-        };
-
+        const function_return_type_id = environment.function_return_type_id;
         if (return_statement.value) |return_value| {
             _ = try self.checkNodeAgainstExpectedType(
                 return_value,
@@ -1473,7 +1460,6 @@ pub const NodeTypeAnalyzer = struct {
         self: *@This(),
         function_definition_node_id: ast.NodeId,
         function_definition: *const ast.FunctionDefinition,
-        environment: TypeCheckEnvironment,
     ) CompileError!void {
         const function_symbol_id = self.resolved_program.symbol_id_by_node_id.get(function_definition_node_id).?;
         const function_information = self.getFunctionSymbolInformation(function_symbol_id);
@@ -1489,7 +1475,6 @@ pub const NodeTypeAnalyzer = struct {
         try self.checkFunctionDefinitionReturnValue(
             function_definition_node_id,
             function_definition,
-            environment,
         );
     }
 
@@ -1497,7 +1482,6 @@ pub const NodeTypeAnalyzer = struct {
         self: *@This(),
         function_node_id: ast.NodeId,
         function_definition: *const ast.FunctionDefinition,
-        environment: TypeCheckEnvironment,
     ) CompileError!void {
         const symbol_id = self.resolved_program.symbol_id_by_node_id.get(function_node_id).?;
         const function_information = self.getFunctionSymbolInformation(symbol_id);
@@ -1506,7 +1490,7 @@ pub const NodeTypeAnalyzer = struct {
         const body_expression_type = try self.checkNode(
             function_definition.body_expression,
             .asExpressionWithType(function_return_type),
-            environment.copyWithFunctionReturnType(function_return_type),
+            .{ .function_return_type_id = function_return_type },
         );
 
         const body_exit_behavior = self.exit_behavior_by_node_id.get(
@@ -1867,8 +1851,7 @@ pub const NodeTypeAnalyzer = struct {
     }
 
     /// A branch that terminates on every path, for example a block that ends in `return`, never produces a value. So
-    /// it takes no part when its sibling branches agree on a type. The exit behavior analysis only covers function
-    /// bodies, so nodes outside functions never terminate.
+    /// it takes no part when its sibling branches agree on a type.
     fn terminates(self: *const @This(), node: *const ast.Node) bool {
         const exit_behavior = self.exit_behavior_by_node_id.get(node.id) orelse return false;
         return exit_behavior == .terminates;

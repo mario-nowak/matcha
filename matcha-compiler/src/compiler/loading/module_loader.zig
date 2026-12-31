@@ -53,12 +53,9 @@ pub const ModuleLoader = struct {
             const module = try self.parser.parse(lexer);
             try modules.append(self.arena, module);
 
-            for (module.statements) |statement| {
-                const import_definition = switch (statement.kind) {
-                    .item_definition => |item_definition| switch (item_definition.definition) {
-                        .import => |import_definition| import_definition,
-                        else => continue,
-                    },
+            for (module.items) |item| {
+                const import_definition = switch (item.kind.item_definition.definition) {
+                    .import => |import_definition| import_definition,
                     else => continue,
                 };
                 const import_path = import_definition.path_token.kind.string_literal;
@@ -76,7 +73,7 @@ pub const ModuleLoader = struct {
                         ) };
                     },
                 };
-                try import_target_by_node_id.put(statement.id, import_target);
+                try import_target_by_node_id.put(item.id, import_target);
             }
         }
 

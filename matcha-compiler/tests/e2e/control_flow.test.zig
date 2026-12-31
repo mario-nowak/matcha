@@ -3,19 +3,21 @@ const e2e = @import("helpers.zig");
 test "if statements, if expressions, and block results produce the expected values" {
     const source =
         \\item { printInt } = import "builtin";
-        \\var confirmed = 0;
-        \\if true {
-        \\    confirmed = 1;
-        \\}
-        \\val score = if confirmed == 1 { 2 } else { 0 };
-        \\val total = {
-        \\    val left = 3;
-        \\    val right = 4;
-        \\    left + right
+        \\item main(): unit = {
+        \\    var confirmed = 0;
+        \\    if true {
+        \\        confirmed = 1;
+        \\    }
+        \\    val score = if confirmed == 1 { 2 } else { 0 };
+        \\    val total = {
+        \\        val left = 3;
+        \\        val right = 4;
+        \\        left + right
+        \\    };
+        \\    printInt(confirmed);
+        \\    printInt(score);
+        \\    printInt(total);
         \\};
-        \\printInt(confirmed);
-        \\printInt(score);
-        \\printInt(total);
     ;
 
     var result = try e2e.runSource("control_flow_if_and_block.mt", source);
@@ -27,18 +29,20 @@ test "if statements, if expressions, and block results produce the expected valu
 test "while loops and headless loops update values until leave" {
     const source =
         \\item { printInt } = import "builtin";
-        \\var i = 0;
-        \\var sum = 0;
-        \\while i < 4 : i += 1 {
-        \\    sum += i;
-        \\}
-        \\loop {
-        \\    if sum >= 10 {
-        \\        leave;
+        \\item main(): unit = {
+        \\    var i = 0;
+        \\    var sum = 0;
+        \\    while i < 4 : i += 1 {
+        \\        sum += i;
         \\    }
-        \\    sum += 1;
-        \\}
-        \\printInt(sum);
+        \\    loop {
+        \\        if sum >= 10 {
+        \\            leave;
+        \\        }
+        \\        sum += 1;
+        \\    }
+        \\    printInt(sum);
+        \\};
     ;
 
     var result = try e2e.runSource("control_flow_loops.mt", source);
@@ -59,7 +63,9 @@ test "a function can end with a loop that only exits through return" {
         \\        index += 1;
         \\    }
         \\};
-        \\printInt(firstAbove([1, 5, 9], 4));
+        \\item main(): unit = {
+        \\    printInt(firstAbove([1, 5, 9], 4));
+        \\};
     ;
 
     var result = try e2e.runSource("loop_exits_through_return.mt", source);
@@ -71,7 +77,9 @@ test "a function can end with a loop that only exits through return" {
 test "one-branch if without braces reports a parser diagnostic" {
     const source =
         \\item { printInt } = import "builtin";
-        \\if true printInt(1);
+        \\item main(): unit = {
+        \\    if true printInt(1);
+        \\};
     ;
 
     var result = try e2e.runSource("if_without_braces.mt", source);
@@ -82,7 +90,9 @@ test "one-branch if without braces reports a parser diagnostic" {
 
 test "non-boolean if condition reports a semantic diagnostic" {
     const source =
-        \\if 1 { val x = 1; }
+        \\item main(): unit = {
+        \\    if 1 { val x = 1; }
+        \\};
     ;
 
     var result = try e2e.runSource("non_boolean_if_condition.mt", source);
@@ -93,9 +103,11 @@ test "non-boolean if condition reports a semantic diagnostic" {
 
 test "non-boolean while condition reports a semantic diagnostic" {
     const source =
-        \\while 1 {
-        \\    leave;
-        \\}
+        \\item main(): unit = {
+        \\    while 1 {
+        \\        leave;
+        \\    }
+        \\};
     ;
 
     var result = try e2e.runSource("non_boolean_while_condition.mt", source);
@@ -115,8 +127,10 @@ test "an if-expression branch that returns from the function leaves the value to
         \\    };
         \\    return doubled;
         \\};
-        \\printInt(clamp(21));
-        \\printInt(clamp(101));
+        \\item main(): unit = {
+        \\    printInt(clamp(21));
+        \\    printInt(clamp(101));
+        \\};
     ;
 
     var result = try e2e.runSource("if_expression_returning_branch.mt", source);
@@ -127,7 +141,9 @@ test "an if-expression branch that returns from the function leaves the value to
 
 test "mismatched if-expression branches report a semantic diagnostic" {
     const source =
-        \\val value = if true { 1 } else { false };
+        \\item main(): unit = {
+        \\    val value = if true { 1 } else { false };
+        \\};
     ;
 
     var result = try e2e.runSource("mismatched_if_expression_branches.mt", source);
@@ -138,7 +154,9 @@ test "mismatched if-expression branches report a semantic diagnostic" {
 
 test "non-unit if-expression statement reports a semantic diagnostic" {
     const source =
-        \\if true { 1 } else { 2 };
+        \\item main(): unit = {
+        \\    if true { 1 } else { 2 };
+        \\};
     ;
 
     var result = try e2e.runSource("non_unit_if_expression_statement.mt", source);
@@ -149,9 +167,11 @@ test "non-unit if-expression statement reports a semantic diagnostic" {
 
 test "continue outside loops reports a structural diagnostic" {
     const source =
-        \\if true {
-        \\    continue;
-        \\}
+        \\item main(): unit = {
+        \\    if true {
+        \\        continue;
+        \\    }
+        \\};
     ;
 
     var result = try e2e.runSource("continue_outside_loops.mt", source);
@@ -162,9 +182,11 @@ test "continue outside loops reports a structural diagnostic" {
 
 test "leave outside loops reports a structural diagnostic" {
     const source =
-        \\if true {
-        \\    leave;
-        \\}
+        \\item main(): unit = {
+        \\    if true {
+        \\        leave;
+        \\    }
+        \\};
     ;
 
     var result = try e2e.runSource("leave_outside_loops.mt", source);

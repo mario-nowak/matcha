@@ -7,12 +7,14 @@ pub const Matcha = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Point = structure { x: int; y: int; };
-                    \\val original = Point { x = 1, y = 2 };
-                    \\var copied = original;
-                    \\copied.x = 9;
-                    \\printInt(original.x);
-                    \\printInt(copied.x);
-                    \\printInt(copied.y);
+                    \\item main(): unit = {
+                    \\    val original = Point { x = 1, y = 2 };
+                    \\    var copied = original;
+                    \\    copied.x = 9;
+                    \\    printInt(original.x);
+                    \\    printInt(copied.x);
+                    \\    printInt(copied.y);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -24,11 +26,13 @@ pub const Matcha = struct {
             test "changes only the copy when an array is assigned" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\val original = [1, 2, 3];
-                    \\var copied = original;
-                    \\copied[1] = 9;
-                    \\printInt(original[1]);
-                    \\printInt(copied[1]);
+                    \\item main(): unit = {
+                    \\    val original = [1, 2, 3];
+                    \\    var copied = original;
+                    \\    copied[1] = 9;
+                    \\    printInt(original[1]);
+                    \\    printInt(copied[1]);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -41,12 +45,14 @@ pub const Matcha = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Point = structure { x: int; y: int; };
-                    \\val point = Point { x = 1, y = 2 };
-                    \\var points = [point, point];
-                    \\points[0].x = 9;
-                    \\printInt(points[0].x);
-                    \\printInt(points[1].x);
-                    \\printInt(point.x);
+                    \\item main(): unit = {
+                    \\    val point = Point { x = 1, y = 2 };
+                    \\    var points = [point, point];
+                    \\    points[0].x = 9;
+                    \\    printInt(points[0].x);
+                    \\    printInt(points[1].x);
+                    \\    printInt(point.x);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -58,12 +64,14 @@ pub const Matcha = struct {
             test "keeps the items of a for loop when the body writes to the array" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\var numbers = [1, 2, 3];
-                    \\for number in numbers {
-                    \\    numbers[2] = 9;
-                    \\    printInt(number);
-                    \\}
-                    \\printInt(numbers[2]);
+                    \\item main(): unit = {
+                    \\    var numbers = [1, 2, 3];
+                    \\    for number in numbers {
+                    \\        numbers[2] = 9;
+                    \\        printInt(number);
+                    \\    }
+                    \\    printInt(numbers[2]);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -76,10 +84,12 @@ pub const Matcha = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Maybe = union { None, Some: int };
-                    \\var maybe = Maybe.Some(4);
-                    \\match maybe {
-                    \\    .None => unit,
-                    \\    .Some(value) => { maybe = .None; printInt(value); },
+                    \\item main(): unit = {
+                    \\    var maybe = Maybe.Some(4);
+                    \\    match maybe {
+                    \\        .None => unit,
+                    \\        .Some(value) => { maybe = .None; printInt(value); },
+                    \\    };
                     \\};
                 ;
 
@@ -96,11 +106,13 @@ pub const Matcha = struct {
                     \\item { printInt } = import "builtin";
                     \\item Point = structure { x: int; y: int; };
                     \\item moveRight(point: Point): Point = { var moved = point; moved.x += 1; return moved; };
-                    \\val start = Point { x = 1, y = 2 };
-                    \\val end = moveRight(moveRight(start));
-                    \\printInt(start.x);
-                    \\printInt(end.x);
-                    \\printInt(end.y);
+                    \\item main(): unit = {
+                    \\    val start = Point { x = 1, y = 2 };
+                    \\    val end = moveRight(moveRight(start));
+                    \\    printInt(start.x);
+                    \\    printInt(end.x);
+                    \\    printInt(end.y);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -117,8 +129,10 @@ pub const Matcha = struct {
                     \\    .None => .None,
                     \\    .Both(values) => .Both([values[1], values[0]]),
                     \\};
-                    \\printInt(match swap(.Both([1, 2])) { .None => 0, .Both(values) => values[0] * 10 + values[1] });
-                    \\printInt(match swap(.None) { .None => 0, .Both(values) => values[0] });
+                    \\item main(): unit = {
+                    \\    printInt(match swap(.Both([1, 2])) { .None => 0, .Both(values) => values[0] * 10 + values[1] });
+                    \\    printInt(match swap(.None) { .None => 0, .Both(values) => values[0] });
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -135,7 +149,9 @@ pub const Matcha = struct {
                     \\    0 => point.y,
                     \\    else => sum(.{ x = point.x - 1, y = point.y + point.x }) + point.x - point.x,
                     \\};
-                    \\printInt(sum(.{ x = 4, y = 0 }));
+                    \\item main(): unit = {
+                    \\    printInt(sum(.{ x = 4, y = 0 }));
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -150,12 +166,14 @@ pub const Matcha = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Point = structure { x: int; y: int; };
-                    \\val point = Point { x = 1, y = 2 };
-                    \\val same = Point { x = 1, y = 2 };
-                    \\val other = Point { x = 1, y = 3 };
-                    \\printInt(if point == same { 1 } else { 0 });
-                    \\printInt(if point == other { 1 } else { 0 });
-                    \\printInt(if point != other { 1 } else { 0 });
+                    \\item main(): unit = {
+                    \\    val point = Point { x = 1, y = 2 };
+                    \\    val same = Point { x = 1, y = 2 };
+                    \\    val other = Point { x = 1, y = 3 };
+                    \\    printInt(if point == same { 1 } else { 0 });
+                    \\    printInt(if point == other { 1 } else { 0 });
+                    \\    printInt(if point != other { 1 } else { 0 });
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -168,11 +186,13 @@ pub const Matcha = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Point = structure { x: int; y: int; };
-                    \\val points = [Point { x = 1, y = 2 }, Point { x = 3, y = 4 }];
-                    \\var others = points;
-                    \\printInt(if points == others { 1 } else { 0 });
-                    \\others[1].y = 5;
-                    \\printInt(if points == others { 1 } else { 0 });
+                    \\item main(): unit = {
+                    \\    val points = [Point { x = 1, y = 2 }, Point { x = 3, y = 4 }];
+                    \\    var others = points;
+                    \\    printInt(if points == others { 1 } else { 0 });
+                    \\    others[1].y = 5;
+                    \\    printInt(if points == others { 1 } else { 0 });
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -187,13 +207,15 @@ pub const Matcha = struct {
                     \\item Value = union { Nothing, Number: int, Pair: [2]int };
                     \\item Holder = structure { value: Value; };
                     \\item make(value: Value): Holder = .{ value = value };
-                    \\var holder = make(.Pair([1, 2]));
-                    \\holder.value = .Number(1);
-                    \\printInt(if holder == make(.Number(1)) { 1 } else { 0 });
-                    \\printInt(if holder == make(.Number(2)) { 1 } else { 0 });
-                    \\printInt(if holder == make(.Nothing) { 1 } else { 0 });
-                    \\holder.value = .Nothing;
-                    \\printInt(if holder == make(.Nothing) { 1 } else { 0 });
+                    \\item main(): unit = {
+                    \\    var holder = make(.Pair([1, 2]));
+                    \\    holder.value = .Number(1);
+                    \\    printInt(if holder == make(.Number(1)) { 1 } else { 0 });
+                    \\    printInt(if holder == make(.Number(2)) { 1 } else { 0 });
+                    \\    printInt(if holder == make(.Nothing) { 1 } else { 0 });
+                    \\    holder.value = .Nothing;
+                    \\    printInt(if holder == make(.Nothing) { 1 } else { 0 });
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);
@@ -215,10 +237,12 @@ pub const Matcha = struct {
                     \\    .Whole(mixed) => count(mixed.first) + mixed.number * 10 + count(mixed.last) * 100,
                     \\    .Row(row) => count(row[0]) + count(row[1]) * 10 + count(row[2]) * 100,
                     \\};
-                    \\val mixed = Mixed { first = true, number = -1, nothing = unit, last = true };
-                    \\var slots = [Slot.Whole(mixed), Slot.Row([true, false, true]), Slot.Flag(true), Slot.Whole(mixed)];
-                    \\slots[1] = .Row([true, true, true]);
-                    \\for slot in slots { printInt(read(slot)); }
+                    \\item main(): unit = {
+                    \\    val mixed = Mixed { first = true, number = -1, nothing = unit, last = true };
+                    \\    var slots = [Slot.Whole(mixed), Slot.Row([true, false, true]), Slot.Flag(true), Slot.Whole(mixed)];
+                    \\    slots[1] = .Row([true, true, true]);
+                    \\    for slot in slots { printInt(read(slot)); }
+                    \\};
                 ;
 
                 var result = try e2e.runSource("values.mt", source);

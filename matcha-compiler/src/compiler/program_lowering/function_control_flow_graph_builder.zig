@@ -55,21 +55,6 @@ pub const FunctionControlFlowGraphBuilder = struct {
         };
     }
 
-    pub fn buildMain(
-        self: *@This(),
-        analyzed_program: *const semantic_analysis.AnalyzedProgram,
-        statements: []const ast.Node,
-    ) AllocationError!FunctionControlFlowGraph {
-        self.resetState(analyzed_program);
-        try self.startBlock(try self.reserveBlock());
-        for (statements) |*statement| {
-            try self.buildStatement(statement);
-        }
-        self.terminateBlock(.{ .@"return" = .{ .constant = .unit } });
-
-        return self.createReachableGraph();
-    }
-
     pub fn buildFunction(
         self: *@This(),
         analyzed_program: *const semantic_analysis.AnalyzedProgram,

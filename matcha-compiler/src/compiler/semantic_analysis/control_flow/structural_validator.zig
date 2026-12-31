@@ -7,7 +7,6 @@ const control_flow_types = @import("control_flow_types.zig");
 const ControlFlowValidationContext = struct {
     loop_depth: u32 = 0,
     scope_depth: u32 = 0,
-    in_function: bool = false,
 };
 
 pub const StructuralValidator = struct {
@@ -22,14 +21,9 @@ pub const StructuralValidator = struct {
         program: *const ast.Program,
     ) CompileError!void {
         const context = ControlFlowValidationContext{};
-        for (program.modules, 0..) |*module, module_index| {
-            const is_root_module = module_index == 0;
-            for (module.statements) |*statement| {
-                if (!is_root_module and statement.kind != .item_definition) {
-                    try self.diagnostic_store.emitErrorFromToken(statement.primaryToken(), "only item definitions are allowed outside the root module");
-                    return error.DiagnosticsEmitted;
-                }
-                try self.validateNode(statement, &context);
+        for (program.modules) |*module| {
+            for (module.items) |*item| {
+                try self.validateNode(item, &context);
             }
         }
     }
@@ -96,7 +90,6 @@ pub const StructuralValidator = struct {
                 const function_context = ControlFlowValidationContext{
                     .loop_depth = 0,
                     .scope_depth = 0,
-                    .in_function = true,
                 };
                 try self.validateNode(function_definition.body_expression, &function_context);
             },
@@ -119,10 +112,6 @@ pub const StructuralValidator = struct {
         return_statement: ast.ReturnStatement,
         context: *const ControlFlowValidationContext,
     ) CompileError!void {
-        if (!context.in_function) {
-            try self.diagnostic_store.emitErrorFromToken(return_statement.return_token, "return statements are only allowed inside functions");
-            return error.DiagnosticsEmitted;
-        }
         if (return_statement.value) |expression| {
             try self.validateNode(expression, context);
         }
@@ -145,7 +134,6 @@ pub const StructuralValidator = struct {
         const loop_context = ControlFlowValidationContext{
             .loop_depth = context.loop_depth + 1,
             .scope_depth = context.scope_depth,
-            .in_function = context.in_function,
         };
         try self.validateNode(loop.body_block, &loop_context);
     }
@@ -183,7 +171,6 @@ pub const StructuralValidator = struct {
         const loop_context = ControlFlowValidationContext{
             .loop_depth = context.loop_depth + 1,
             .scope_depth = context.scope_depth,
-            .in_function = context.in_function,
         };
         try self.validateNode(while_statement.body_block, &loop_context);
     }
@@ -198,7 +185,6 @@ pub const StructuralValidator = struct {
         const loop_context = ControlFlowValidationContext{
             .loop_depth = context.loop_depth + 1,
             .scope_depth = context.scope_depth,
-            .in_function = context.in_function,
         };
         try self.validateNode(for_in.body_block, &loop_context);
     }
@@ -335,7 +321,6 @@ pub const StructuralValidator = struct {
         const block_context = ControlFlowValidationContext{
             .loop_depth = context.loop_depth,
             .scope_depth = context.scope_depth + 1,
-            .in_function = context.in_function,
         };
         for (block.statements) |*statement| {
             try self.validateNode(statement, &block_context);

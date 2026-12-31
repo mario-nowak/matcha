@@ -84,7 +84,7 @@ Each stage ends with working programs and e2e tests. From stage 3 on, it also en
    2. **Control flow graphs.** The types, a printer for tests, and the builder for all plain values.
    3. **LLVM IR from the control flow graphs,** with a small runtime without a GC. A union is a plain value here: its case number, and space for its largest payload.
    4. **Clean-up.** The old backend, the `--next` flag and the tests of removed features go away. Steps 1 to 4 are done.
-   5. **A `main` item** instead of top-level statements. Every module then contains only items. Constants become items too, such as `item LIMIT = 10;`. `main` gets its `System` parameter when references exist.
+   5. **A `main` item** instead of top-level statements. Every module contains only items. This step is done. `main` has no parameters yet. It gets its `System` parameter when references exist. Still missing: constants as items, such as `item LIMIT = 10;`, that functions can read.
    6. **An explicit `never` type.** `return`, `leave` and `continue` have this type, and it fits every other type. It replaces `ExitBehaviorAnalyzer`.
    7. **Sized integers:** `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32` and `u64`. There is no `int`. A literal without an expected type and every length is an `i64`. There are no silent conversions, and overflow stops the program.
 2. **References and slices.**
