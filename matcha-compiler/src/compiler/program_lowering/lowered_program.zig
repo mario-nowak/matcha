@@ -6,7 +6,6 @@ const typing = @import("typing");
 
 pub const LoweredProgram = struct {
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
-    main: FunctionControlFlowGraph,
     functions: []const LoweredFunction,
 
     pub fn getLocalTypeId(self: *const @This(), control_flow_graph: *const FunctionControlFlowGraph, local_id: LocalId) typing.TypeId {

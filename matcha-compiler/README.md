@@ -26,6 +26,7 @@ This directory contains:
 
 The current compiler supports:
 
+- a `main` item as the start of the program
 - `val` and `var`
 - `int`, `boolean`, and `unit`
 - fixed arrays such as `[4]int`, with indexing and `length`

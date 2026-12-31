@@ -2,7 +2,9 @@ const e2e = @import("helpers.zig");
 
 test "the unit literal can be assigned to variables" {
     const source =
-        \\val unit_variable: unit = unit;
+        \\item main(): unit = {
+        \\    val unit_variable: unit = unit;
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_assignment.mt", source);
@@ -14,8 +16,10 @@ test "the unit literal can be assigned to variables" {
 test "variables with unit type can be reassigned and values are evaluated" {
     const source =
         \\item { printInt } = import "builtin";
-        \\var value: unit = unit;
-        \\value = printInt(1);
+        \\item main(): unit = {
+        \\    var value: unit = unit;
+        \\    value = printInt(1);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_variable_reassignment.mt", source);
@@ -31,7 +35,9 @@ test "the unit literal can be returned from functions" {
         \\    printInt(1);
         \\    return unit;
         \\};
-        \\var result: unit = printHelloWorld();
+        \\item main(): unit = {
+        \\    var result: unit = printHelloWorld();
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_return.mt", source);
@@ -46,7 +52,9 @@ test "unit return values in a function are evaluated" {
         \\item printHelloWorld(): unit = {
         \\    return printInt(1);
         \\};
-        \\printHelloWorld();
+        \\item main(): unit = {
+        \\    printHelloWorld();
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_return.mt", source);
@@ -62,7 +70,9 @@ test "a function that returns unit can be called without using its return value"
         \\    printInt(1);
         \\    return unit;
         \\};
-        \\printHelloWorld();
+        \\item main(): unit = {
+        \\    printHelloWorld();
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_return.mt", source);
@@ -74,8 +84,10 @@ test "a function that returns unit can be called without using its return value"
 test "a block that evaluates to unit can be used as an expression" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val x = {
-        \\    printInt(1);
+        \\item main(): unit = {
+        \\    val x = {
+        \\        printInt(1);
+        \\    };
         \\};
     ;
 
@@ -88,15 +100,17 @@ test "a block that evaluates to unit can be used as an expression" {
 test "if expressions can evaluate to unit" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val then_result: unit = if true {
-        \\    printInt(1);
-        \\} else {
-        \\    printInt(2);
-        \\};
-        \\val else_result: unit = if false {
-        \\    printInt(3);
-        \\} else {
-        \\    printInt(4);
+        \\item main(): unit = {
+        \\    val then_result: unit = if true {
+        \\        printInt(1);
+        \\    } else {
+        \\        printInt(2);
+        \\    };
+        \\    val else_result: unit = if false {
+        \\        printInt(3);
+        \\    } else {
+        \\        printInt(4);
+        \\    };
         \\};
     ;
 
@@ -109,13 +123,15 @@ test "if expressions can evaluate to unit" {
 test "match expressions can evaluate to unit" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val true_result: unit = match true {
-        \\    true => printInt(1),
-        \\    false => printInt(2),
-        \\};
-        \\val false_result: unit = match false {
-        \\    true => printInt(3),
-        \\    false => printInt(4),
+        \\item main(): unit = {
+        \\    val true_result: unit = match true {
+        \\        true => printInt(1),
+        \\        false => printInt(2),
+        \\    };
+        \\    val false_result: unit = match false {
+        \\        true => printInt(3),
+        \\        false => printInt(4),
+        \\    };
         \\};
     ;
 
@@ -128,8 +144,10 @@ test "match expressions can evaluate to unit" {
 test "an array can be constructed with unit elements" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val unit_array: [3]unit = [unit, unit, unit];
-        \\printInt(unit_array.length);
+        \\item main(): unit = {
+        \\    val unit_array: [3]unit = [unit, unit, unit];
+        \\    printInt(unit_array.length);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
@@ -140,8 +158,10 @@ test "an array can be constructed with unit elements" {
 
 test "an array of unit elements can be accessed" {
     const source =
-        \\val unit_array: [3]unit = [unit, unit, unit];
-        \\val first_element: unit = unit_array[0];
+        \\item main(): unit = {
+        \\    val unit_array: [3]unit = [unit, unit, unit];
+        \\    val first_element: unit = unit_array[0];
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
@@ -152,25 +172,29 @@ test "an array of unit elements can be accessed" {
 
 test "accessing an array of unit element out of bounds results in a panic" {
     const source =
-        \\val unit_array: [3]unit = [unit, unit, unit];
-        \\val first_element: unit = unit_array[3];
+        \\item main(): unit = {
+        \\    val unit_array: [3]unit = [unit, unit, unit];
+        \\    val first_element: unit = unit_array[3];
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
     defer result.deinit();
 
     try e2e.expectCompileDiagnostic(&result, "runtime error: array index out of bounds\n  --> ");
-    try e2e.expectContains(result.stderr, "/unit_literal_array.mt:2:37\n  index 3 is out of bounds for length 3\n");
+    try e2e.expectContains(result.stderr, "/unit_literal_array.mt:3:41\n  index 3 is out of bounds for length 3\n");
 }
 
 test "the values of an array of unit elements are evaluated" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val unit_array: [3]unit = [
-        \\    printInt(1),
-        \\    printInt(1),
-        \\    printInt(1)
-        \\];
+        \\item main(): unit = {
+        \\    val unit_array: [3]unit = [
+        \\        printInt(1),
+        \\        printInt(1),
+        \\        printInt(1)
+        \\    ];
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
@@ -182,10 +206,12 @@ test "the values of an array of unit elements are evaluated" {
 test "an array of unit elements can be iterated over" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val unit_array: [3]unit = [unit, unit, unit];
-        \\for element in unit_array {
-        \\    printInt(1);
-        \\}
+        \\item main(): unit = {
+        \\    val unit_array: [3]unit = [unit, unit, unit];
+        \\    for element in unit_array {
+        \\        printInt(1);
+        \\    }
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
@@ -197,9 +223,11 @@ test "an array of unit elements can be iterated over" {
 test "an element of an array of unit elements can be assigned to" {
     const source =
         \\item { printInt } = import "builtin";
-        \\var unit_array: [3]unit = [unit, unit, unit];
-        \\unit_array[1] = printInt(1);
-        \\printInt(unit_array.length);
+        \\item main(): unit = {
+        \\    var unit_array: [3]unit = [unit, unit, unit];
+        \\    unit_array[1] = printInt(1);
+        \\    printInt(unit_array.length);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
@@ -210,8 +238,10 @@ test "an element of an array of unit elements can be assigned to" {
 
 test "assigning to an element of an array of unit elements out of bounds results in a panic" {
     const source =
-        \\var unit_array: [3]unit = [unit, unit, unit];
-        \\unit_array[3] = unit;
+        \\item main(): unit = {
+        \\    var unit_array: [3]unit = [unit, unit, unit];
+        \\    unit_array[3] = unit;
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
@@ -223,11 +253,13 @@ test "assigning to an element of an array of unit elements out of bounds results
 test "the elements of an array of unit elements can be used in a for-in loop" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val unit_array: [3]unit = [unit, unit, unit];
-        \\for element in unit_array {
-        \\    val x: unit = element;
-        \\    printInt(1);
-        \\}
+        \\item main(): unit = {
+        \\    val unit_array: [3]unit = [unit, unit, unit];
+        \\    for element in unit_array {
+        \\        val x: unit = element;
+        \\        printInt(1);
+        \\    }
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
@@ -245,7 +277,9 @@ test "an array of unit elements can be passed to and returned from functions" {
         \\item countOf(array: [2]unit): int = {
         \\    return array.length;
         \\};
-        \\printInt(countOf(makeArray()));
+        \\item main(): unit = {
+        \\    printInt(countOf(makeArray()));
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
@@ -257,8 +291,10 @@ test "an array of unit elements can be passed to and returned from functions" {
 test "an array of arrays of unit elements can be constructed and accessed" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val nested: [3][2]unit = [[unit, unit], [unit, unit], [unit, unit]];
-        \\printInt(nested[1].length);
+        \\item main(): unit = {
+        \\    val nested: [3][2]unit = [[unit, unit], [unit, unit], [unit, unit]];
+        \\    printInt(nested[1].length);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_array.mt", source);
@@ -272,7 +308,9 @@ test "fields of structures can be of unit type" {
         \\item UnitStruct = structure {
         \\    field: unit;
         \\};
-        \\val instance: UnitStruct = .{ field = unit };
+        \\item main(): unit = {
+        \\    val instance: UnitStruct = .{ field = unit };
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_struct.mt", source);
@@ -291,8 +329,10 @@ test "structures with only unit type fields can have functions" {
         \\        printInt(something);
         \\    };
         \\};
-        \\val instance: UnitStruct = .{ field = unit };
-        \\instance.printSomething(1);
+        \\item main(): unit = {
+        \\    val instance: UnitStruct = .{ field = unit };
+        \\    instance.printSomething(1);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_struct.mt", source);
@@ -311,7 +351,9 @@ test "structures with only unit type fields can have type functions" {
         \\        printInt(something);
         \\    };
         \\};
-        \\UnitStruct.printSomething(1);
+        \\item main(): unit = {
+        \\    UnitStruct.printSomething(1);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_struct.mt", source);
@@ -330,14 +372,14 @@ test "functions can have parameters with types that don't have any runtime repre
         \\        printInt(something);
         \\    };
         \\};
-        \\
         \\item functionAcceptingUnitStruct(message: int, unit_struct: UnitStruct, additional_message: int): unit = {
         \\    unit_struct.printSomething(message);
         \\    printInt(additional_message);
         \\};
-        \\
-        \\val instance: UnitStruct = .{ field = unit };
-        \\functionAcceptingUnitStruct(1, instance, 2);
+        \\item main(): unit = {
+        \\    val instance: UnitStruct = .{ field = unit };
+        \\    functionAcceptingUnitStruct(1, instance, 2);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_struct.mt", source);
@@ -352,7 +394,9 @@ test "structures can have fields with unit type and fields of other types" {
         \\    field: unit;
         \\    other_field: int;
         \\};
-        \\val instance: MixedUnitStruct = .{ field = unit, other_field = 42 };
+        \\item main(): unit = {
+        \\    val instance: MixedUnitStruct = .{ field = unit, other_field = 42 };
+        \\};
     ;
 
     var result = try e2e.runSource("unit_literal_struct.mt", source);
@@ -368,8 +412,10 @@ test "represented structure fields after erased fields can be read" {
         \\    erased: unit;
         \\    value: int;
         \\};
-        \\val instance: MixedUnitStruct = .{ erased = unit, value = 42 };
-        \\printInt(instance.value);
+        \\item main(): unit = {
+        \\    val instance: MixedUnitStruct = .{ erased = unit, value = 42 };
+        \\    printInt(instance.value);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_structure_field_read.mt", source);
@@ -385,9 +431,11 @@ test "represented structure fields after erased fields can be assigned" {
         \\    erased: unit;
         \\    value: int;
         \\};
-        \\var instance: MixedUnitStruct = .{ erased = unit, value = 42 };
-        \\instance.value = 43;
-        \\printInt(instance.value);
+        \\item main(): unit = {
+        \\    var instance: MixedUnitStruct = .{ erased = unit, value = 42 };
+        \\    instance.value = 43;
+        \\    printInt(instance.value);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_structure_field_assignment.mt", source);
@@ -402,8 +450,10 @@ test "erased structure fields can be read" {
         \\    erased: unit;
         \\    value: int;
         \\};
-        \\val instance: MixedUnitStruct = .{ erased = unit, value = 42 };
-        \\val erased: unit = instance.erased;
+        \\item main(): unit = {
+        \\    val instance: MixedUnitStruct = .{ erased = unit, value = 42 };
+        \\    val erased: unit = instance.erased;
+        \\};
     ;
 
     var result = try e2e.runSource("erased_structure_field_read.mt", source);
@@ -419,9 +469,11 @@ test "erased structure fields can be assigned and values are evaluated" {
         \\    erased: unit;
         \\    value: int;
         \\};
-        \\var instance: MixedUnitStruct = .{ erased = unit, value = 42 };
-        \\instance.erased = printInt(1);
-        \\printInt(instance.value);
+        \\item main(): unit = {
+        \\    var instance: MixedUnitStruct = .{ erased = unit, value = 42 };
+        \\    instance.erased = printInt(1);
+        \\    printInt(instance.value);
+        \\};
     ;
 
     var result = try e2e.runSource("erased_structure_field_assignment.mt", source);
@@ -438,9 +490,11 @@ test "represented fields separated by an erased field use compact runtime indice
         \\    erased: unit;
         \\    second: int;
         \\};
-        \\val instance: MixedUnitStruct = .{ first = 41, erased = unit, second = 42 };
-        \\printInt(instance.first);
-        \\printInt(instance.second);
+        \\item main(): unit = {
+        \\    val instance: MixedUnitStruct = .{ first = 41, erased = unit, second = 42 };
+        \\    printInt(instance.first);
+        \\    printInt(instance.second);
+        \\};
     ;
 
     var result = try e2e.runSource("interleaved_unit_structure_fields.mt", source);
@@ -458,7 +512,9 @@ test "functions can return structures without runtime representation" {
         \\item makeUnitStruct(): UnitStruct = .{
         \\    field = printInt(1),
         \\};
-        \\val instance: UnitStruct = makeUnitStruct();
+        \\item main(): unit = {
+        \\    val instance: UnitStruct = makeUnitStruct();
+        \\};
     ;
 
     var result = try e2e.runSource("unit_structure_return.mt", source);
@@ -473,9 +529,11 @@ test "arrays can contain structures without runtime representation" {
         \\item UnitStruct = structure {
         \\    field: unit;
         \\};
-        \\val instances: [2]UnitStruct = [UnitStruct { field = unit }, UnitStruct { field = printInt(1) }];
-        \\val first: UnitStruct = instances[0];
-        \\printInt(instances.length);
+        \\item main(): unit = {
+        \\    val instances: [2]UnitStruct = [UnitStruct { field = unit }, UnitStruct { field = printInt(1) }];
+        \\    val first: UnitStruct = instances[0];
+        \\    printInt(instances.length);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_structure_array.mt", source);
@@ -490,11 +548,13 @@ test "multiple erased function arguments are evaluated in order" {
         \\item selectValue(first: unit, value: int, second: unit): int = {
         \\    return value;
         \\};
-        \\printInt(selectValue(
-        \\    printInt(1),
-        \\    42,
-        \\    printInt(2)
-        \\));
+        \\item main(): unit = {
+        \\    printInt(selectValue(
+        \\        printInt(1),
+        \\        42,
+        \\        printInt(2)
+        \\    ));
+        \\};
     ;
 
     var result = try e2e.runSource("erased_function_argument_order.mt", source);
@@ -511,13 +571,15 @@ test "structure fields can be constructed out of definition order when fields ar
         \\    erased: unit;
         \\    second: int;
         \\};
-        \\val instance: MixedUnitStruct = .{
-        \\    second = 42,
-        \\    erased = unit,
-        \\    first = 41,
+        \\item main(): unit = {
+        \\    val instance: MixedUnitStruct = .{
+        \\        second = 42,
+        \\        erased = unit,
+        \\        first = 41,
+        \\    };
+        \\    printInt(instance.first);
+        \\    printInt(instance.second);
         \\};
-        \\printInt(instance.first);
-        \\printInt(instance.second);
     ;
 
     var result = try e2e.runSource("reordered_unit_structure_fields.mt", source);
@@ -535,15 +597,17 @@ test "if expressions can return structures without runtime representation" {
         \\item makeUnitStruct(message: int): UnitStruct = .{
         \\    field = printInt(message),
         \\};
-        \\val then_result: UnitStruct = if true {
-        \\    makeUnitStruct(1)
-        \\} else {
-        \\    makeUnitStruct(2)
-        \\};
-        \\val else_result: UnitStruct = if false {
-        \\    makeUnitStruct(3)
-        \\} else {
-        \\    makeUnitStruct(4)
+        \\item main(): unit = {
+        \\    val then_result: UnitStruct = if true {
+        \\        makeUnitStruct(1)
+        \\    } else {
+        \\        makeUnitStruct(2)
+        \\    };
+        \\    val else_result: UnitStruct = if false {
+        \\        makeUnitStruct(3)
+        \\    } else {
+        \\        makeUnitStruct(4)
+        \\    };
         \\};
     ;
 
@@ -562,13 +626,15 @@ test "match expressions can return structures without runtime representation" {
         \\item makeUnitStruct(message: int): UnitStruct = .{
         \\    field = printInt(message),
         \\};
-        \\val true_result: UnitStruct = match true {
-        \\    true => makeUnitStruct(1),
-        \\    false => makeUnitStruct(2),
-        \\};
-        \\val false_result: UnitStruct = match false {
-        \\    true => makeUnitStruct(3),
-        \\    false => makeUnitStruct(4),
+        \\item main(): unit = {
+        \\    val true_result: UnitStruct = match true {
+        \\        true => makeUnitStruct(1),
+        \\        false => makeUnitStruct(2),
+        \\    };
+        \\    val false_result: UnitStruct = match false {
+        \\        true => makeUnitStruct(3),
+        \\        false => makeUnitStruct(4),
+        \\    };
         \\};
     ;
 
@@ -587,10 +653,12 @@ test "functions can have only erased parameters" {
         \\item getValue(first: unit, second: UnitStruct): int = {
         \\    return 42;
         \\};
-        \\printInt(getValue(
-        \\    printInt(1),
-        \\    UnitStruct { field = printInt(2) }
-        \\));
+        \\item main(): unit = {
+        \\    printInt(getValue(
+        \\        printInt(1),
+        \\        UnitStruct { field = printInt(2) }
+        \\    ));
+        \\};
     ;
 
     var result = try e2e.runSource("only_erased_function_parameters.mt", source);
@@ -609,12 +677,14 @@ test "structures can contain nested structures without runtime representation" {
         \\    nested: UnitStruct;
         \\    value: int;
         \\};
-        \\val outer: Outer = .{
-        \\    nested = UnitStruct { field = printInt(1) },
-        \\    value = 42,
+        \\item main(): unit = {
+        \\    val outer: Outer = .{
+        \\        nested = UnitStruct { field = printInt(1) },
+        \\        value = 42,
+        \\    };
+        \\    val nested: UnitStruct = outer.nested;
+        \\    printInt(outer.value);
         \\};
-        \\val nested: UnitStruct = outer.nested;
-        \\printInt(outer.value);
     ;
 
     var result = try e2e.runSource("nested_unit_structure_field.mt", source);

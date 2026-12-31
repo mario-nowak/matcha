@@ -52,10 +52,12 @@ fn analyzeFile(
         structural_validator,
         exit_behavior_analyzer,
     );
+    const main_function_finder = semantic_analysis.MainFunctionFinder.init(diagnostic_store);
     var semantic_analyzer = semantic_analysis.SemanticAnalyzer.init(
         name_resolver,
         node_type_analyzer,
         control_flow_validator,
+        main_function_finder,
     );
     return semantic_analyzer.analyzeProgram(&program);
 }
@@ -90,6 +92,7 @@ fn renderLlvmIr(
         arena,
         getLlvmTargetTriple(),
         &type_layouts,
+        &function_signatures,
         &source_path_renderer,
         &equality_function_renderer,
         &function_renderer,

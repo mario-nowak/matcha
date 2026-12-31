@@ -1,5 +1,6 @@
 const std = @import("std");
 const expect = @import("testing").expect;
+const getMainBlock = @import("testing").getMainBlock;
 const setupNameResolverFixture = @import("testing").setupNameResolverFixture;
 const setupProgramFixture = @import("testing").setupProgramFixture;
 const name_resolution = @import("semantic_analysis").name_resolution;
@@ -9,7 +10,7 @@ test "NameResolver > resolveProgram: records union cases with resolved payload t
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
-    const union_node = fixture.program.modules[0].statements[0];
+    const union_node = fixture.program.modules[0].items[0];
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
@@ -41,9 +42,9 @@ test "NameResolver > resolveProgram: resolves forward union and structure refere
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
-    const event_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
-    const state_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[1].id).?;
-    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[2].id).?;
+    const event_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[0].id).?;
+    const state_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[1].id).?;
+    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[2].id).?;
     try expect(result.symbol_table.getSymbol(event_id)).toMatch(.{
         .kind = .{ .@"union" = .{
             .cases = .{
@@ -63,7 +64,7 @@ test "NameResolver > resolveProgram: resolves self references and array payload 
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
-    const tree_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
+    const tree_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[0].id).?;
     try expect(result.symbol_table.getSymbol(tree_id)).toMatch(.{
         .kind = .{ .@"union" = .{
             .cases = .{
@@ -86,7 +87,7 @@ test "NameResolver > resolveProgram: resolves union function signatures and para
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
-    const union_node = fixture.program.modules[0].statements[0];
+    const union_node = fixture.program.modules[0].items[0];
     const function_node = union_node.kind.item_definition.definition.@"union".function_definitions[0];
     const body = function_node.kind.item_definition.definition.function.body_expression;
 
@@ -114,8 +115,10 @@ test "NameResolver > resolveProgram: resolves union function signatures and para
 test "NameResolver > resolveProgram: accepts unions in function and declaration type annotations" {
     const source =
         \\item echo(event: WebEvent): WebEvent = event;
-        \\val event: WebEvent = .PageLoad;
         \\item WebEvent = union { PageLoad };
+        \\item main(): unit = {
+        \\    val event: WebEvent = .PageLoad;
+        \\};
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -123,9 +126,9 @@ test "NameResolver > resolveProgram: accepts unions in function and declaration 
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
-    const function_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
-    const binding_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[1].id).?;
-    const union_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[2].id).?;
+    const function_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[0].id).?;
+    const binding_id = result.symbol_id_by_node_id.get(getMainBlock(&fixture.program.modules[0]).statements[0].id).?;
+    const union_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[1].id).?;
     const function_symbol = result.symbol_table.getSymbol(function_id);
     try expect(function_symbol).toMatch(.{
         .kind = .{ .function = .{ .return_type_reference = .{ .symbol = union_id } } },
@@ -152,8 +155,8 @@ test "NameResolver > resolveProgram: accepts unions in structure field annotatio
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
-    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
-    const state_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[1].id).?;
+    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[0].id).?;
+    const state_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[1].id).?;
     try expect(result.symbol_table.getSymbol(user_id)).toMatch(.{
         .kind = .{ .structure = .{
             .fields = .{.{ .name = "state", .type_reference = .{ .symbol = state_id } }},
@@ -165,21 +168,26 @@ test "NameResolver > resolveProgram: accepts unions in structure field annotatio
 test "NameResolver > resolveProgram: resolves qualified union bases without binding case members" {
     const source =
         \\item WebEvent = union { PageLoad };
-        \\val event = WebEvent.PageLoad;
+        \\item main(): unit = {
+        \\    val event = WebEvent.PageLoad;
+        \\};
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
-    const union_node = fixture.program.modules[0].statements[0];
-    const binding_node = fixture.program.modules[0].statements[1];
+    const union_node = fixture.program.modules[0].items[0];
+    const main_node = fixture.program.modules[0].items[1];
+    const binding_node = getMainBlock(&fixture.program.modules[0]).statements[0];
     const member = binding_node.kind.binding_declaration.value.kind.member_expression;
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
     const union_id = result.symbol_id_by_node_id.get(union_node.id).?;
+    const main_id = result.symbol_id_by_node_id.get(main_node.id).?;
     const binding_id = result.symbol_id_by_node_id.get(binding_node.id).?;
     try expect(result.symbol_id_by_node_id).toMatchMap(.{
         .{ .key = union_node.id, .value = union_id },
+        .{ .key = main_node.id, .value = main_id },
         .{ .key = member.base.id, .value = union_id },
         .{ .key = binding_node.id, .value = binding_id },
     });
@@ -189,24 +197,29 @@ test "NameResolver > resolveProgram: resolves qualified union bases without bind
 test "NameResolver > resolveProgram: resolves implicit member call arguments without binding the callee" {
     const source =
         \\item WebEvent = union { KeyPress: boolean };
-        \\val key = true;
-        \\val event: WebEvent = .KeyPress(key);
+        \\item main(): unit = {
+        \\    val key = true;
+        \\    val event: WebEvent = .KeyPress(key);
+        \\};
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
-    const union_node = fixture.program.modules[0].statements[0];
-    const key_node = fixture.program.modules[0].statements[1];
-    const event_node = fixture.program.modules[0].statements[2];
+    const union_node = fixture.program.modules[0].items[0];
+    const main_node = fixture.program.modules[0].items[1];
+    const key_node = getMainBlock(&fixture.program.modules[0]).statements[0];
+    const event_node = getMainBlock(&fixture.program.modules[0]).statements[1];
     const call = event_node.kind.binding_declaration.value.kind.call_expression;
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
     const union_id = result.symbol_id_by_node_id.get(union_node.id).?;
+    const main_id = result.symbol_id_by_node_id.get(main_node.id).?;
     const key_id = result.symbol_id_by_node_id.get(key_node.id).?;
     const event_id = result.symbol_id_by_node_id.get(event_node.id).?;
     try expect(result.symbol_id_by_node_id).toMatchMap(.{
         .{ .key = union_node.id, .value = union_id },
+        .{ .key = main_node.id, .value = main_id },
         .{ .key = key_node.id, .value = key_id },
         .{ .key = event_node.id, .value = event_id },
         .{ .key = call.arguments[0].id, .value = key_id },
@@ -298,7 +311,12 @@ test "NameResolver > resolveProgram: rejects function symbols used as union payl
 }
 
 test "NameResolver > resolveProgram: keeps union cases out of module scope" {
-    const source = "item Event = union { Ready }; val event = Ready;";
+    const source =
+        \\item Event = union { Ready };
+        \\item main(): unit = {
+        \\    val event = Ready;
+        \\};
+    ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
@@ -356,7 +374,7 @@ test "NameResolver > resolveProgram: records structure fields with resolved type
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
-    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
+    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[0].id).?;
     try expect(result.symbol_table.getSymbol(user_id)).toMatch(.{
         .name = "User",
         .kind = .{ .structure = .{
@@ -380,8 +398,8 @@ test "NameResolver > resolveProgram: records function signatures with typed para
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
-    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
-    const greet_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[1].id).?;
+    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[0].id).?;
+    const greet_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[1].id).?;
     const greet_symbol = result.symbol_table.getSymbol(greet_id);
     try expect(greet_symbol).toMatch(.{
         .name = "greet",
@@ -401,7 +419,9 @@ test "NameResolver > resolveProgram: records function signatures with typed para
 test "NameResolver > resolveProgram: records declared type annotations on binding symbols" {
     const source =
         \\item User = structure { name: boolean; };
-        \\val users: [2]User = 1;
+        \\item main(): unit = {
+        \\    val users: [2]User = 1;
+        \\};
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -409,8 +429,8 @@ test "NameResolver > resolveProgram: records declared type annotations on bindin
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
-    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
-    const declaration_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[1].id).?;
+    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[0].id).?;
+    const declaration_id = result.symbol_id_by_node_id.get(getMainBlock(&fixture.program.modules[0]).statements[0].id).?;
     try expect(result.symbol_table.getSymbol(declaration_id)).toMatch(.{
         .kind = .{ .binding = .{ .declared_type_reference = .{ .array = .{ .element_type_reference = .{ .symbol = user_id }, .length = 2 } } } },
     });
@@ -428,8 +448,8 @@ test "NameResolver > resolveProgram: resolves array type expressions recursively
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
-    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
-    const echo_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[1].id).?;
+    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[0].id).?;
+    const echo_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[1].id).?;
     try expect(result.symbol_table.getSymbol(user_id)).toMatch(.{
         .kind = .{ .structure = .{
             .fields = .{
@@ -460,8 +480,8 @@ test "NameResolver > resolveProgram: resolves forward structure references in fi
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
 
-    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[0].id).?;
-    const organization_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].statements[1].id).?;
+    const user_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[0].id).?;
+    const organization_id = result.symbol_id_by_node_id.get(fixture.program.modules[0].items[1].id).?;
     try expect(result.symbol_table.getSymbol(user_id)).toMatch(.{
         .kind = .{ .structure = .{
             .fields = .{
@@ -483,15 +503,17 @@ test "NameResolver > resolveProgram: resolves forward structure references in fi
 test "NameResolver > resolveProgram: resolves for-in item bindings inside loop bodies" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val numbers = [1, 2, 3];
-        \\for number in numbers {
-        \\    printInt(number);
-        \\}
+        \\item main(): unit = {
+        \\    val numbers = [1, 2, 3];
+        \\    for number in numbers {
+        \\        printInt(number);
+        \\    }
+        \\};
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
-    const for_in_node = fixture.program.modules[0].statements[2];
+    const for_in_node = getMainBlock(&fixture.program.modules[0]).statements[1];
     const print_call = for_in_node.kind.for_in.body_block.kind.block.statements[0].kind.expression_statement.expression.kind.call_expression;
 
     const result = try fixture.resolver.resolveProgram(&fixture.program);
@@ -503,7 +525,7 @@ test "NameResolver > resolveProgram: resolves for-in item bindings inside loop b
 }
 
 test "NameResolver > resolveProgram: rejects declarations that use reserved builtin type names" {
-    const source = "val unit = 1;";
+    const source = "item main(): unit = { val unit = 1; };";
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
@@ -523,16 +545,18 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    .None => printInt(0),
-                    \\    .Some(value) => printInt(value),
+                    \\item main(): unit = {
+                    \\    val result = .Some(1);
+                    \\    match result {
+                    \\        .None => printInt(0),
+                    \\        .Some(value) => printInt(value),
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNameResolverFixture(&arena, source);
-                const match_node = fixture.program.modules[0].statements[3].kind.expression_statement.expression;
+                const match_node = getMainBlock(&fixture.program.modules[0]).statements[1].kind.expression_statement.expression;
                 const second_match_arm = match_node.kind.match_expression.arms[1];
                 const print_call_argument = second_match_arm.body_expression.kind.call_expression.arguments[0];
 
@@ -548,10 +572,12 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    .Some(value) => printInt(value),
-                    \\    .None => printInt(value),
+                    \\item main(): unit = {
+                    \\    val result = .Some(1);
+                    \\    match result {
+                    \\        .Some(value) => printInt(value),
+                    \\        .None => printInt(value),
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -570,10 +596,12 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    .Some(value) => printInt(value),
-                    \\    else => printInt(value),
+                    \\item main(): unit = {
+                    \\    val result = .Some(1);
+                    \\    match result {
+                    \\        .Some(value) => printInt(value),
+                    \\        else => printInt(value),
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -592,12 +620,14 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    .Some(value) => printInt(value),
-                    \\    else => printInt(0),
+                    \\item main(): unit = {
+                    \\    val result = .Some(1);
+                    \\    match result {
+                    \\        .Some(value) => printInt(value),
+                    \\        else => printInt(0),
+                    \\    };
+                    \\    printInt(value);
                     \\};
-                    \\printInt(value);
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -615,16 +645,18 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Pair = union { First: int, Second: int };
-                    \\val pair = .First(1);
-                    \\match pair {
-                    \\    .First(value) => printInt(value),
-                    \\    .Second(value) => printInt(value),
+                    \\item main(): unit = {
+                    \\    val pair = .First(1);
+                    \\    match pair {
+                    \\        .First(value) => printInt(value),
+                    \\        .Second(value) => printInt(value),
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNameResolverFixture(&arena, source);
-                const match_node = fixture.program.modules[0].statements[3].kind.expression_statement.expression;
+                const match_node = getMainBlock(&fixture.program.modules[0]).statements[1].kind.expression_statement.expression;
                 const first_match_arm = match_node.kind.match_expression.arms[0];
                 const second_match_arm = match_node.kind.match_expression.arms[1];
 
@@ -639,16 +671,18 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    .Some(value) => printInt(value),
-                    \\    else => printInt(0),
+                    \\item main(): unit = {
+                    \\    val result = .Some(1);
+                    \\    match result {
+                    \\        .Some(value) => printInt(value),
+                    \\        else => printInt(0),
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNameResolverFixture(&arena, source);
-                const match_node = fixture.program.modules[0].statements[3].kind.expression_statement.expression;
+                const match_node = getMainBlock(&fixture.program.modules[0]).statements[1].kind.expression_statement.expression;
                 const some_match_arm = match_node.kind.match_expression.arms[0];
 
                 const result = try fixture.resolver.resolveProgram(&fixture.program);
@@ -664,16 +698,18 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    .None => printInt(0),
-                    \\    else => printInt(1),
+                    \\item main(): unit = {
+                    \\    val result = .Some(1);
+                    \\    match result {
+                    \\        .None => printInt(0),
+                    \\        else => printInt(1),
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNameResolverFixture(&arena, source);
-                const match_node = fixture.program.modules[0].statements[3].kind.expression_statement.expression;
+                const match_node = getMainBlock(&fixture.program.modules[0]).statements[1].kind.expression_statement.expression;
                 const none_match_arm = match_node.kind.match_expression.arms[0];
 
                 const result = try fixture.resolver.resolveProgram(&fixture.program);
@@ -685,10 +721,12 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    .Some(unit) => printInt(0),
-                    \\    else => printInt(1),
+                    \\item main(): unit = {
+                    \\    val result = .Some(1);
+                    \\    match result {
+                    \\        .Some(unit) => printInt(0),
+                    \\        else => printInt(1),
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -769,28 +807,6 @@ pub const NameResolver = struct {
                 });
             }
 
-            test "rejects a payload binding with the name of a module item outside functions" {
-                const source =
-                    \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    .Some(printInt) => unit,
-                    \\    else => printInt(1),
-                    \\};
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupNameResolverFixture(&arena, source);
-
-                const result = fixture.resolver.resolveProgram(&fixture.program);
-
-                try expect(result).toBeError(error.DiagnosticsEmitted);
-                try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "payload binding 'printInt' is already declared in module scope" },
-                });
-            }
-
             test "lets a payload binding shadow a module item inside a function" {
                 const source =
                     \\item Result = union { None, Some: int };
@@ -813,17 +829,19 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    Result.None => printInt(0),
-                    \\    else => printInt(1),
+                    \\item main(): unit = {
+                    \\    val result = .Some(1);
+                    \\    match result {
+                    \\        Result.None => printInt(0),
+                    \\        else => printInt(1),
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNameResolverFixture(&arena, source);
-                const union_node = fixture.program.modules[0].statements[1];
-                const match_node = fixture.program.modules[0].statements[3].kind.expression_statement.expression;
+                const union_node = fixture.program.modules[0].items[1];
+                const match_node = getMainBlock(&fixture.program.modules[0]).statements[1].kind.expression_statement.expression;
                 const none_match_arm = match_node.kind.match_expression.arms[0];
 
                 const result = try fixture.resolver.resolveProgram(&fixture.program);
@@ -836,10 +854,12 @@ pub const NameResolver = struct {
                 const source =
                     \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
-                    \\val result = .Some(1);
-                    \\match result {
-                    \\    Missing.None => printInt(0),
-                    \\    else => printInt(1),
+                    \\item main(): unit = {
+                    \\    val result = .Some(1);
+                    \\    match result {
+                    \\        Missing.None => printInt(0),
+                    \\        else => printInt(1),
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -925,26 +945,6 @@ pub const NameResolver = struct {
                 });
             }
 
-            test "rejects a for-in binding with the name of a module item outside functions" {
-                const source =
-                    \\item { printInt } = import "builtin";
-                    \\val numbers = [1, 2, 3];
-                    \\for printInt in numbers {
-                    \\    val number = printInt;
-                    \\}
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupNameResolverFixture(&arena, source);
-
-                const result = fixture.resolver.resolveProgram(&fixture.program);
-
-                try expect(result).toBeError(error.DiagnosticsEmitted);
-                try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "for-in binding 'printInt' is already declared in module scope" },
-                });
-            }
-
             test "lets a for-in binding shadow a module item inside a function" {
                 const source =
                     \\item { printInt } = import "builtin";
@@ -969,7 +969,9 @@ pub const NameResolver = struct {
         pub const builtin_functions = struct {
             test "rejects a call to a builtin function that is not imported" {
                 const source =
-                    \\printInt(1);
+                    \\item main(): unit = {
+                    \\    printInt(1);
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -1013,23 +1015,6 @@ pub const NameResolver = struct {
                 });
             }
 
-            test "rejects a module-level binding with the name of an imported builtin function" {
-                const source =
-                    \\item { printInt } = import "builtin";
-                    \\val printInt = 1;
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupNameResolverFixture(&arena, source);
-
-                const result = fixture.resolver.resolveProgram(&fixture.program);
-
-                try expect(result).toBeError(error.DiagnosticsEmitted);
-                try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "value 'printInt' is already declared in module scope" },
-                });
-            }
-
             test "rejects a name that the builtins do not define" {
                 const source =
                     \\item { print } = import "builtin";
@@ -1059,8 +1044,8 @@ pub const NameResolver = struct {
 
                 const result = try resolver.resolveProgram(&fixture.program);
 
-                const entry = fixture.program.modules[0].statements[0].kind.item_definition.declared_names.destructuring.entries[0];
-                const parse_symbol_id = result.symbol_id_by_node_id.get(fixture.program.modules[1].statements[0].id).?;
+                const entry = fixture.program.modules[0].items[0].kind.item_definition.declared_names.destructuring.entries[0];
+                const parse_symbol_id = result.symbol_id_by_node_id.get(fixture.program.modules[1].items[0].id).?;
                 try expect(result.symbol_id_by_node_id.get(entry.id).?).toMatch(parse_symbol_id);
             }
 
@@ -1068,15 +1053,15 @@ pub const NameResolver = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
-                    .{ .path = "main.mt", .source = "item { parse } = import \"geometry.mt\";\nval result = parse(1);" },
+                    .{ .path = "main.mt", .source = "item { parse } = import \"geometry.mt\";\nitem main(): unit = { val result = parse(1); };" },
                     .{ .path = "geometry.mt", .source = "export item parse(value: int): int = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);
 
                 const result = try resolver.resolveProgram(&fixture.program);
 
-                const call = fixture.program.modules[0].statements[1].kind.binding_declaration.value.kind.call_expression;
-                const parse_symbol_id = result.symbol_id_by_node_id.get(fixture.program.modules[1].statements[0].id).?;
+                const call = getMainBlock(&fixture.program.modules[0]).statements[0].kind.binding_declaration.value.kind.call_expression;
+                const parse_symbol_id = result.symbol_id_by_node_id.get(fixture.program.modules[1].items[0].id).?;
                 try expect(result.symbol_id_by_node_id.get(call.callee.id).?).toMatch(parse_symbol_id);
             }
 
@@ -1183,7 +1168,7 @@ pub const NameResolver = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
-                    .{ .path = "main.mt", .source = "val result = helper(1);" },
+                    .{ .path = "main.mt", .source = "item main(): unit = { val result = helper(1); };" },
                     .{ .path = "other.mt", .source = "item helper(value: int): int = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);

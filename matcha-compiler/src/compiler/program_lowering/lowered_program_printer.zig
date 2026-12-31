@@ -38,10 +38,9 @@ pub const LoweredProgramPrinter = struct {
     }
 
     pub fn printProgram(self: *@This()) ![]const u8 {
-        try self.write("main\n", .{});
-        try self.printControlFlowGraph(&self.lowered_program.main);
-        for (self.lowered_program.functions) |*function| {
-            try self.write("\nfunction ", .{});
+        for (self.lowered_program.functions, 0..) |*function, index| {
+            if (index > 0) try self.write("\n", .{});
+            try self.write("function ", .{});
             try self.printFunctionName(function.symbol_id);
             try self.printSignature(function);
             try self.write("\n", .{});

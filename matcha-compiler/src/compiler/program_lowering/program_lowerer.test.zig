@@ -9,8 +9,10 @@ pub const ProgramLowerer = struct {
             test "copies a whole structure into the new binding" {
                 const source =
                     \\item Point = structure { x: int; y: int; };
-                    \\val point = Point { x = 1, y = 2 };
-                    \\val copied = point;
+                    \\item main(): unit = {
+                    \\    val point = Point { x = 1, y = 2 };
+                    \\    val copied = point;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -19,7 +21,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function main(): unit
                     \\  val point: Point
                     \\  val copied: Point
                     \\block0:
@@ -37,7 +39,9 @@ pub const ProgramLowerer = struct {
                     \\item one(): int = 1;
                     \\item two(): int = 2;
                     \\item Point = structure { x: int; y: int; };
-                    \\val point = Point { y = two(), x = one() };
+                    \\item main(): unit = {
+                    \\    val point = Point { y = two(), x = one() };
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -46,15 +50,6 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
-                    \\  val point: Point
-                    \\block0:
-                    \\  t0 = call two()
-                    \\  t1 = call one()
-                    \\  t2 = Point(t1, t0)
-                    \\  store point, t2
-                    \\  return unit
-                    \\
                     \\function one(): int
                     \\block0:
                     \\  return 1
@@ -63,6 +58,15 @@ pub const ProgramLowerer = struct {
                     \\block0:
                     \\  return 2
                     \\
+                    \\function main(): unit
+                    \\  val point: Point
+                    \\block0:
+                    \\  t0 = call two()
+                    \\  t1 = call one()
+                    \\  t2 = Point(t1, t0)
+                    \\  store point, t2
+                    \\  return unit
+                    \\
                 );
             }
 
@@ -70,7 +74,9 @@ pub const ProgramLowerer = struct {
                 const source =
                     \\item one(): int = 1;
                     \\item two(): int = 2;
-                    \\val sum = one() + two() * 3;
+                    \\item main(): unit = {
+                    \\    val sum = one() + two() * 3;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -79,7 +85,15 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function one(): int
+                    \\block0:
+                    \\  return 1
+                    \\
+                    \\function two(): int
+                    \\block0:
+                    \\  return 2
+                    \\
+                    \\function main(): unit
                     \\  val sum: int
                     \\block0:
                     \\  t0 = call one()
@@ -89,21 +103,15 @@ pub const ProgramLowerer = struct {
                     \\  store sum, t3
                     \\  return unit
                     \\
-                    \\function one(): int
-                    \\block0:
-                    \\  return 1
-                    \\
-                    \\function two(): int
-                    \\block0:
-                    \\  return 2
-                    \\
                 );
             }
 
             test "uses the declared length for the length of an array" {
                 const source =
-                    \\val numbers = [1, 2, 3];
-                    \\val length = numbers.length;
+                    \\item main(): unit = {
+                    \\    val numbers = [1, 2, 3];
+                    \\    val length = numbers.length;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -112,7 +120,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function main(): unit
                     \\  val numbers: [3]int
                     \\  val length: int
                     \\block0:
@@ -127,8 +135,10 @@ pub const ProgramLowerer = struct {
             test "gives a union case without a payload the payload unit" {
                 const source =
                     \\item Answer = union { None, Some: int };
-                    \\val none = Answer.None;
-                    \\val some = Answer.Some(4);
+                    \\item main(): unit = {
+                    \\    val none = Answer.None;
+                    \\    val some = Answer.Some(4);
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -137,7 +147,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function main(): unit
                     \\  val none: Answer
                     \\  val some: Answer
                     \\block0:
@@ -155,8 +165,10 @@ pub const ProgramLowerer = struct {
             test "writes to a nested part of a binding" {
                 const source =
                     \\item Line = structure { ends: [2]int; };
-                    \\var line = Line { ends = [1, 2] };
-                    \\line.ends[0] = 3;
+                    \\item main(): unit = {
+                    \\    var line = Line { ends = [1, 2] };
+                    \\    line.ends[0] = 3;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -165,7 +177,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function main(): unit
                     \\  var line: Line
                     \\block0:
                     \\  t0 = [1, 2]
@@ -181,8 +193,10 @@ pub const ProgramLowerer = struct {
             test "checks the index before it computes the assigned value" {
                 const source =
                     \\item one(): int = 1;
-                    \\var numbers = [1, 2];
-                    \\numbers[one()] = one();
+                    \\item main(): unit = {
+                    \\    var numbers = [1, 2];
+                    \\    numbers[one()] = one();
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -191,7 +205,11 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function one(): int
+                    \\block0:
+                    \\  return 1
+                    \\
+                    \\function main(): unit
                     \\  var numbers: [2]int
                     \\block0:
                     \\  t0 = [1, 2]
@@ -202,18 +220,16 @@ pub const ProgramLowerer = struct {
                     \\  store numbers[t1], t2
                     \\  return unit
                     \\
-                    \\function one(): int
-                    \\block0:
-                    \\  return 1
-                    \\
                 );
             }
 
             test "reads the current value after it computes the right side of a compound assignment" {
                 const source =
                     \\item one(): int = 1;
-                    \\var number = 5;
-                    \\number += one();
+                    \\item main(): unit = {
+                    \\    var number = 5;
+                    \\    number += one();
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -222,7 +238,11 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function one(): int
+                    \\block0:
+                    \\  return 1
+                    \\
+                    \\function main(): unit
                     \\  var number: int
                     \\block0:
                     \\  store number, 5
@@ -232,10 +252,6 @@ pub const ProgramLowerer = struct {
                     \\  store number, t2
                     \\  return unit
                     \\
-                    \\function one(): int
-                    \\block0:
-                    \\  return 1
-                    \\
                 );
             }
         };
@@ -244,8 +260,10 @@ pub const ProgramLowerer = struct {
             test "passes the receiver of a method as the first argument" {
                 const source =
                     \\item Counter = structure { count: int; item plus(self: Counter, amount: int): int = self.count + amount; };
-                    \\val counter = Counter { count = 1 };
-                    \\val sum = counter.plus(2);
+                    \\item main(): unit = {
+                    \\    val counter = Counter { count = 1 };
+                    \\    val sum = counter.plus(2);
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -254,7 +272,14 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function Counter.plus(self: Counter, amount: int): int
+                    \\block0:
+                    \\  t0 = copy self.count
+                    \\  t1 = copy amount
+                    \\  t2 = add t0, t1
+                    \\  return t2
+                    \\
+                    \\function main(): unit
                     \\  val counter: Counter
                     \\  val sum: int
                     \\block0:
@@ -265,19 +290,13 @@ pub const ProgramLowerer = struct {
                     \\  store sum, t2
                     \\  return unit
                     \\
-                    \\function Counter.plus(self: Counter, amount: int): int
-                    \\block0:
-                    \\  t0 = copy self.count
-                    \\  t1 = copy amount
-                    \\  t2 = add t0, t1
-                    \\  return t2
-                    \\
                 );
             }
 
             test "returns unit when a return statement has no value" {
                 const source =
                     \\item stop(): unit = { return; };
+                    \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -286,11 +305,11 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function stop(): unit
                     \\block0:
                     \\  return unit
                     \\
-                    \\function stop(): unit
+                    \\function main(): unit
                     \\block0:
                     \\  return unit
                     \\
@@ -301,7 +320,9 @@ pub const ProgramLowerer = struct {
         pub const branches = struct {
             test "fills one temporary from both branches of an if expression" {
                 const source =
-                    \\val number = if true { 1 } else { 2 };
+                    \\item main(): unit = {
+                    \\    val number = if true { 1 } else { 2 };
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -310,7 +331,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function main(): unit
                     \\  val number: int
                     \\block0:
                     \\  branch true, block1, block2
@@ -330,7 +351,9 @@ pub const ProgramLowerer = struct {
             test "skips the right side of an and expression when the left side is false" {
                 const source =
                     \\item isReady(): boolean = true;
-                    \\val both = isReady() and isReady();
+                    \\item main(): unit = {
+                    \\    val both = isReady() and isReady();
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -339,7 +362,11 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function isReady(): boolean
+                    \\block0:
+                    \\  return true
+                    \\
+                    \\function main(): unit
                     \\  val both: boolean
                     \\block0:
                     \\  t1 = call isReady()
@@ -353,17 +380,15 @@ pub const ProgramLowerer = struct {
                     \\  store both, t0
                     \\  return unit
                     \\
-                    \\function isReady(): boolean
-                    \\block0:
-                    \\  return true
-                    \\
                 );
             }
 
             test "skips the right side of an or expression when the left side is true" {
                 const source =
                     \\item isReady(): boolean = true;
-                    \\val either = isReady() or isReady();
+                    \\item main(): unit = {
+                    \\    val either = isReady() or isReady();
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -372,7 +397,11 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function isReady(): boolean
+                    \\block0:
+                    \\  return true
+                    \\
+                    \\function main(): unit
                     \\  val either: boolean
                     \\block0:
                     \\  t1 = call isReady()
@@ -386,16 +415,13 @@ pub const ProgramLowerer = struct {
                     \\  store either, t0
                     \\  return unit
                     \\
-                    \\function isReady(): boolean
-                    \\block0:
-                    \\  return true
-                    \\
                 );
             }
 
             test "drops the code after a return" {
                 const source =
                     \\item getFirst(): int = { return 1; return 2; };
+                    \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -404,13 +430,13 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
-                    \\block0:
-                    \\  return unit
-                    \\
                     \\function getFirst(): int
                     \\block0:
                     \\  return 1
+                    \\
+                    \\function main(): unit
+                    \\block0:
+                    \\  return unit
                     \\
                 );
             }
@@ -418,6 +444,7 @@ pub const ProgramLowerer = struct {
             test "has no block after an if expression when both branches return" {
                 const source =
                     \\item choose(flag: boolean): int = { if flag { return 1; } else { return 2; } };
+                    \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -426,10 +453,6 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
-                    \\block0:
-                    \\  return unit
-                    \\
                     \\function choose(flag: boolean): int
                     \\block0:
                     \\  t0 = copy flag
@@ -438,6 +461,10 @@ pub const ProgramLowerer = struct {
                     \\  return 1
                     \\block2:
                     \\  return 2
+                    \\
+                    \\function main(): unit
+                    \\block0:
+                    \\  return unit
                     \\
                 );
             }
@@ -451,6 +478,7 @@ pub const ProgramLowerer = struct {
                     \\    .Empty => 0,
                     \\    .Square(side) => side,
                     \\};
+                    \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -459,10 +487,6 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
-                    \\block0:
-                    \\  return unit
-                    \\
                     \\function measure(shape: Shape): int
                     \\  val side: int
                     \\block0:
@@ -482,6 +506,10 @@ pub const ProgramLowerer = struct {
                     \\block3:
                     \\  return t1
                     \\
+                    \\function main(): unit
+                    \\block0:
+                    \\  return unit
+                    \\
                 );
             }
 
@@ -492,6 +520,7 @@ pub const ProgramLowerer = struct {
                     \\    -2 => 20,
                     \\    else => 30,
                     \\};
+                    \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -500,10 +529,6 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
-                    \\block0:
-                    \\  return unit
-                    \\
                     \\function name(number: int): int
                     \\block0:
                     \\  t0 = copy number
@@ -524,6 +549,10 @@ pub const ProgramLowerer = struct {
                     \\block5:
                     \\  return t1
                     \\
+                    \\function main(): unit
+                    \\block0:
+                    \\  return unit
+                    \\
                 );
             }
 
@@ -534,6 +563,7 @@ pub const ProgramLowerer = struct {
                     \\    number > 0 => 1,
                     \\    else => 0,
                     \\};
+                    \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -542,10 +572,6 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
-                    \\block0:
-                    \\  return unit
-                    \\
                     \\function sign(number: int): int
                     \\block0:
                     \\  t1 = copy number
@@ -568,6 +594,10 @@ pub const ProgramLowerer = struct {
                     \\block5:
                     \\  return t0
                     \\
+                    \\function main(): unit
+                    \\block0:
+                    \\  return unit
+                    \\
                 );
             }
         };
@@ -575,10 +605,12 @@ pub const ProgramLowerer = struct {
         pub const loops = struct {
             test "runs the update of a while loop after a continue" {
                 const source =
-                    \\var index = 0;
-                    \\while index < 3 : index += 1 {
-                    \\    if index == 1 { continue; }
-                    \\}
+                    \\item main(): unit = {
+                    \\    var index = 0;
+                    \\    while index < 3 : index += 1 {
+                    \\        if index == 1 { continue; }
+                    \\    }
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -587,7 +619,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function main(): unit
                     \\  var index: int
                     \\block0:
                     \\  store index, 0
@@ -617,8 +649,10 @@ pub const ProgramLowerer = struct {
 
             test "continues after a loop at the target of leave" {
                 const source =
-                    \\loop { leave; }
-                    \\val after = 1;
+                    \\item main(): unit = {
+                    \\    loop { leave; }
+                    \\    val after = 1;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -627,7 +661,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function main(): unit
                     \\  val after: int
                     \\block0:
                     \\  jump block1
@@ -643,6 +677,7 @@ pub const ProgramLowerer = struct {
             test "has no block after a loop that never leaves" {
                 const source =
                     \\item wait(): int = { loop { continue; } };
+                    \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -651,23 +686,25 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
-                    \\block0:
-                    \\  return unit
-                    \\
                     \\function wait(): int
                     \\block0:
                     \\  jump block1
                     \\block1:
                     \\  jump block1
                     \\
+                    \\function main(): unit
+                    \\block0:
+                    \\  return unit
+                    \\
                 );
             }
 
             test "iterates over a copy of the array" {
                 const source =
-                    \\var numbers = [1, 2];
-                    \\for number in numbers { numbers[0] = number; }
+                    \\item main(): unit = {
+                    \\    var numbers = [1, 2];
+                    \\    for number in numbers { numbers[0] = number; }
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -676,7 +713,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\main
+                    \\function main(): unit
                     \\  var numbers: [2]int
                     \\  val number: int
                     \\block0:

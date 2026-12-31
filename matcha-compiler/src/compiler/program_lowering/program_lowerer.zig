@@ -18,23 +18,15 @@ pub const ProgramLowerer = struct {
     }
 
     pub fn lowerProgram(self: *@This(), analyzed_program: *const semantic_analysis.AnalyzedProgram) AllocationError!lowered_program_module.LoweredProgram {
-        const modules = analyzed_program.resolved_program.program.modules;
-
-        const main = try self.function_control_flow_graph_builder.buildMain(analyzed_program, modules[0].statements);
-
         var functions = std.ArrayList(lowered_program_module.LoweredFunction).empty;
-        for (modules) |*module| {
-            for (module.statements) |*statement| {
-                switch (statement.kind) {
-                    .item_definition => |*item_definition| try self.lowerItemFunctions(statement, item_definition, analyzed_program, &functions),
-                    else => {},
-                }
+        for (analyzed_program.resolved_program.program.modules) |*module| {
+            for (module.items) |*item| {
+                try self.lowerItemFunctions(item, &item.kind.item_definition, analyzed_program, &functions);
             }
         }
 
         return .{
             .analyzed_program = analyzed_program,
-            .main = main,
             .functions = try functions.toOwnedSlice(self.arena),
         };
     }

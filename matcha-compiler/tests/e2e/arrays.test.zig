@@ -3,14 +3,16 @@ const e2e = @import("helpers.zig");
 test "arrays support indexing length and for-in iteration" {
     const source =
         \\item { printInt } = import "builtin";
-        \\var numbers: [4]int = [1, 2, 3, 4];
-        \\numbers[0] = 10;
-        \\var sum = 0;
-        \\for number in numbers {
-        \\    sum += number;
-        \\}
-        \\printInt(numbers.length);
-        \\printInt(sum);
+        \\item main(): unit = {
+        \\    var numbers: [4]int = [1, 2, 3, 4];
+        \\    numbers[0] = 10;
+        \\    var sum = 0;
+        \\    for number in numbers {
+        \\        sum += number;
+        \\    }
+        \\    printInt(numbers.length);
+        \\    printInt(sum);
+        \\};
     ;
 
     var result = try e2e.runSource("arrays_operations.mt", source);
@@ -22,9 +24,11 @@ test "arrays support indexing length and for-in iteration" {
 test "non-array for-in iterable reports a semantic diagnostic" {
     const source =
         \\item { printInt } = import "builtin";
-        \\for value in 1 {
-        \\    printInt(value);
-        \\}
+        \\item main(): unit = {
+        \\    for value in 1 {
+        \\        printInt(value);
+        \\    }
+        \\};
     ;
 
     var result = try e2e.runSource("non_array_for_in_iterable.mt", source);
@@ -35,10 +39,12 @@ test "non-array for-in iterable reports a semantic diagnostic" {
 
 test "assignment to immutable for-in item reports a semantic diagnostic" {
     const source =
-        \\val numbers = [1, 2, 3];
-        \\for number in numbers {
-        \\    number = 4;
-        \\}
+        \\item main(): unit = {
+        \\    val numbers = [1, 2, 3];
+        \\    for number in numbers {
+        \\        number = 4;
+        \\    }
+        \\};
     ;
 
     var result = try e2e.runSource("assignment_to_immutable_for_in_item.mt", source);
@@ -49,8 +55,10 @@ test "assignment to immutable for-in item reports a semantic diagnostic" {
 
 test "assigning to array length reports a semantic diagnostic" {
     const source =
-        \\var numbers = [1, 2, 3];
-        \\numbers.length = 4;
+        \\item main(): unit = {
+        \\    var numbers = [1, 2, 3];
+        \\    numbers.length = 4;
+        \\};
     ;
 
     var result = try e2e.runSource("assigning_to_array_length.mt", source);

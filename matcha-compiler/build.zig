@@ -151,6 +151,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .imports = &.{
             .{ .name = "ast", .module = ast_module },
+            .{ .name = "diagnostics", .module = diagnostics_module },
             .{ .name = "symbols", .module = symbols_module },
             .{ .name = "typing", .module = typing_module },
             .{ .name = "name_resolution", .module = name_resolution_module },

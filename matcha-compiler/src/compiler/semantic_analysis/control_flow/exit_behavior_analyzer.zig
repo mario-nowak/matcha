@@ -32,8 +32,8 @@ pub const ExitBehaviorAnalyzer = struct {
         self.exit_behavior_by_node_id.clearRetainingCapacity();
 
         for (program.modules) |*module| {
-            for (module.statements) |*statement| {
-                try self.validateFunctionReturnPathsInNode(statement);
+            for (module.items) |*item| {
+                try self.validateFunctionReturnPathsInNode(item);
             }
         }
 

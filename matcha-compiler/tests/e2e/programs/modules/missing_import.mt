@@ -1,3 +1,4 @@
 item { printInt } = import "builtin";
 item { Point } = import "missing.mt";
-printInt(1);
+
+item main(): unit = printInt(1);

@@ -8,16 +8,16 @@ pub const setupProgramFixture = struct {
         defer arena.deinit();
 
         const fixture = try testing.setupProgramFixture(&arena, &.{
-            .{ .path = "main.mt", .source = "val first = 1;" },
-            .{ .path = "other.mt", .source = "val second = 2;" },
+            .{ .path = "main.mt", .source = "item first(): int = 1;" },
+            .{ .path = "other.mt", .source = "item second(): int = 2;" },
         });
 
         try expect(fixture.program.modules).toMatch(.{
-            .{ .statements = .{.{ .kind = .{ .binding_declaration = .{
-                .name = .{ .module_id = 0, .kind = .{ .identifier = "first" } },
+            .{ .items = .{.{ .kind = .{ .item_definition = .{
+                .declared_names = .{ .single = .{ .module_id = 0, .kind = .{ .identifier = "first" } } },
             } } }} },
-            .{ .statements = .{.{ .kind = .{ .binding_declaration = .{
-                .name = .{ .module_id = 1, .kind = .{ .identifier = "second" } },
+            .{ .items = .{.{ .kind = .{ .item_definition = .{
+                .declared_names = .{ .single = .{ .module_id = 1, .kind = .{ .identifier = "second" } } },
             } } }} },
         });
         try expect(fixture.source_registry.get(1)).toMatch(.{ .path = "other.mt" });

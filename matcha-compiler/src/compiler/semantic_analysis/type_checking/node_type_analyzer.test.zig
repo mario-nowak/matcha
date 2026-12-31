@@ -1,5 +1,6 @@
 const std = @import("std");
 const expect = @import("testing").expect;
+const getMainBlock = @import("testing").getMainBlock;
 const setupNodeTypeAnalyzerFixture = @import("testing").setupNodeTypeAnalyzerFixture;
 
 pub const NodeTypeAnalyzer = struct {
@@ -14,7 +15,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const resolved_program = fixture.resolved_program;
-                    const union_definition_node = resolved_program.program.modules[0].statements[0];
+                    const union_definition_node = resolved_program.program.modules[0].items[0];
                     const union_symbol_id = resolved_program.symbol_id_by_node_id.get(union_definition_node.id) orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
@@ -33,7 +34,7 @@ pub const NodeTypeAnalyzer = struct {
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id) orelse unreachable;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -56,8 +57,8 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[1].id) orelse unreachable;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[1].id) orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -73,16 +74,18 @@ pub const NodeTypeAnalyzer = struct {
                 test "types a unit case as the union when it is not called" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.None;
+                        \\item main(): unit = {
+                        \\    val result = Result.None;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const resolved_program = fixture.resolved_program;
                     const module = resolved_program.program.modules[0];
-                    const union_definition_node = module.statements[0];
+                    const union_definition_node = module.items[0];
                     const union_symbol_id = resolved_program.symbol_id_by_node_id.get(union_definition_node.id) orelse unreachable;
-                    const result_binding_node = module.statements[1];
+                    const result_binding_node = getMainBlock(&module).statements[0];
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
@@ -98,12 +101,14 @@ pub const NodeTypeAnalyzer = struct {
                 test "records a base case access with the case index when a unit case is not called" {
                     const source =
                         \\item Result = union { Some: int, None };
-                        \\val result = Result.None;
+                        \\item main(): unit = {
+                        \\    val result = Result.None;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_case_node = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value;
+                    const union_case_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -113,7 +118,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects an assignment to a unit case" {
                     const source =
                         \\item Result = union { Some: int, None };
-                        \\Result.None = Result.None;
+                        \\item main(): unit = {
+                        \\    Result.None = Result.None;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -130,16 +137,18 @@ pub const NodeTypeAnalyzer = struct {
                 test "types a unit case construction as the union" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.None(unit);
+                        \\item main(): unit = {
+                        \\    val result = Result.None(unit);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const resolved_program = fixture.resolved_program;
                     const module = resolved_program.program.modules[0];
-                    const union_definition_node = module.statements[0];
+                    const union_definition_node = module.items[0];
                     const union_symbol_id = resolved_program.symbol_id_by_node_id.get(union_definition_node.id) orelse unreachable;
-                    const result_binding_node = module.statements[1];
+                    const result_binding_node = getMainBlock(&module).statements[0];
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
@@ -161,16 +170,18 @@ pub const NodeTypeAnalyzer = struct {
                 test "types a payload case construction as the union" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.Some(3);
+                        \\item main(): unit = {
+                        \\    val result = Result.Some(3);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const resolved_program = fixture.resolved_program;
                     const module = resolved_program.program.modules[0];
-                    const union_definition_node = module.statements[0];
+                    const union_definition_node = module.items[0];
                     const union_symbol_id = resolved_program.symbol_id_by_node_id.get(union_definition_node.id) orelse unreachable;
-                    const result_binding_node = module.statements[1];
+                    const result_binding_node = getMainBlock(&module).statements[0];
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
@@ -186,7 +197,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a union type when it is used as a value" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result;
+                        \\item main(): unit = {
+                        \\    val result = Result;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -203,7 +216,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a payload case when it is not called" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.Some;
+                        \\item main(): unit = {
+                        \\    val result = Result.Some;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -220,7 +235,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a payload case construction when it has no argument" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.Some();
+                        \\item main(): unit = {
+                        \\    val result = Result.Some();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -237,7 +254,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a unit case construction when it has no argument" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.None();
+                        \\item main(): unit = {
+                        \\    val result = Result.None();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -254,7 +273,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a payload case construction when the argument does not match the payload type" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.Some(true);
+                        \\item main(): unit = {
+                        \\    val result = Result.Some(true);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -271,7 +292,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a unit case construction when the argument is not unit" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.None(true);
+                        \\item main(): unit = {
+                        \\    val result = Result.None(true);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -288,14 +311,16 @@ pub const NodeTypeAnalyzer = struct {
                 test "types the callee of a payload case construction as the case constructor" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.Some(3);
+                        \\item main(): unit = {
+                        \\    val result = Result.Some(3);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const callee_node = module.statements[1].kind.binding_declaration.value.kind.call_expression.callee;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const callee_node = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -308,7 +333,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a member when the union has no case or function with that name" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.Nope;
+                        \\item main(): unit = {
+                        \\    val result = Result.Nope;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -325,7 +352,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a payload case when it reaches the callee through an if branch" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = (if true { Result.Some } else { Result.Some })(1);
+                        \\item main(): unit = {
+                        \\    val result = (if true { Result.Some } else { Result.Some })(1);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -344,16 +373,18 @@ pub const NodeTypeAnalyzer = struct {
                 test "types a unit case construction as the union" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .None(unit);
+                        \\item main(): unit = {
+                        \\    val result: Result = .None(unit);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const resolved_program = fixture.resolved_program;
                     const module = resolved_program.program.modules[0];
-                    const union_definition_node = module.statements[0];
+                    const union_definition_node = module.items[0];
                     const union_symbol_id = resolved_program.symbol_id_by_node_id.get(union_definition_node.id) orelse unreachable;
-                    const result_binding_node = module.statements[1];
+                    const result_binding_node = getMainBlock(&module).statements[0];
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
@@ -375,16 +406,18 @@ pub const NodeTypeAnalyzer = struct {
                 test "types a unit case as the union when it is not called" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .None;
+                        \\item main(): unit = {
+                        \\    val result: Result = .None;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const resolved_program = fixture.resolved_program;
                     const module = resolved_program.program.modules[0];
-                    const union_definition_node = module.statements[0];
+                    const union_definition_node = module.items[0];
                     const union_symbol_id = resolved_program.symbol_id_by_node_id.get(union_definition_node.id) orelse unreachable;
-                    const result_binding_node = module.statements[1];
+                    const result_binding_node = getMainBlock(&module).statements[0];
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
@@ -400,12 +433,14 @@ pub const NodeTypeAnalyzer = struct {
                 test "records a base case access with the case index when a unit case is not called" {
                     const source =
                         \\item Result = union { Some: int, None };
-                        \\val result: Result = .None;
+                        \\item main(): unit = {
+                        \\    val result: Result = .None;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_case_node = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value;
+                    const union_case_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -415,16 +450,18 @@ pub const NodeTypeAnalyzer = struct {
                 test "types a payload case construction as the union" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .Some(3);
+                        \\item main(): unit = {
+                        \\    val result: Result = .Some(3);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const resolved_program = fixture.resolved_program;
                     const module = resolved_program.program.modules[0];
-                    const union_definition_node = module.statements[0];
+                    const union_definition_node = module.items[0];
                     const union_symbol_id = resolved_program.symbol_id_by_node_id.get(union_definition_node.id) orelse unreachable;
-                    const result_binding_node = module.statements[1];
+                    const result_binding_node = getMainBlock(&module).statements[0];
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
@@ -440,7 +477,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a payload case when it is not called" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .Some;
+                        \\item main(): unit = {
+                        \\    val result: Result = .Some;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -457,7 +496,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a payload case construction when it has no argument" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .Some();
+                        \\item main(): unit = {
+                        \\    val result: Result = .Some();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -474,7 +515,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a unit case construction when it has no argument" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .None();
+                        \\item main(): unit = {
+                        \\    val result: Result = .None();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -491,7 +534,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a payload case construction when the argument does not match the payload type" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .Some(true);
+                        \\item main(): unit = {
+                        \\    val result: Result = .Some(true);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -508,7 +553,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a unit case construction when the argument is not unit" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .None(true);
+                        \\item main(): unit = {
+                        \\    val result: Result = .None(true);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -525,7 +572,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a member when the union has no case or function with that name" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .Nope;
+                        \\item main(): unit = {
+                        \\    val result: Result = .Nope;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -547,12 +596,14 @@ pub const NodeTypeAnalyzer = struct {
                         \\    Some: int,
                         \\};
                         \\item asValue(result: Result): int = 1;
-                        \\var result = asValue(.Some(1));
+                        \\item main(): unit = {
+                        \\    var result = asValue(.Some(1));
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[2].id) orelse unreachable;
+                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -569,8 +620,8 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const body_node = module.statements[1].kind.item_definition.definition.function.body_expression;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const body_node = module.items[1].kind.item_definition.definition.function.body_expression;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -588,8 +639,8 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const body_node = module.statements[1].kind.item_definition.definition.function.body_expression;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const body_node = module.items[1].kind.item_definition.definition.function.body_expression;
                     const return_value_node = body_node.kind.block.statements[0].kind.return_statement.value orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
@@ -602,14 +653,16 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves implicit cases against the expected type when they are if branches" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = if true { .Some(1) } else { .None };
+                        \\item main(): unit = {
+                        \\    val result: Result = if true { .Some(1) } else { .None };
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const if_node = module.statements[1].kind.binding_declaration.value;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const if_node = getMainBlock(&module).statements[0].kind.binding_declaration.value;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -621,14 +674,16 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves an implicit case against the expected type when it is a block result" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = { .None };
+                        \\item main(): unit = {
+                        \\    val result: Result = { .None };
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const block_node = module.statements[1].kind.binding_declaration.value;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const block_node = getMainBlock(&module).statements[0].kind.binding_declaration.value;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -640,15 +695,17 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves an implicit case against the binding type when it is assigned" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\var result: Result = .None;
-                        \\result = .Some(2);
+                        \\item main(): unit = {
+                        \\    var result: Result = .None;
+                        \\    result = .Some(2);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const assigned_value_node = module.statements[2].kind.assignment_statement.value;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const assigned_value_node = getMainBlock(&module).statements[1].kind.assignment_statement.value;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -661,16 +718,18 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Inner = union { None, Some: int };
                         \\item Outer = union { Wrap: Inner };
-                        \\val outer = Outer.Wrap(.Some(1));
+                        \\item main(): unit = {
+                        \\    val outer = Outer.Wrap(.Some(1));
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const inner_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const outer_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[1].id) orelse unreachable;
-                    const outer_binding_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[2].id) orelse unreachable;
-                    const argument_node = &module.statements[2].kind.binding_declaration.value.kind.call_expression.arguments[0];
+                    const inner_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const outer_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[1].id) orelse unreachable;
+                    const outer_binding_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&module).statements[0].id) orelse unreachable;
+                    const argument_node = &getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.call_expression.arguments[0];
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -684,14 +743,16 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Point = structure { x: int; y: int; };
                         \\item Event = union { Click: Point };
-                        \\val event: Event = .Click(.{ x = 1, y = 2 });
+                        \\item main(): unit = {
+                        \\    val event: Event = .Click(.{ x = 1, y = 2 });
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const argument_node = &module.statements[2].kind.binding_declaration.value.kind.call_expression.arguments[0];
+                    const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const argument_node = &getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.call_expression.arguments[0];
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -702,14 +763,16 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves implicit cases against the element type when they are array elements" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val results: [2]Result = [.Some(1), .None];
+                        \\item main(): unit = {
+                        \\    val results: [2]Result = [.Some(1), .None];
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const element_nodes = module.statements[1].kind.binding_declaration.value.kind.array_literal.elements;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const element_nodes = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.array_literal.elements;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -723,14 +786,16 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves an implicit case against the first element type when the array has no expected type" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val results = [Result.Some(1), .None];
+                        \\item main(): unit = {
+                        \\    val results = [Result.Some(1), .None];
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const implicit_case_node = &module.statements[1].kind.binding_declaration.value.kind.array_literal.elements[1];
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const implicit_case_node = &getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.array_literal.elements[1];
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -741,18 +806,20 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves an implicit case against the first arm type when the match has no expected type" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = match 1 {
-                        \\    1 => Result.None,
-                        \\    2 => .Some(1),
-                        \\    else => Result.None,
+                        \\item main(): unit = {
+                        \\    val result = match 1 {
+                        \\        1 => Result.None,
+                        \\        2 => .Some(1),
+                        \\        else => Result.None,
+                        \\    };
                         \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const implicit_case_node = module.statements[1].kind.binding_declaration.value.kind.match_expression.arms[1].body_expression;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const implicit_case_node = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.match_expression.arms[1].body_expression;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -763,17 +830,19 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves an implicit case against the first arm type when it is the else arm" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = match 1 {
-                        \\    1 => Result.None,
-                        \\    else => .Some(1),
+                        \\item main(): unit = {
+                        \\    val result = match 1 {
+                        \\        1 => Result.None,
+                        \\        else => .Some(1),
+                        \\    };
                         \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const else_arm_node = module.statements[1].kind.binding_declaration.value.kind.match_expression.else_arm_expression orelse unreachable;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const else_arm_node = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.match_expression.else_arm_expression orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -784,14 +853,16 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves an implicit case against the then branch type when it is the else branch" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = if true { Result.None } else { .Some(1) };
+                        \\item main(): unit = {
+                        \\    val result = if true { Result.None } else { .Some(1) };
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const module = fixture.resolved_program.program.modules[0];
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                    const else_block_node = module.statements[1].kind.binding_declaration.value.kind.if_expression.else_block;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                    const else_block_node = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.if_expression.else_block;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -802,7 +873,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects an implicit case when it is the first element of an array without an expected type" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val results = [.None, Result.Some(1)];
+                        \\item main(): unit = {
+                        \\    val results = [.None, Result.Some(1)];
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -819,8 +892,10 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a compound assignment when the target is a union and the value is an implicit case" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\var result = Result.None;
-                        \\result += .Some(1);
+                        \\item main(): unit = {
+                        \\    var result = Result.None;
+                        \\    result += .Some(1);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -837,7 +912,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects an implicit case when the expected type is not a union" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: int = .Some(1);
+                        \\item main(): unit = {
+                        \\    val result: int = .Some(1);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -860,14 +937,16 @@ pub const NodeTypeAnalyzer = struct {
                         \\    Some: int,
                         \\    item fromNumber(number: int): Result = .Some(number);
                         \\};
-                        \\val result = Result.fromNumber(1);
+                        \\item main(): unit = {
+                        \\    val result = Result.fromNumber(1);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id) orelse unreachable;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
                     const from_number_symbol_id = fixture.resolved_program.symbol_table.getSymbol(union_symbol_id).kind.@"union".function_symbol_ids[0];
-                    const callee = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value.kind.call_expression.callee;
+                    const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -881,14 +960,16 @@ pub const NodeTypeAnalyzer = struct {
                         \\    Some: int,
                         \\    item fromNumber(number: int): Result = .Some(number);
                         \\};
-                        \\val result: Result = .fromNumber(1);
+                        \\item main(): unit = {
+                        \\    val result: Result = .fromNumber(1);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id) orelse unreachable;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
                     const from_number_symbol_id = fixture.resolved_program.symbol_table.getSymbol(union_symbol_id).kind.@"union".function_symbol_ids[0];
-                    const callee = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value.kind.call_expression.callee;
+                    const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -902,13 +983,15 @@ pub const NodeTypeAnalyzer = struct {
                         \\    Some: int,
                         \\    item fromFlag(value: boolean): Result = .Some(if value { 1 } else { 0 });
                         \\};
-                        \\val result = Result.fromFlag(true);
+                        \\item main(): unit = {
+                        \\    val result = Result.fromFlag(true);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id) orelse unreachable;
-                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[1].id) orelse unreachable;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
+                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -924,13 +1007,15 @@ pub const NodeTypeAnalyzer = struct {
                         \\    Some: int,
                         \\    item fromFlag(value: boolean): Result = .Some(if value { 1 } else { 0 });
                         \\};
-                        \\val result: Result = .fromFlag(true);
+                        \\item main(): unit = {
+                        \\    val result: Result = .fromFlag(true);
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id) orelse unreachable;
-                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[1].id) orelse unreachable;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
+                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -946,12 +1031,14 @@ pub const NodeTypeAnalyzer = struct {
                         \\    Some: int,
                         \\    item getValue(): int = 1;
                         \\};
-                        \\val result = Result.getValue();
+                        \\item main(): unit = {
+                        \\    val result = Result.getValue();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[1].id) orelse unreachable;
+                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -966,7 +1053,9 @@ pub const NodeTypeAnalyzer = struct {
                         \\    Some: int,
                         \\    item getValue(): int = 1;
                         \\};
-                        \\val result: Result = .getValue();
+                        \\item main(): unit = {
+                        \\    val result: Result = .getValue();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -987,7 +1076,9 @@ pub const NodeTypeAnalyzer = struct {
                         \\    Some: int,
                         \\    item fromFlag(value: boolean): Result = .Some(if value { 1 } else { 0 });
                         \\};
-                        \\val result: Result = .fromFlag;
+                        \\item main(): unit = {
+                        \\    val result: Result = .fromFlag;
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -1011,14 +1102,16 @@ pub const NodeTypeAnalyzer = struct {
                         \\
                         \\    item getSelf(self: Result): Result = self;
                         \\};
-                        \\val result = Result.Some(3).getSelf();
+                        \\item main(): unit = {
+                        \\    val result = Result.Some(3).getSelf();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id) orelse unreachable;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
                     const get_self_symbol_id = fixture.resolved_program.symbol_table.getSymbol(union_symbol_id).kind.@"union".function_symbol_ids[0];
-                    const callee = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value.kind.call_expression.callee;
+                    const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1033,13 +1126,15 @@ pub const NodeTypeAnalyzer = struct {
                         \\
                         \\    item getSelf(self: Result): Result = self;
                         \\};
-                        \\val result = Result.Some(3).getSelf();
+                        \\item main(): unit = {
+                        \\    val result = Result.Some(3).getSelf();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id) orelse unreachable;
-                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[1].id) orelse unreachable;
+                    const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
+                    const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1056,7 +1151,9 @@ pub const NodeTypeAnalyzer = struct {
                         \\
                         \\    item getSelf(self: Result): Result = self;
                         \\};
-                        \\val result: Result = .Some(3).getSelf();
+                        \\item main(): unit = {
+                        \\    val result: Result = .Some(3).getSelf();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -1078,7 +1175,9 @@ pub const NodeTypeAnalyzer = struct {
                         \\
                         \\    item getSelf(self: int): int = self;
                         \\};
-                        \\val result = Result.Some(3).getSelf();
+                        \\item main(): unit = {
+                        \\    val result = Result.Some(3).getSelf();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -1098,7 +1197,9 @@ pub const NodeTypeAnalyzer = struct {
                         \\    None,
                         \\    Some: int,
                         \\};
-                        \\val result = Result.Some(3).nonExistentFunction();
+                        \\item main(): unit = {
+                        \\    val result = Result.Some(3).nonExistentFunction();
+                        \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -1117,12 +1218,14 @@ pub const NodeTypeAnalyzer = struct {
         pub const literals = struct {
             test "types the unit literal as unit" {
                 const source =
-                    \\val value = unit;
+                    \\item main(): unit = {
+                    \\    val value = unit;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const unit_literal = fixture.resolved_program.program.modules[0].statements[0].kind.binding_declaration.value;
+                const unit_literal = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1133,12 +1236,14 @@ pub const NodeTypeAnalyzer = struct {
         pub const binary_expressions = struct {
             test "types unit equality as a boolean" {
                 const source =
-                    \\val same = unit == unit;
+                    \\item main(): unit = {
+                    \\    val same = unit == unit;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const binary_expression = fixture.resolved_program.program.modules[0].statements[0].kind.binding_declaration.value;
+                const binary_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1147,12 +1252,14 @@ pub const NodeTypeAnalyzer = struct {
 
             test "types array equality as a boolean" {
                 const source =
-                    \\val same = [1] == [1];
+                    \\item main(): unit = {
+                    \\    val same = [1] == [1];
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const binary_expression = fixture.resolved_program.program.modules[0].statements[0].kind.binding_declaration.value;
+                const binary_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1161,7 +1268,9 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects array equality when the element types differ" {
                 const source =
-                    \\val same = [1] == [true];
+                    \\item main(): unit = {
+                    \\    val same = [1] == [true];
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -1178,15 +1287,17 @@ pub const NodeTypeAnalyzer = struct {
             test "resolves an anonymous structure literal against the left operand type when it is the right operand of an equality" {
                 const source =
                     \\item Point = structure { x: int; };
-                    \\val point = Point { x = 1 };
-                    \\val same = point == .{ x = 1 };
+                    \\item main(): unit = {
+                    \\    val point = Point { x = 1 };
+                    \\    val same = point == .{ x = 1 };
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const module = fixture.resolved_program.program.modules[0];
-                const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.statements[0].id) orelse unreachable;
-                const right_operand = module.statements[2].kind.binding_declaration.value.kind.binary_expression.right;
+                const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
+                const right_operand = getMainBlock(&module).statements[1].kind.binding_declaration.value.kind.binary_expression.right;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1203,7 +1314,7 @@ pub const NodeTypeAnalyzer = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const body_expression = fixture.resolved_program.program.modules[0].statements[0].kind.item_definition.definition.function.body_expression;
+                const body_expression = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1217,7 +1328,7 @@ pub const NodeTypeAnalyzer = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const function_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id).?;
+                const function_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id).?;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1241,7 +1352,7 @@ pub const NodeTypeAnalyzer = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const if_node = fixture.resolved_program.program.modules[0].statements[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
+                const if_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1262,7 +1373,7 @@ pub const NodeTypeAnalyzer = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const if_node = fixture.resolved_program.program.modules[0].statements[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
+                const if_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1273,10 +1384,12 @@ pub const NodeTypeAnalyzer = struct {
         pub const match_expressions = struct {
             test "rejects a duplicate negative integer arm" {
                 const source =
-                    \\val name = match 0 {
-                    \\    -1 => true,
-                    \\    -1 => true,
-                    \\    else => true,
+                    \\item main(): unit = {
+                    \\    val name = match 0 {
+                    \\        -1 => true,
+                    \\        -1 => true,
+                    \\        else => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1293,9 +1406,11 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a case pattern when the subject is an integer" {
                 const source =
-                    \\val name = match 0 {
-                    \\    .Some(value) => true,
-                    \\    else => true,
+                    \\item main(): unit = {
+                    \\    val name = match 0 {
+                    \\        .Some(value) => true,
+                    \\        else => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1312,8 +1427,10 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a unit subject" {
                 const source =
-                    \\val name = match unit {
-                    \\    else => true,
+                    \\item main(): unit = {
+                    \\    val name = match unit {
+                    \\        else => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1330,9 +1447,11 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects an integer pattern when the subject is a boolean" {
                 const source =
-                    \\val name = match true {
-                    \\    1 => true,
-                    \\    else => true,
+                    \\item main(): unit = {
+                    \\    val name = match true {
+                    \\        1 => true,
+                    \\        else => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1349,10 +1468,12 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects arms that produce different types" {
                 const source =
-                    \\val name = match 1 {
-                    \\    1 => true,
-                    \\    2 => 2,
-                    \\    else => true,
+                    \\item main(): unit = {
+                    \\    val name = match 1 {
+                    \\        1 => true,
+                    \\        2 => 2,
+                    \\        else => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1369,9 +1490,11 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects an else arm that produces a different type than the arms" {
                 const source =
-                    \\val name = match 1 {
-                    \\    1 => true,
-                    \\    else => 2,
+                    \\item main(): unit = {
+                    \\    val name = match 1 {
+                    \\        1 => true,
+                    \\        else => 2,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1401,7 +1524,7 @@ pub const NodeTypeAnalyzer = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_node = fixture.resolved_program.program.modules[0].statements[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
+                const match_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1423,7 +1546,7 @@ pub const NodeTypeAnalyzer = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_node = fixture.resolved_program.program.modules[0].statements[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
+                const match_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1457,8 +1580,10 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a match without an else arm when the patterns do not cover every value" {
                 const source =
-                    \\val name = match 1 {
-                    \\    1 => true,
+                    \\item main(): unit = {
+                    \\    val name = match 1 {
+                    \\        1 => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1475,8 +1600,10 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a boolean match with only a false arm" {
                 const source =
-                    \\val name = match true {
-                    \\    false => true,
+                    \\item main(): unit = {
+                    \\    val name = match true {
+                    \\        false => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1493,10 +1620,12 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects an else arm when the arms already cover true and false" {
                 const source =
-                    \\val name = match true {
-                    \\    true => true,
-                    \\    false => true,
-                    \\    else => true,
+                    \\item main(): unit = {
+                    \\    val name = match true {
+                    \\        true => true,
+                    \\        false => true,
+                    \\        else => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1516,16 +1645,18 @@ pub const NodeTypeAnalyzer = struct {
             test "types a match that covers every union case as the arm type" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    .None => 0,
-                    \\    .Some => 1,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        .None => 0,
+                    \\        .Some => 1,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_node = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value;
+                const match_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1548,7 +1679,7 @@ pub const NodeTypeAnalyzer = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_node = fixture.resolved_program.program.modules[0].statements[1].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
+                const match_node = fixture.resolved_program.program.modules[0].items[1].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1558,16 +1689,18 @@ pub const NodeTypeAnalyzer = struct {
             test "accepts a qualified case pattern that names the subject union" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    Result.None => 0,
-                    \\    Result.Some => 1,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        Result.None => 0,
+                    \\        Result.Some => 1,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_node = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value;
+                const match_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1577,16 +1710,18 @@ pub const NodeTypeAnalyzer = struct {
             test "accepts a match that misses a union case when it has an else arm" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    .Some => 1,
-                    \\    else => 0,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        .Some => 1,
+                    \\        else => 0,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_node = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value;
+                const match_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1596,16 +1731,18 @@ pub const NodeTypeAnalyzer = struct {
             test "records the declared case index of each case pattern when the arms list the cases in reverse order" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    .Some => 1,
-                    \\    .None => 0,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        .Some => 1,
+                    \\        .None => 0,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_arms = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value.kind.match_expression.arms;
+                const match_arms = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value.kind.match_expression.arms;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1616,16 +1753,18 @@ pub const NodeTypeAnalyzer = struct {
             test "records the case index of a qualified case pattern with a payload binding" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    Result.Some(value) => value,
-                    \\    else => 0,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        Result.Some(value) => value,
+                    \\        else => 0,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_arms = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value.kind.match_expression.arms;
+                const match_arms = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value.kind.match_expression.arms;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1635,16 +1774,18 @@ pub const NodeTypeAnalyzer = struct {
             test "types a payload binding as the payload type of its case" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    .None => 0,
-                    \\    .Some(value) => value,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        .None => 0,
+                    \\        .Some(value) => value,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_node = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value;
+                const match_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
                 const payload_binding = match_node.kind.match_expression.arms[1].pattern.kind.case.binding.?;
                 const payload_binding_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(payload_binding.id).?;
 
@@ -1656,16 +1797,18 @@ pub const NodeTypeAnalyzer = struct {
             test "types a payload binding of a unit case as unit" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    .None(nothing) => 0,
-                    \\    .Some => 1,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        .None(nothing) => 0,
+                    \\        .Some => 1,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_node = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value;
+                const match_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
                 const payload_binding = match_node.kind.match_expression.arms[0].pattern.kind.case.binding.?;
                 const payload_binding_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(payload_binding.id).?;
 
@@ -1677,9 +1820,11 @@ pub const NodeTypeAnalyzer = struct {
             test "names the missing case when a match misses one union case without an else arm" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    .Some => 1,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        .Some => 1,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1697,11 +1842,13 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects a second arm for the same union case" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    .Some => 1,
-                    \\    .Some(value) => value,
-                    \\    .None => 0,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        .Some => 1,
+                    \\        .Some(value) => value,
+                    \\        .None => 0,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1719,10 +1866,12 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects a case name that the union does not have" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    .Other => 1,
-                    \\    else => 0,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        .Other => 1,
+                    \\        else => 0,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1741,10 +1890,12 @@ pub const NodeTypeAnalyzer = struct {
                 const source =
                     \\item Result = union { None, Some: int };
                     \\item Other = union { None };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    Other.None => 0,
-                    \\    else => 1,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        Other.None => 0,
+                    \\        else => 1,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1762,10 +1913,12 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects an integer pattern when the subject is a union" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    1 => 1,
-                    \\    else => 0,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        1 => 1,
+                    \\        else => 0,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1783,9 +1936,11 @@ pub const NodeTypeAnalyzer = struct {
             test "names every missing case when a match misses two union cases without an else arm" {
                 const source =
                     \\item Direction = union { North, East, South };
-                    \\val direction: Direction = .North;
-                    \\val number = match direction {
-                    \\    .North => 1,
+                    \\item main(): unit = {
+                    \\    val direction: Direction = .North;
+                    \\    val number = match direction {
+                    \\        .North => 1,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1803,11 +1958,13 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects an else arm when the arms already cover every union case" {
                 const source =
                     \\item Result = union { None, Some: int };
-                    \\val result: Result = .Some(1);
-                    \\val number = match result {
-                    \\    .None => 0,
-                    \\    .Some => 1,
-                    \\    else => 2,
+                    \\item main(): unit = {
+                    \\    val result: Result = .Some(1);
+                    \\    val number = match result {
+                    \\        .None => 0,
+                    \\        .Some => 1,
+                    \\        else => 2,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1826,9 +1983,11 @@ pub const NodeTypeAnalyzer = struct {
         pub const subjectless_match_expressions = struct {
             test "rejects an integer condition" {
                 const source =
-                    \\val name = match {
-                    \\    1 => true,
-                    \\    else => true,
+                    \\item main(): unit = {
+                    \\    val name = match {
+                    \\        1 => true,
+                    \\        else => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1845,10 +2004,12 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects arms that produce different types" {
                 const source =
-                    \\val name = match {
-                    \\    true => true,
-                    \\    false => 2,
-                    \\    else => true,
+                    \\item main(): unit = {
+                    \\    val name = match {
+                    \\        true => true,
+                    \\        false => 2,
+                    \\        else => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1865,9 +2026,11 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects an else arm that produces a different type than the arms" {
                 const source =
-                    \\val name = match {
-                    \\    true => true,
-                    \\    else => 2,
+                    \\item main(): unit = {
+                    \\    val name = match {
+                    \\        true => true,
+                    \\        else => 2,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1897,7 +2060,7 @@ pub const NodeTypeAnalyzer = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const match_node = fixture.resolved_program.program.modules[0].statements[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
+                const match_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1906,9 +2069,11 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a match without an else arm" {
                 const source =
-                    \\val name = match {
-                    \\    true => true,
-                    \\    false => true,
+                    \\item main(): unit = {
+                    \\    val name = match {
+                    \\        true => true,
+                    \\        false => true,
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1928,13 +2093,15 @@ pub const NodeTypeAnalyzer = struct {
             test "records a field access with its field index" {
                 const source =
                     \\item Point = structure { x: int; y: int; };
-                    \\val point = Point { x = 1, y = 2 };
-                    \\val y = point.y;
+                    \\item main(): unit = {
+                    \\    val point = Point { x = 1, y = 2 };
+                    \\    val y = point.y;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const member_expression = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value;
+                const member_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1944,13 +2111,15 @@ pub const NodeTypeAnalyzer = struct {
             test "types a field access as the field type" {
                 const source =
                     \\item Named = structure { name: boolean; };
-                    \\val named = Named { name = true };
-                    \\val name = named.name;
+                    \\item main(): unit = {
+                    \\    val named = Named { name = true };
+                    \\    val name = named.name;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const member_expression = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value;
+                const member_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1964,14 +2133,16 @@ pub const NodeTypeAnalyzer = struct {
                     \\
                     \\    item origin(): Point = Point { x = 0 };
                     \\};
-                    \\val point = Point.origin();
+                    \\item main(): unit = {
+                    \\    val point = Point.origin();
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const point_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id).?;
+                const point_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id).?;
                 const origin_symbol_id = fixture.resolved_program.symbol_table.getSymbol(point_symbol_id).kind.structure.function_symbol_ids[0];
-                const callee = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value.kind.call_expression.callee;
+                const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -1985,15 +2156,17 @@ pub const NodeTypeAnalyzer = struct {
                     \\
                     \\    item moved(self: Point): Point = self;
                     \\};
-                    \\val point = Point { x = 1 };
-                    \\val moved = point.moved();
+                    \\item main(): unit = {
+                    \\    val point = Point { x = 1 };
+                    \\    val moved = point.moved();
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const point_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].statements[0].id).?;
+                const point_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id).?;
                 const moved_symbol_id = fixture.resolved_program.symbol_table.getSymbol(point_symbol_id).kind.structure.function_symbol_ids[0];
-                const callee = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value.kind.call_expression.callee;
+                const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value.kind.call_expression.callee;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -2007,13 +2180,15 @@ pub const NodeTypeAnalyzer = struct {
                     \\
                     \\    item shifted(self: Point, offset: int): Point = self;
                     \\};
-                    \\val point = Point { x = 1 };
-                    \\val shifted = point.shifted(1);
+                    \\item main(): unit = {
+                    \\    val point = Point { x = 1 };
+                    \\    val shifted = point.shifted(1);
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const callee = fixture.resolved_program.program.modules[0].statements[2].kind.binding_declaration.value.kind.call_expression.callee;
+                const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value.kind.call_expression.callee;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -2023,7 +2198,9 @@ pub const NodeTypeAnalyzer = struct {
             test "reports a missing field at the literal when an anonymous structure literal is empty" {
                 const source =
                     \\item Point = structure { x: int; };
-                    \\val point: Point = .{};
+                    \\item main(): unit = {
+                    \\    val point: Point = .{};
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2033,14 +2210,16 @@ pub const NodeTypeAnalyzer = struct {
 
                 try std.testing.expectError(error.DiagnosticsEmitted, result);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "missing field 'x' in construction of 'Point'", .span = .{ .line = 2, .column = 20 } },
+                    .{ .message = "missing field 'x' in construction of 'Point'", .span = .{ .line = 3, .column = 24 } },
                 });
             }
 
             test "reports a missing field at the literal when a qualified structure literal is empty" {
                 const source =
                     \\item Point = structure { x: int; };
-                    \\val point = Point {};
+                    \\item main(): unit = {
+                    \\    val point = Point {};
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2050,13 +2229,15 @@ pub const NodeTypeAnalyzer = struct {
 
                 try std.testing.expectError(error.DiagnosticsEmitted, result);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "missing field 'x' in construction of 'Point'", .span = .{ .line = 2, .column = 13 } },
+                    .{ .message = "missing field 'x' in construction of 'Point'", .span = .{ .line = 3, .column = 17 } },
                 });
             }
 
             test "reports a non-structure expected type at the literal when an anonymous structure literal is empty" {
                 const source =
-                    \\val number: int = .{};
+                    \\item main(): unit = {
+                    \\    val number: int = .{};
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2066,7 +2247,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try std.testing.expectError(error.DiagnosticsEmitted, result);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "expected a structure type for this literal, found int", .span = .{ .line = 1, .column = 19 } },
+                    .{ .message = "expected a structure type for this literal, found int", .span = .{ .line = 2, .column = 23 } },
                 });
             }
         };
@@ -2074,13 +2255,15 @@ pub const NodeTypeAnalyzer = struct {
         pub const arrays = struct {
             test "records the length of an array as an array field access" {
                 const source =
-                    \\val numbers = [1, 2];
-                    \\val length = numbers.length;
+                    \\item main(): unit = {
+                    \\    val numbers = [1, 2];
+                    \\    val length = numbers.length;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const member_expression = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value;
+                const member_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -2089,13 +2272,15 @@ pub const NodeTypeAnalyzer = struct {
 
             test "types the length of an array as an integer" {
                 const source =
-                    \\val numbers = [1, 2];
-                    \\val length = numbers.length;
+                    \\item main(): unit = {
+                    \\    val numbers = [1, 2];
+                    \\    val length = numbers.length;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const member_expression = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value;
+                const member_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -2104,7 +2289,9 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects an empty array literal when the expected type is an integer" {
                 const source =
-                    \\val x: int = [];
+                    \\item main(): unit = {
+                    \\    val x: int = [];
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2121,15 +2308,17 @@ pub const NodeTypeAnalyzer = struct {
             test "types an empty array literal as the first arm type when it is the else arm of a match" {
                 const source =
                     \\item getNumbers(): [0]int = [];
-                    \\val numbers = match 1 {
-                    \\    1 => getNumbers(),
-                    \\    else => [],
+                    \\item main(): unit = {
+                    \\    val numbers = match 1 {
+                    \\        1 => getNumbers(),
+                    \\        else => [],
+                    \\    };
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const else_arm_node = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value.kind.match_expression.else_arm_expression orelse unreachable;
+                const else_arm_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.match_expression.else_arm_expression orelse unreachable;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -2139,12 +2328,14 @@ pub const NodeTypeAnalyzer = struct {
             test "types an empty array literal as the then branch type when it is the else branch of an if" {
                 const source =
                     \\item getNumbers(): [0]int = [];
-                    \\val numbers = if true { getNumbers() } else { [] };
+                    \\item main(): unit = {
+                    \\    val numbers = if true { getNumbers() } else { [] };
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-                const else_block_node = fixture.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value.kind.if_expression.else_block;
+                const else_block_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.if_expression.else_block;
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
@@ -2153,7 +2344,9 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects an array literal when its length differs from the declared length" {
                 const source =
-                    \\val numbers: [4]int = [1, 2, 3];
+                    \\item main(): unit = {
+                    \\    val numbers: [4]int = [1, 2, 3];
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2172,8 +2365,10 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects a write to a field when the structure is in a val" {
                 const source =
                     \\item Point = structure { x: int; };
-                    \\val point = Point { x = 1 };
-                    \\point.x = 2;
+                    \\item main(): unit = {
+                    \\    val point = Point { x = 1 };
+                    \\    point.x = 2;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2189,8 +2384,10 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a write to an element when the array is in a val" {
                 const source =
-                    \\val numbers = [1, 2];
-                    \\numbers[0] = 3;
+                    \\item main(): unit = {
+                    \\    val numbers = [1, 2];
+                    \\    numbers[0] = 3;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2207,8 +2404,10 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects a write to a nested part when the outermost value is in a val" {
                 const source =
                     \\item Point = structure { x: int; };
-                    \\val points = [Point { x = 1 }];
-                    \\points[0].x = 2;
+                    \\item main(): unit = {
+                    \\    val points = [Point { x = 1 }];
+                    \\    points[0].x = 2;
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2277,7 +2476,9 @@ pub const NodeTypeAnalyzer = struct {
         pub const string_literals = struct {
             test "rejects a string literal" {
                 const source =
-                    \\val name = "Matcha";
+                    \\item main(): unit = {
+                    \\    val name = "Matcha";
+                    \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();

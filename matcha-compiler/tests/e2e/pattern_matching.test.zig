@@ -8,11 +8,13 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Offset = union { Horizontal: int, Vertical: int };
-                        \\val offset = Offset.Horizontal(4);
-                        \\printInt(match offset {
-                        \\    .Horizontal(value) => value,
-                        \\    .Vertical(value) => value * 10,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val offset = Offset.Horizontal(4);
+                        \\    printInt(match offset {
+                        \\        .Horizontal(value) => value,
+                        \\        .Vertical(value) => value * 10,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_payload_binding.mt", source);
@@ -25,12 +27,14 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Offset = union { None, Horizontal: int, Vertical: int };
-                        \\val offset = Offset.Vertical(-3);
-                        \\printInt(match offset {
-                        \\    .None => 0,
-                        \\    .Horizontal(value) => value,
-                        \\    .Vertical(value) => value * 10,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val offset = Offset.Vertical(-3);
+                        \\    printInt(match offset {
+                        \\        .None => 0,
+                        \\        .Horizontal(value) => value,
+                        \\        .Vertical(value) => value * 10,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_last_arm.mt", source);
@@ -43,11 +47,13 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Maybe = union { None, Some: int };
-                        \\val maybe = Maybe.None;
-                        \\printInt(match maybe {
-                        \\    .None => 0,
-                        \\    .Some(value) => value,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val maybe = Maybe.None;
+                        \\    printInt(match maybe {
+                        \\        .None => 0,
+                        \\        .Some(value) => value,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_payloadless_case.mt", source);
@@ -60,11 +66,13 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Offset = union { Horizontal: int, Vertical: int };
-                        \\val offset = Offset.Horizontal(5);
-                        \\printInt(match offset {
-                        \\    .Vertical(value) => value * 10,
-                        \\    .Horizontal(value) => value * 100,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val offset = Offset.Horizontal(5);
+                        \\    printInt(match offset {
+                        \\        .Vertical(value) => value * 10,
+                        \\        .Horizontal(value) => value * 100,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_arm_order.mt", source);
@@ -77,11 +85,13 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Offset = union { Horizontal: int, Vertical: int };
-                        \\val offset = Offset.Vertical(7);
-                        \\printInt(match offset {
-                        \\    Offset.Horizontal(value) => value * 10,
-                        \\    Offset.Vertical(value) => value,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val offset = Offset.Vertical(7);
+                        \\    printInt(match offset {
+                        \\        Offset.Horizontal(value) => value * 10,
+                        \\        Offset.Vertical(value) => value,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_qualified_patterns.mt", source);
@@ -94,11 +104,13 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Offset = union { Horizontal: int, Vertical: int };
-                        \\val offset = Offset.Vertical(7);
-                        \\printInt(match offset {
-                        \\    .Horizontal => 1,
-                        \\    .Vertical => 2,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val offset = Offset.Vertical(7);
+                        \\    printInt(match offset {
+                        \\        .Horizontal => 1,
+                        \\        .Vertical => 2,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_ignored_payload.mt", source);
@@ -111,11 +123,13 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Offset = union { Horizontal: int, Vertical: int };
-                        \\val offset = Offset.Vertical(7);
-                        \\printInt(match offset {
-                        \\    .Horizontal(value) => value,
-                        \\    else => -1,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val offset = Offset.Vertical(7);
+                        \\    printInt(match offset {
+                        \\        .Horizontal(value) => value,
+                        \\        else => -1,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_else_arm.mt", source);
@@ -128,10 +142,12 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Offset = union { Horizontal: int, Vertical: int };
-                        \\val offset = Offset.Horizontal(4);
-                        \\match offset {
-                        \\    .Horizontal(value) => printInt(value),
-                        \\    .Vertical(value) => printInt(value * 10),
+                        \\item main(): unit = {
+                        \\    val offset = Offset.Horizontal(4);
+                        \\    match offset {
+                        \\        .Horizontal(value) => printInt(value),
+                        \\        .Vertical(value) => printInt(value * 10),
+                        \\    };
                         \\};
                     ;
 
@@ -155,8 +171,10 @@ pub const Matcha = struct {
                         \\        },
                         \\    };
                         \\};
-                        \\printInt(horizontalOrZero(Offset.Horizontal(4)));
-                        \\printInt(horizontalOrZero(Offset.Vertical(1)));
+                        \\item main(): unit = {
+                        \\    printInt(horizontalOrZero(Offset.Horizontal(4)));
+                        \\    printInt(horizontalOrZero(Offset.Vertical(1)));
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_early_return.mt", source);
@@ -171,11 +189,13 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Offset = union { Horizontal: int, Vertical: int };
-                        \\val offset: Offset = .Horizontal(4);
-                        \\printInt(match offset {
-                        \\    .Horizontal(value) => value,
-                        \\    .Vertical(value) => value * 10,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val offset: Offset = .Horizontal(4);
+                        \\    printInt(match offset {
+                        \\        .Horizontal(value) => value,
+                        \\        .Vertical(value) => value * 10,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_implicit_payload_case.mt", source);
@@ -188,11 +208,13 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Maybe = union { None, Some: int };
-                        \\val maybe: Maybe = .None;
-                        \\printInt(match maybe {
-                        \\    .None => 0,
-                        \\    .Some(value) => value,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val maybe: Maybe = .None;
+                        \\    printInt(match maybe {
+                        \\        .None => 0,
+                        \\        .Some(value) => value,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_implicit_payloadless_case.mt", source);
@@ -211,7 +233,9 @@ pub const Matcha = struct {
                         \\    .Horizontal(value) => value,
                         \\    .Vertical(value) => value * 10,
                         \\};
-                        \\printInt(length(Offset.Vertical(4)));
+                        \\item main(): unit = {
+                        \\    printInt(length(Offset.Vertical(4)));
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_function_argument.mt", source);
@@ -228,10 +252,12 @@ pub const Matcha = struct {
                         \\    .Horizontal(value) => Offset.Vertical(value),
                         \\    .Vertical(value) => Offset.Horizontal(value),
                         \\};
-                        \\printInt(match rotate(Offset.Horizontal(4)) {
-                        \\    .Horizontal(value) => value,
-                        \\    .Vertical(value) => value * 10,
-                        \\});
+                        \\item main(): unit = {
+                        \\    printInt(match rotate(Offset.Horizontal(4)) {
+                        \\        .Horizontal(value) => value,
+                        \\        .Vertical(value) => value * 10,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_function_result.mt", source);
@@ -244,12 +270,14 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Maybe = union { None, Some: int };
-                        \\var maybe = Maybe.None;
-                        \\maybe = Maybe.Some(9);
-                        \\printInt(match maybe {
-                        \\    .None => 0,
-                        \\    .Some(value) => value,
-                        \\});
+                        \\item main(): unit = {
+                        \\    var maybe = Maybe.None;
+                        \\    maybe = Maybe.Some(9);
+                        \\    printInt(match maybe {
+                        \\        .None => 0,
+                        \\        .Some(value) => value,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_reassignment.mt", source);
@@ -262,15 +290,17 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Maybe = union { None, Some: int };
-                        \\val maybes: [3]Maybe = [.Some(1), .None, .Some(20)];
-                        \\var sum = 0;
-                        \\for maybe in maybes {
-                        \\    sum += match maybe {
-                        \\        .None => 300,
-                        \\        .Some(value) => value,
-                        \\    };
-                        \\}
-                        \\printInt(sum);
+                        \\item main(): unit = {
+                        \\    val maybes: [3]Maybe = [.Some(1), .None, .Some(20)];
+                        \\    var sum = 0;
+                        \\    for maybe in maybes {
+                        \\        sum += match maybe {
+                        \\            .None => 300,
+                        \\            .Some(value) => value,
+                        \\        };
+                        \\    }
+                        \\    printInt(sum);
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_array.mt", source);
@@ -286,11 +316,13 @@ pub const Matcha = struct {
                         \\item Move = structure {
                         \\    offset: Offset;
                         \\};
-                        \\val move = Move { offset = Offset.Vertical(6) };
-                        \\printInt(match move.offset {
-                        \\    .Horizontal(value) => value * 10,
-                        \\    .Vertical(value) => value,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val move = Move { offset = Offset.Vertical(6) };
+                        \\    printInt(match move.offset {
+                        \\        .Horizontal(value) => value * 10,
+                        \\        .Vertical(value) => value,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_structure_field.mt", source);
@@ -309,11 +341,13 @@ pub const Matcha = struct {
                         \\    y: int;
                         \\};
                         \\item Shape = union { Empty, Dot: Point };
-                        \\val shape = Shape.Dot(Point { x = 3, y = 4 });
-                        \\printInt(match shape {
-                        \\    .Empty => 0,
-                        \\    .Dot(point) => point.x + point.y,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val shape = Shape.Dot(Point { x = 3, y = 4 });
+                        \\    printInt(match shape {
+                        \\        .Empty => 0,
+                        \\        .Dot(point) => point.x + point.y,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_structure_payload.mt", source);
@@ -327,14 +361,16 @@ pub const Matcha = struct {
                         \\item { printInt } = import "builtin";
                         \\item Offset = union { Horizontal: int, Vertical: int };
                         \\item Step = union { Stay, Move: Offset };
-                        \\val step = Step.Move(Offset.Vertical(8));
-                        \\printInt(match step {
-                        \\    .Stay => 0,
-                        \\    .Move(offset) => match offset {
-                        \\        .Horizontal(value) => value * 10,
-                        \\        .Vertical(value) => value,
-                        \\    },
-                        \\});
+                        \\item main(): unit = {
+                        \\    val step = Step.Move(Offset.Vertical(8));
+                        \\    printInt(match step {
+                        \\        .Stay => 0,
+                        \\        .Move(offset) => match offset {
+                        \\            .Horizontal(value) => value * 10,
+                        \\            .Vertical(value) => value,
+                        \\        },
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_union_payload.mt", source);
@@ -347,11 +383,13 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Signal = union { Off, On: unit };
-                        \\val signal = Signal.On(unit);
-                        \\printInt(match signal {
-                        \\    .Off => 0,
-                        \\    .On(nothing) => 1,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val signal = Signal.On(unit);
+                        \\    printInt(match signal {
+                        \\        .Off => 0,
+                        \\        .On(nothing) => 1,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_unit_payload.mt", source);
@@ -373,7 +411,9 @@ pub const Matcha = struct {
                         \\        .Some(value) => value,
                         \\    };
                         \\};
-                        \\printInt(Result.Some(4).valueOr(0));
+                        \\item main(): unit = {
+                        \\    printInt(Result.Some(4).valueOr(0));
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_method.mt", source);
@@ -390,11 +430,13 @@ pub const Matcha = struct {
                         \\    Some: int,
                         \\    item fromNumber(number: int): Result = .Some(number);
                         \\};
-                        \\val result = Result.fromNumber(2);
-                        \\printInt(match result {
-                        \\    .None => 0,
-                        \\    .Some(value) => value,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val result = Result.fromNumber(2);
+                        \\    printInt(match result {
+                        \\        .None => 0,
+                        \\        .Some(value) => value,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_qualified_type_function.mt", source);
@@ -411,11 +453,13 @@ pub const Matcha = struct {
                         \\    Some: int,
                         \\    item fromNumber(number: int): Result = .Some(number);
                         \\};
-                        \\val x: Result = .fromNumber(1);
-                        \\printInt(match x {
-                        \\    .None => 0,
-                        \\    .Some(value) => value,
-                        \\});
+                        \\item main(): unit = {
+                        \\    val x: Result = .fromNumber(1);
+                        \\    printInt(match x {
+                        \\        .None => 0,
+                        \\        .Some(value) => value,
+                        \\    });
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_implicit_type_function.mt", source);
@@ -436,7 +480,9 @@ pub const Matcha = struct {
                         \\    };
                         \\    item doubledOr(self: Result, fallback: int): int = self.valueOr(fallback) * 2;
                         \\};
-                        \\printInt(Result.None.doubledOr(5));
+                        \\item main(): unit = {
+                        \\    printInt(Result.None.doubledOr(5));
+                        \\};
                     ;
 
                     var result = try e2e.runSource("unions_method_calls_method.mt", source);

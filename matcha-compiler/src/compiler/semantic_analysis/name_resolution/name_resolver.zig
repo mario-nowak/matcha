@@ -7,15 +7,6 @@ const symbols = @import("symbols");
 const type_expressions = @import("type_expressions");
 const scope = @import("scope.zig");
 
-const ModuleShadowing = enum {
-    forbidden,
-    allowed,
-};
-
-const ResolutionOptions = struct {
-    module_shadowing: ModuleShadowing,
-};
-
 /// An item that an import can bind: an item that a module defines itself, or a builtin function.
 const ImportableItem = struct {
     symbol_id: symbols.SymbolId,
@@ -27,7 +18,6 @@ const ImportableItemByName = std.StringHashMap(ImportableItem);
 const ResolutionEnvironment = struct {
     node_scope: *scope.Scope,
     module_scope: *scope.ModuleScope,
-    options: ResolutionOptions,
 };
 
 pub const NameResolver = struct {
@@ -59,16 +49,13 @@ pub const NameResolver = struct {
 
         // Every module has registered its items before the first import binds them, so modules can import each other.
         for (program.modules, module_scopes) |*module, *module_scope| {
-            for (module.statements) |*statement| {
-                const item_definition = switch (statement.kind) {
-                    .item_definition => |item_definition| item_definition,
-                    else => continue,
-                };
+            for (module.items) |*item| {
+                const item_definition = item.kind.item_definition;
                 const import_definition = switch (item_definition.definition) {
                     .import => |import_definition| import_definition,
                     else => continue,
                 };
-                const imported_item_table = switch (program.import_target_by_node_id.get(statement.id) orelse unreachable) {
+                const imported_item_table = switch (program.import_target_by_node_id.get(item.id) orelse unreachable) {
                     .module => |imported_module_id| module_item_tables[imported_module_id],
                     .builtins => builtin_item_table,
                 };
@@ -82,16 +69,8 @@ pub const NameResolver = struct {
         }
 
         for (program.modules, module_scopes) |*module, *module_scope| {
-            var root_scope = scope.Scope.init(self.arena, null);
-            const root_environment = ResolutionEnvironment{
-                .node_scope = &root_scope,
-                .module_scope = module_scope,
-                .options = .{
-                    .module_shadowing = .forbidden,
-                },
-            };
-            for (module.statements) |*statement| {
-                try self.resolveNode(statement, root_environment);
+            for (module.items) |*item| {
+                try self.resolveItemDefinitionNode(item.kind.item_definition, module_scope);
             }
         }
 
@@ -135,13 +114,8 @@ pub const NameResolver = struct {
     fn buildModuleScope(self: *@This(), module: *const ast.Module) CompileError!scope.ModuleScope {
         var module_scope = scope.ModuleScope.init(self.arena, null);
 
-        for (module.statements) |*statement| {
-            switch (statement.kind) {
-                .item_definition => |item_definition| {
-                    try self.registerModuleItemDefinition(statement.id, item_definition, &module_scope);
-                },
-                else => {},
-            }
+        for (module.items) |*item| {
+            try self.registerModuleItemDefinition(item.id, item.kind.item_definition, &module_scope);
         }
 
         return module_scope;
@@ -170,17 +144,14 @@ pub const NameResolver = struct {
 
     fn collectModuleItems(self: *@This(), module: *const ast.Module) CompileError!ImportableItemByName {
         var module_items_by_name = ImportableItemByName.init(self.arena);
-        for (module.statements) |*statement| {
-            const item_definition = switch (statement.kind) {
-                .item_definition => |item_definition| item_definition,
-                else => continue,
-            };
+        for (module.items) |*item| {
+            const item_definition = item.kind.item_definition;
             const name_token = switch (item_definition.declared_names) {
                 .single => |name_token| name_token,
                 .destructuring => continue,
             };
             try module_items_by_name.put(name_token.kind.identifier, .{
-                .symbol_id = self.symbol_id_by_node_id.get(statement.id) orelse unreachable,
+                .symbol_id = self.symbol_id_by_node_id.get(item.id) orelse unreachable,
                 .is_exported = item_definition.export_token != null,
             });
         }
@@ -362,12 +333,6 @@ pub const NameResolver = struct {
         environment: ResolutionEnvironment,
     ) CompileError!void {
         try self.validateIdentifierIsAvailable(declaration_token, declaration_name, kind_name);
-        if (environment.options.module_shadowing == .forbidden) {
-            if (environment.module_scope.lookupSymbol(declaration_name)) |_| {
-                try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, declaration_token, "{s} '{s}' is already declared in module scope", .{ kind_name, declaration_name });
-                return error.DiagnosticsEmitted;
-            }
-        }
         if (environment.node_scope.lookupSymbol(declaration_name)) |_| {
             try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, declaration_token, "{s} '{s}' is already declared in this scope", .{ kind_name, declaration_name });
             return error.DiagnosticsEmitted;
@@ -702,9 +667,6 @@ pub const NameResolver = struct {
         try self.resolveNode(function_definition.body_expression, .{
             .node_scope = &function_scope,
             .module_scope = module_scope,
-            .options = .{
-                .module_shadowing = .allowed,
-            },
         });
 
         try self.symbol_table.finalizePreliminarySymbol(function_symbol_id, .{ .function = .{

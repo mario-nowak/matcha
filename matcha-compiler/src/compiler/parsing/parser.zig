@@ -58,44 +58,36 @@ pub const Parser = struct {
 
     pub fn parse(self: *Parser, lexer: lexing.Lexer) !ast.Module {
         self.lexer = lexer;
-        var statements = std.ArrayList(ast.Node).empty;
+        var items = std.ArrayList(ast.Node).empty;
 
         while (true) {
             const token = try self.lexer.peek();
             if (token.kind == .end_of_file) {
                 break;
             }
+            if (!self.startsItemDefinition()) {
+                try self.diagnostic_store.emitErrorFromToken(token, "expected an item, because statements are only allowed inside functions");
+                return error.DiagnosticsEmitted;
+            }
 
-            const statement = try self.parseStatement();
-            try statements.append(self.arena, statement);
+            try items.append(self.arena, try self.parseItemDefinition(.export_modifier_allowed));
         }
 
         return ast.Module{
-            .statements = try statements.toOwnedSlice(self.arena),
+            .items = try items.toOwnedSlice(self.arena),
         };
     }
 
-    fn parseStatement(self: *Parser) CompileError!ast.Node {
-        if (self.startsItemDefinition()) {
-            return try self.parseItemDefinition(.export_modifier_allowed);
-        }
-
-        const token = try self.lexer.peek();
-        return switch (token.kind) {
+    fn parseStatementOnlyConstruct(self: *Parser) CompileError!ast.Node {
+        return switch ((try self.lexer.peek()).kind) {
             .val, .@"var" => try self.parseBindingDeclaration(),
             .@"return" => try self.parseReturnStatement(),
-            .@"if" => try self.parseIfStatement(),
             .loop => try self.parseLoopStatement(),
             .leave => try self.parseLeaveStatement(),
             .@"continue" => try self.parseContinueStatement(),
             .@"while" => try self.parseWhileStatement(),
             .@"for" => try self.parseForStatement(),
-            .left_brace => try self.parseBlockStatement(),
-            .identifier => if (self.startsAssignmentStatement())
-                try self.parseAssignmentStatement(.{ .require_semicolon = true })
-            else
-                try self.parseExpressionStatement(),
-            else => try self.parseExpressionStatement(),
+            else => unreachable,
         };
     }
 
@@ -107,22 +99,6 @@ pub const Parser = struct {
                 .expression = expression_node,
             },
         });
-    }
-
-    fn parseIfStatement(self: *Parser) CompileError!ast.Node {
-        const if_token = try self.lexer.next();
-        const if_form = try self.parseIfForm(if_token);
-        return switch (if_form) {
-            .statement => |if_statement| if_statement,
-            .expression => |if_expression| {
-                const semicolon = try self.lexer.next();
-                if (semicolon.kind != .semicolon) {
-                    try self.diagnostic_store.emitErrorFromToken(semicolon, "expected ';' after if expression");
-                    return error.DiagnosticsEmitted;
-                }
-                return self.wrapExpressionStatement(if_expression);
-            },
-        };
     }
 
     fn parseLeaveStatement(self: *Parser) CompileError!ast.Node {
@@ -153,11 +129,6 @@ pub const Parser = struct {
                 .continue_token = continue_token,
             },
         });
-    }
-
-    fn parseBlockStatement(self: *Parser) CompileError!ast.Node {
-        const left_brace = try self.lexer.next();
-        return self.parseBlock(left_brace);
     }
 
     fn startsStatementOnlyConstruct(token: lexing.Token) bool {
@@ -1173,8 +1144,7 @@ pub const Parser = struct {
     fn parseBlockItem(self: *Parser) CompileError!BlockItem {
         const token = try self.lexer.peek();
         if (Parser.startsStatementOnlyConstruct(token)) {
-            const statement = try self.parseStatement();
-            return .{ .statement = statement };
+            return .{ .statement = try self.parseStatementOnlyConstruct() };
         }
 
         switch (token.kind) {
@@ -1225,18 +1195,6 @@ pub const Parser = struct {
                 }
             },
         };
-    }
-
-    fn parseExpressionStatement(self: *Parser) CompileError!ast.Node {
-        const expression = try self.parseExpression(.{ .current_binding_power = 0 });
-
-        const semicolon_token = try self.lexer.next();
-        if (semicolon_token.kind != .semicolon) {
-            try self.diagnostic_store.emitErrorFromToken(semicolon_token, "expected ';' after expression");
-            return error.DiagnosticsEmitted;
-        }
-
-        return self.wrapExpressionStatement(expression);
     }
 
     pub fn parseExpression(self: *Parser, state: ParseState) CompileError!ast.Node {

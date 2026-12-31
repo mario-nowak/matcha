@@ -1,4 +1,4 @@
 item { printInt } = import "builtin";
 item { average } = import "statistics.mt";
 
-printInt(average([]));
+item main(): unit = printInt(average([]));

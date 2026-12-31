@@ -35,12 +35,9 @@ pub fn setupProgramFixture(
     // Connects each import to the source file at its path, as the module loader does with real files.
     var import_target_by_node_id = ast.ImportTargetByNodeId.init(arena);
     for (source_files, modules) |source_file, module| {
-        for (module.statements) |statement| {
-            const import_definition = switch (statement.kind) {
-                .item_definition => |item_definition| switch (item_definition.definition) {
-                    .import => |import_definition| import_definition,
-                    else => continue,
-                },
+        for (module.items) |item| {
+            const import_definition = switch (item.kind.item_definition.definition) {
+                .import => |import_definition| import_definition,
                 else => continue,
             };
             const import_target: ast.ImportTarget = switch (try loading.resolveImportPath(
@@ -53,7 +50,7 @@ pub fn setupProgramFixture(
                     if (std.mem.eql(u8, candidate_source_file.path, module_path)) break @intCast(module_id);
                 } else return error.ImportedSourceFileMissing },
             };
-            try import_target_by_node_id.put(statement.id, import_target);
+            try import_target_by_node_id.put(item.id, import_target);
         }
     }
 

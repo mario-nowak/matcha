@@ -32,14 +32,7 @@ pub const ExhaustivenessClass = enum {
 /// them. Compare `ParentNodeExpectation`, which holds facts that only apply to a single parent-child edge.
 pub const TypeCheckEnvironment = struct {
     // The declared return type of the innermost enclosing function. Return statements check their value against it.
-    // Null at module level.
-    function_return_type_id: ?typing.TypeId,
-
-    pub fn copyWithFunctionReturnType(self: @This(), return_type_id: typing.TypeId) @This() {
-        var updated = self;
-        updated.function_return_type_id = return_type_id;
-        return updated;
-    }
+    function_return_type_id: typing.TypeId,
 };
 
 /// What a parent node expects from one direct child: the role the child plays and, optionally, the type the parent

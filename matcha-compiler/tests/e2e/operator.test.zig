@@ -2,7 +2,9 @@ const e2e = @import("helpers.zig");
 
 test "unary not on int reports a semantic diagnostic" {
     const source =
-        \\val bad = not 1;
+        \\item main(): unit = {
+        \\    val bad = not 1;
+        \\};
     ;
 
     var result = try e2e.runSource("unary_not_on_int.mt", source);
@@ -13,8 +15,10 @@ test "unary not on int reports a semantic diagnostic" {
 
 test "invalid compound assignment reports a semantic diagnostic" {
     const source =
-        \\var flag = true;
-        \\flag += 1;
+        \\item main(): unit = {
+        \\    var flag = true;
+        \\    flag += 1;
+        \\};
     ;
 
     var result = try e2e.runSource("invalid_compound_assignment.mt", source);
@@ -26,14 +30,16 @@ test "invalid compound assignment reports a semantic diagnostic" {
 test "unit values compare equal and never unequal" {
     const source =
         \\item { printInt } = import "builtin";
-        \\printInt(match {
-        \\    unit == unit => 1,
-        \\    else => 2,
-        \\});
-        \\printInt(match {
-        \\    unit != unit => 3,
-        \\    else => 4,
-        \\});
+        \\item main(): unit = {
+        \\    printInt(match {
+        \\        unit == unit => 1,
+        \\        else => 2,
+        \\    });
+        \\    printInt(match {
+        \\        unit != unit => 3,
+        \\        else => 4,
+        \\    });
+        \\};
     ;
 
     var result = try e2e.runSource("unit_equality.mt", source);
@@ -45,7 +51,9 @@ test "unit values compare equal and never unequal" {
 test "unit comparison evaluates both operands" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val same = printInt(1) == printInt(2);
+        \\item main(): unit = {
+        \\    val same = printInt(1) == printInt(2);
+        \\};
     ;
 
     var result = try e2e.runSource("unit_equality_side_effects.mt", source);
@@ -58,11 +66,13 @@ test "compares a structure with an anonymous structure literal" {
     const source =
         \\item { printInt } = import "builtin";
         \\item Point = structure { x: int; };
-        \\val point = Point { x = 1 };
-        \\printInt(match {
-        \\    point == .{ x = 1 } => 1,
-        \\    else => 2,
-        \\});
+        \\item main(): unit = {
+        \\    val point = Point { x = 1 };
+        \\    printInt(match {
+        \\        point == .{ x = 1 } => 1,
+        \\        else => 2,
+        \\    });
+        \\};
     ;
 
     var result = try e2e.runSource("structure_equality_anonymous_literal.mt", source);
@@ -78,8 +88,10 @@ test "and skips the right operand when the left operand is false" {
         \\    printInt(1);
         \\    true
         \\};
-        \\val both = false and check();
-        \\printInt(2);
+        \\item main(): unit = {
+        \\    val both = false and check();
+        \\    printInt(2);
+        \\};
     ;
 
     var result = try e2e.runSource("and_short_circuit.mt", source);
@@ -95,8 +107,10 @@ test "or skips the right operand when the left operand is true" {
         \\    printInt(1);
         \\    true
         \\};
-        \\val either = true or check();
-        \\printInt(2);
+        \\item main(): unit = {
+        \\    val either = true or check();
+        \\    printInt(2);
+        \\};
     ;
 
     var result = try e2e.runSource("or_short_circuit.mt", source);
@@ -108,9 +122,11 @@ test "or skips the right operand when the left operand is true" {
 test "and guards an array index with a bounds check" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val numbers = [1, 2];
-        \\val index = 5;
-        \\printInt(if index < numbers.length and numbers[index] == 1 { 1 } else { 2 });
+        \\item main(): unit = {
+        \\    val numbers = [1, 2];
+        \\    val index = 5;
+        \\    printInt(if index < numbers.length and numbers[index] == 1 { 1 } else { 2 });
+        \\};
     ;
 
     var result = try e2e.runSource("and_guards_index.mt", source);
@@ -122,8 +138,10 @@ test "and guards an array index with a bounds check" {
 test "evaluates an or nested in the right operand of an and" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val left = true;
-        \\printInt(if left and (false or left) { 1 } else { 2 });
+        \\item main(): unit = {
+        \\    val left = true;
+        \\    printInt(if left and (false or left) { 1 } else { 2 });
+        \\};
     ;
 
     var result = try e2e.runSource("nested_and_or.mt", source);
@@ -138,8 +156,10 @@ pub const Matcha = struct {
             test "divides integers toward zero" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\printInt(7 / 2);
-                    \\printInt(-7 / 2);
+                    \\item main(): unit = {
+                    \\    printInt(7 / 2);
+                    \\    printInt(-7 / 2);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("integer_division.mt", source);
@@ -151,30 +171,34 @@ pub const Matcha = struct {
             test "reports a division by zero with its location" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\val divisor = 0;
-                    \\printInt(10 / divisor);
+                    \\item main(): unit = {
+                    \\    val divisor = 0;
+                    \\    printInt(10 / divisor);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("division_by_zero.mt", source);
                 defer result.deinit();
 
                 try e2e.expectRuntimeError(&result, "runtime error: division by zero\n  --> ");
-                try e2e.expectContains(result.stderr, "/division_by_zero.mt:3:13\n");
+                try e2e.expectContains(result.stderr, "/division_by_zero.mt:4:17\n");
             }
 
             test "reports an overflowing division with its location" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\val dividend = -9223372036854775807 - 1;
-                    \\val divisor = -1;
-                    \\printInt(dividend / divisor);
+                    \\item main(): unit = {
+                    \\    val dividend = -9223372036854775807 - 1;
+                    \\    val divisor = -1;
+                    \\    printInt(dividend / divisor);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("division_overflow.mt", source);
                 defer result.deinit();
 
                 try e2e.expectRuntimeError(&result, "runtime error: integer overflow in division\n  --> ");
-                try e2e.expectContains(result.stderr, "/division_overflow.mt:4:19\n");
+                try e2e.expectContains(result.stderr, "/division_overflow.mt:5:23\n");
             }
         };
 
@@ -182,9 +206,11 @@ pub const Matcha = struct {
             test "keeps the sign of the dividend" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\printInt(7 % 3);
-                    \\printInt(-7 % 3);
-                    \\printInt(7 % -3);
+                    \\item main(): unit = {
+                    \\    printInt(7 % 3);
+                    \\    printInt(-7 % 3);
+                    \\    printInt(7 % -3);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("integer_remainder.mt", source);
@@ -196,23 +222,27 @@ pub const Matcha = struct {
             test "reports a remainder by zero with its location" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\val divisor = 0;
-                    \\printInt(10 % divisor);
+                    \\item main(): unit = {
+                    \\    val divisor = 0;
+                    \\    printInt(10 % divisor);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("remainder_by_zero.mt", source);
                 defer result.deinit();
 
                 try e2e.expectRuntimeError(&result, "runtime error: division by zero\n  --> ");
-                try e2e.expectContains(result.stderr, "/remainder_by_zero.mt:3:13\n");
+                try e2e.expectContains(result.stderr, "/remainder_by_zero.mt:4:17\n");
             }
 
             test "returns zero for the smallest integer and a divisor of negative one" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\val dividend = -9223372036854775807 - 1;
-                    \\val divisor = -1;
-                    \\printInt(dividend % divisor);
+                    \\item main(): unit = {
+                    \\    val dividend = -9223372036854775807 - 1;
+                    \\    val divisor = -1;
+                    \\    printInt(dividend % divisor);
+                    \\};
                 ;
 
                 var result = try e2e.runSource("remainder_of_smallest_integer.mt", source);
