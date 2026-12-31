@@ -55,6 +55,7 @@ pub const TokenKind = union(enum) {
     real_literal: f64,
     boolean_literal: bool,
     string_literal: []const u8,
+    byte_literal: u8,
     //
     end_of_file,
 };
