@@ -7,7 +7,6 @@ const CompileError = diagnostics.CompileError;
 const lowered_program_module = @import("lowered_program.zig");
 const FunctionControlFlowGraphBuilder = @import("function_control_flow_graph_builder.zig").FunctionControlFlowGraphBuilder;
 
-/// Turns the functions of an analyzed program into control flow graphs.
 pub const ProgramLowerer = struct {
     arena: std.mem.Allocator,
     function_control_flow_graph_builder: *FunctionControlFlowGraphBuilder,

@@ -5,7 +5,6 @@ const FunctionWriter = @import("function_writer.zig").FunctionWriter;
 const type_layouts_module = @import("type_layouts.zig");
 const TypeLayouts = type_layouts_module.TypeLayouts;
 
-/// Renders one LLVM function for each aggregate type that the program compares. It compares the contents of two values.
 pub const EqualityFunctionRenderer = struct {
     arena: std.mem.Allocator,
     type_layouts: *TypeLayouts,
@@ -21,7 +20,6 @@ pub const EqualityFunctionRenderer = struct {
         };
     }
 
-    /// Compares two values in memory and returns the name of an `i1` value.
     pub fn writeComparison(
         self: *@This(),
         writer: *FunctionWriter,
@@ -46,7 +44,6 @@ pub const EqualityFunctionRenderer = struct {
         }
     }
 
-    /// Renders all requested functions, and those that they need themselves.
     pub fn renderRequestedFunctions(self: *@This(), output: *std.ArrayList(u8)) !void {
         while (self.pending_type_ids.pop()) |type_id| {
             try output.append(self.arena, '\n');

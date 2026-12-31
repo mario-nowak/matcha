@@ -21,7 +21,6 @@ const runtime_declarations = std.fmt.comptimePrint(
     runtime_symbols.runtime_panic_division_overflow_function_name,
 });
 
-/// Renders a lowered program as textual LLVM IR.
 pub const LlvmIrRenderer = struct {
     arena: std.mem.Allocator,
     target_triple: []const u8,
@@ -55,7 +54,7 @@ pub const LlvmIrRenderer = struct {
             try functions.append(self.arena, '\n');
             try functions.appendSlice(self.arena, try self.function_renderer.renderFunction(lowered_program, function));
         }
-        // The functions above request the equality functions and the types that they use.
+        // These have to come last, because rendering the other functions requests them.
         try self.equality_function_renderer.renderRequestedFunctions(&functions);
 
         return std.fmt.allocPrint(self.arena, "target triple = \"{s}\"\n\n{s}\n{s}{s}\n{s}", .{

@@ -34,20 +34,16 @@ const Callee = struct {
     receiver: ?*const ast.Node,
 };
 
-/// Builds the control flow graph of one function, or of the top-level statements.
-///
-/// Code after a `return`, `leave` or `continue` goes into a new block that nothing jumps to. `finish` drops every block
-/// that cannot be reached, so the methods in between never have to ask whether the current code can run.
+// Code after a `return`, `leave` or `continue` goes into a block that nothing jumps to, and `createReachableGraph` drops it.
+// So no method in between has to ask whether the current code can run.
 pub const FunctionControlFlowGraphBuilder = struct {
     arena: std.mem.Allocator,
     diagnostic_store: *diagnostics.DiagnosticStore,
-    // The function that is being built.
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
     locals: std.ArrayList(Local),
     local_id_by_symbol_id: std.AutoHashMap(symbols.SymbolId, LocalId),
     blocks: std.ArrayList(UnfinishedBlock),
-    /// The order in which the blocks were filled. It follows the source, unlike the order in which they were reserved.
-    started_block_ids: std.ArrayList(BlockId),
+    block_ids_in_source_order: std.ArrayList(BlockId),
     loop_context: ?LoopContext,
 
     pub fn init(arena: std.mem.Allocator, diagnostic_store: *diagnostics.DiagnosticStore) @This() {
@@ -58,7 +54,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
             .locals = .empty,
             .local_id_by_symbol_id = std.AutoHashMap(symbols.SymbolId, LocalId).init(arena),
             .blocks = .empty,
-            .started_block_ids = .empty,
+            .block_ids_in_source_order = .empty,
             .loop_context = null,
         };
     }
@@ -69,13 +65,13 @@ pub const FunctionControlFlowGraphBuilder = struct {
         statements: []const ast.Node,
     ) CompileError!FunctionControlFlowGraph {
         self.resetState(analyzed_program);
-        self.startBlock(try self.reserveBlock());
+        try self.startBlock(try self.reserveBlock());
         for (statements) |*statement| {
             try self.buildStatement(statement);
         }
         self.terminateBlock(.{ .@"return" = .{ .constant = .unit } });
 
-        return self.finish();
+        return self.createReachableGraph();
     }
 
     pub fn buildFunction(
@@ -92,11 +88,11 @@ pub const FunctionControlFlowGraphBuilder = struct {
             try self.local_id_by_symbol_id.put(parameter_symbol_id, local_id);
         }
 
-        self.startBlock(try self.reserveBlock());
+        try self.startBlock(try self.reserveBlock());
         const result = try self.buildExpression(function_definition.body_expression);
         self.terminateBlock(.{ .@"return" = result });
 
-        return self.finish();
+        return self.createReachableGraph();
     }
 
     fn resetState(self: *@This(), analyzed_program: *const semantic_analysis.AnalyzedProgram) void {
@@ -104,11 +100,9 @@ pub const FunctionControlFlowGraphBuilder = struct {
         self.locals = .empty;
         self.local_id_by_symbol_id.clearRetainingCapacity();
         self.blocks = .empty;
-        self.started_block_ids = .empty;
+        self.block_ids_in_source_order = .empty;
         self.loop_context = null;
     }
-
-    // # Statements
 
     fn buildStatement(self: *@This(), node: *const ast.Node) CompileError!void {
         switch (node.kind) {
@@ -116,7 +110,6 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 const value = try self.buildExpression(binding_declaration.value);
                 try self.declareBinding(node, self.getSymbolId(node.id), value);
             },
-            // Functions in items have their own graphs.
             .item_definition => {},
             .return_statement => |return_statement| {
                 const value: Operand = if (return_statement.value) |value_node|
@@ -133,11 +126,11 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 const condition = try self.buildExpression(if_statement.condition);
                 self.terminateBlock(.{ .branch = .{ .condition = condition, .then_block = then_block, .else_block = end_block } });
 
-                self.startBlock(then_block);
+                try self.startBlock(then_block);
                 _ = try self.buildExpression(if_statement.then_branch);
                 self.terminateBlock(.{ .jump = end_block });
 
-                self.startBlock(end_block);
+                try self.startBlock(end_block);
             },
             .loop => |loop| try self.buildLoop(null, null, loop.body_block),
             .@"while" => |while_statement| try self.buildLoop(while_statement.condition, while_statement.update, while_statement.body_block),
@@ -162,8 +155,8 @@ pub const FunctionControlFlowGraphBuilder = struct {
             .assign => value,
             .compound => |operator| block: {
                 const type_id = self.getNodeTypeId(assignment_statement.target);
-                const current_value = try self.evaluate(node, type_id, .{ .copy = place });
-                break :block try self.evaluate(node, type_id, .{ .binary = .{
+                const current_value = try self.evaluateIntoTemporary(node, type_id, .{ .copy = place });
+                break :block try self.evaluateIntoTemporary(node, type_id, .{ .binary = .{
                     .operation = getBinaryOperation(operator),
                     .left = current_value,
                     .right = value,
@@ -184,24 +177,24 @@ pub const FunctionControlFlowGraphBuilder = struct {
         const leave_block = try self.reserveBlock();
         self.terminateBlock(.{ .jump = first_block });
 
-        self.startBlock(first_block);
+        try self.startBlock(first_block);
         if (optional_condition) |condition_node| {
             const body_block = try self.reserveBlock();
             const condition = try self.buildExpression(condition_node);
             self.terminateBlock(.{ .branch = .{ .condition = condition, .then_block = body_block, .else_block = leave_block } });
-            self.startBlock(body_block);
+            try self.startBlock(body_block);
         }
 
         try self.buildLoopBody(body_block_node, .{ .continue_block = continue_block, .leave_block = leave_block });
         self.terminateBlock(.{ .jump = continue_block });
 
         if (optional_update) |update| {
-            self.startBlock(continue_block);
+            try self.startBlock(continue_block);
             try self.buildStatement(update);
             self.terminateBlock(.{ .jump = first_block });
         }
 
-        self.startBlock(leave_block);
+        try self.startBlock(leave_block);
     }
 
     fn buildForIn(self: *@This(), node: *const ast.Node, for_in: *const ast.ForIn) CompileError!void {
@@ -221,25 +214,25 @@ pub const FunctionControlFlowGraphBuilder = struct {
         try self.store(node, .{ .local_id = index_local_id }, .{ .constant = .{ .integer = 0 } });
         self.terminateBlock(.{ .jump = condition_block });
 
-        self.startBlock(condition_block);
-        const has_item = try self.evaluate(node, boolean_type_id, .{ .binary = .{
+        try self.startBlock(condition_block);
+        const has_item = try self.evaluateIntoTemporary(node, boolean_type_id, .{ .binary = .{
             .operation = .less_than,
             .left = .{ .local = index_local_id },
             .right = .{ .constant = .{ .integer = @intCast(array_type.length) } },
         } });
         self.terminateBlock(.{ .branch = .{ .condition = has_item, .then_block = body_block, .else_block = leave_block } });
 
-        self.startBlock(body_block);
-        const item = try self.evaluate(node, array_type.element_type_id, .{ .copy = .{
+        try self.startBlock(body_block);
+        const item = try self.evaluateIntoTemporary(node, array_type.element_type_id, .{ .copy = .{
             .local_id = array_local_id,
-            .projections = try self.arena.dupe(Projection, &.{.{ .array_element = .{ .local = index_local_id } }}),
+            .projections = try self.arena.dupe(Projection, &.{.{ .element_index = .{ .local = index_local_id } }}),
         } });
         try self.declareBinding(node, self.getSymbolId(node.id), item);
         try self.buildLoopBody(for_in.body_block, .{ .continue_block = continue_block, .leave_block = leave_block });
         self.terminateBlock(.{ .jump = continue_block });
 
-        self.startBlock(continue_block);
-        const next_index = try self.evaluate(node, integer_type_id, .{ .binary = .{
+        try self.startBlock(continue_block);
+        const next_index = try self.evaluateIntoTemporary(node, integer_type_id, .{ .binary = .{
             .operation = .add,
             .left = .{ .local = index_local_id },
             .right = .{ .constant = .{ .integer = 1 } },
@@ -247,7 +240,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         try self.store(node, .{ .local_id = index_local_id }, next_index);
         self.terminateBlock(.{ .jump = condition_block });
 
-        self.startBlock(leave_block);
+        try self.startBlock(leave_block);
     }
 
     fn buildLoopBody(self: *@This(), body_block_node: *const ast.Node, loop_context: LoopContext) CompileError!void {
@@ -264,8 +257,6 @@ pub const FunctionControlFlowGraphBuilder = struct {
         try self.store(node, .{ .local_id = local_id }, value);
     }
 
-    // # Expressions
-
     fn buildExpression(self: *@This(), node: *const ast.Node) CompileError!Operand {
         const type_id = self.getNodeTypeId(node);
         try self.rejectString(type_id, node.primaryToken());
@@ -276,7 +267,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
             .unit_literal => return .{ .constant = .unit },
             .identifier, .index_expression => {
                 const place = try self.buildPlace(node);
-                return self.evaluate(node, type_id, .{ .copy = place });
+                return self.evaluateIntoTemporary(node, type_id, .{ .copy = place });
             },
             .member_expression, .implicit_member_expression => return self.buildMember(node),
             .block => |block| {
@@ -294,7 +285,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 else => {
                     const left = try self.buildExpression(binary_expression.left);
                     const right = try self.buildExpression(binary_expression.right);
-                    return self.evaluate(node, type_id, .{ .binary = .{
+                    return self.evaluateIntoTemporary(node, type_id, .{ .binary = .{
                         .operation = getBinaryOperation(binary_expression.operator),
                         .left = left,
                         .right = right,
@@ -303,7 +294,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
             },
             .unary_expression => |unary_expression| {
                 const operand = try self.buildExpression(unary_expression.operand);
-                return self.evaluate(node, type_id, .{ .unary = .{ .operator = unary_expression.operator, .operand = operand } });
+                return self.evaluateIntoTemporary(node, type_id, .{ .unary = .{ .operator = unary_expression.operator, .operand = operand } });
             },
             .qualified_structure_literal => |structure_literal| return self.buildStructure(node, structure_literal.fields),
             .structure_literal => |structure_literal| return self.buildStructure(node, structure_literal.fields),
@@ -312,9 +303,8 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 for (array_literal.elements, elements) |*element_node, *element| {
                     element.* = try self.buildExpression(element_node);
                 }
-                return self.evaluate(node, type_id, .{ .array = .{ .elements = elements } });
+                return self.evaluateIntoTemporary(node, type_id, .{ .array = .{ .elements = elements } });
             },
-            // `rejectString` has already reported it.
             .string_literal => unreachable,
             .binding_declaration,
             .item_definition,
@@ -339,23 +329,22 @@ pub const FunctionControlFlowGraphBuilder = struct {
         switch (self.analyzed_program.member_access_by_node_id.get(node.id).?) {
             .structure_instance_field_access => {
                 const place = try self.buildPlace(node);
-                return self.evaluate(node, type_id, .{ .copy = place });
+                return self.evaluateIntoTemporary(node, type_id, .{ .copy = place });
             },
-            .union_type_base_case_access => |union_case| return self.evaluate(node, type_id, .{ .union_case = .{
+            .union_type_base_case_access => |union_case| return self.evaluateIntoTemporary(node, type_id, .{ .union_case = .{
                 .case_index = union_case.case_index,
                 .payload = .{ .constant = .unit },
             } }),
             .array_instance_field_access => |array_field| switch (array_field) {
                 .length => {
                     const base = node.kind.member_expression.base;
-                    // The base still runs, because it can be a call.
+                    // The base can be a call with side effects.
                     _ = try self.buildPlace(base);
                     const array_type = self.analyzed_program.type_store.getType(self.getNodeTypeId(base)).array;
                     return .{ .constant = .{ .integer = @intCast(array_type.length) } };
                 },
             },
             .string_instance_field_access => return self.rejectStringAt(node.primaryToken()),
-            // The type checker only accepts functions as callees, and `resolveCallee` handles those.
             .instance_method_access,
             .type_function_access,
             .array_instance_method_access,
@@ -370,7 +359,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         switch (self.analyzed_program.type_store.getType(self.getNodeTypeId(call_expression.callee))) {
             .union_constructor => |union_constructor| {
                 const payload = try self.buildExpression(&call_expression.arguments[0]);
-                return self.evaluate(node, type_id, .{ .union_case = .{
+                return self.evaluateIntoTemporary(node, type_id, .{ .union_case = .{
                     .case_index = union_constructor.case_index,
                     .payload = payload,
                 } });
@@ -384,7 +373,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 for (call_expression.arguments) |*argument| {
                     try arguments.append(self.arena, try self.buildExpression(argument));
                 }
-                return self.evaluate(node, type_id, .{ .call = .{
+                return self.evaluateIntoTemporary(node, type_id, .{ .call = .{
                     .function_symbol_id = callee.function_symbol_id,
                     .arguments = try arguments.toOwnedSlice(self.arena),
                 } });
@@ -414,14 +403,13 @@ pub const FunctionControlFlowGraphBuilder = struct {
     fn buildStructure(self: *@This(), node: *const ast.Node, field_initializers: []const ast.StructureFieldInitializer) CompileError!Operand {
         const type_id = self.getNodeTypeId(node);
         const structure_type = self.analyzed_program.type_store.getType(type_id).structure;
-        const field_values = try self.arena.alloc(Operand, structure_type.fields.len);
-        // The values are computed in the order of the source, but they are listed in the order of the type.
+        const field_value_by_field_index = try self.arena.alloc(Operand, structure_type.fields.len);
         for (field_initializers) |field_initializer| {
             const field_index = structure_type.getFieldIndex(field_initializer.name.kind.identifier).?;
-            field_values[field_index] = try self.buildExpression(field_initializer.value);
+            field_value_by_field_index[field_index] = try self.buildExpression(field_initializer.value);
         }
 
-        return self.evaluate(node, type_id, .{ .structure = .{ .field_values = field_values } });
+        return self.evaluateIntoTemporary(node, type_id, .{ .structure = .{ .field_value_by_field_index = field_value_by_field_index } });
     }
 
     fn buildShortCircuit(self: *@This(), node: *const ast.Node, binary_expression: *const ast.BinaryExpression) CompileError!Operand {
@@ -437,12 +425,12 @@ pub const FunctionControlFlowGraphBuilder = struct {
             else => unreachable,
         } });
 
-        self.startBlock(right_block);
+        try self.startBlock(right_block);
         const right = try self.buildExpression(binary_expression.right);
         try self.store(node, .{ .local_id = result_local_id }, right);
         self.terminateBlock(.{ .jump = end_block });
 
-        self.startBlock(end_block);
+        try self.startBlock(end_block);
         return .{ .local = result_local_id };
     }
 
@@ -451,61 +439,61 @@ pub const FunctionControlFlowGraphBuilder = struct {
         const else_block = try self.reserveBlock();
         const end_block = try self.reserveBlock();
         const condition = try self.buildExpression(if_expression.condition);
-        const result_local_id = try self.addBranchResult(node);
+        const result_local_id = try self.addBranchResultUnlessUnit(node);
         self.terminateBlock(.{ .branch = .{ .condition = condition, .then_block = then_block, .else_block = else_block } });
 
-        self.startBlock(then_block);
-        try self.buildArm(node, if_expression.then_block, result_local_id, end_block);
-        self.startBlock(else_block);
-        try self.buildArm(node, if_expression.else_block, result_local_id, end_block);
+        try self.startBlock(then_block);
+        try self.buildArmAndJumpToEnd(node, if_expression.then_block, result_local_id, end_block);
+        try self.startBlock(else_block);
+        try self.buildArmAndJumpToEnd(node, if_expression.else_block, result_local_id, end_block);
 
-        self.startBlock(end_block);
+        try self.startBlock(end_block);
         return getBranchResult(result_local_id);
     }
 
     fn buildMatch(self: *@This(), node: *const ast.Node, match_expression: *const ast.MatchExpression) CompileError!Operand {
         const subject_type_id = self.getNodeTypeId(match_expression.subject);
         const subject = try self.buildExpression(match_expression.subject);
-        const result_local_id = try self.addBranchResult(node);
+        const result_local_id = try self.addBranchResultUnlessUnit(node);
         const end_block = try self.reserveBlock();
 
         const is_union = self.analyzed_program.type_store.getType(subject_type_id) == .@"union";
-        // For a union, the arms compare the position of its case.
-        const compared_value: Operand = if (is_union)
-            try self.evaluate(node, self.analyzed_program.type_store.integer_type_id, .{
-                .union_case_index = .{ .local_id = try self.getOperandLocalId(subject, subject_type_id) },
+        const subject_or_case_index: Operand = if (is_union)
+            try self.evaluateIntoTemporary(node, self.analyzed_program.type_store.integer_type_id, .{
+                .active_union_case_index_of = .{ .local_id = try self.getOperandLocalId(subject, subject_type_id) },
             })
         else
             subject;
 
         for (match_expression.arms, 0..) |*arm, arm_index| {
-            // A match without `else` covers every value, so its last arm needs no test.
-            if (match_expression.else_arm_expression == null and arm_index + 1 == match_expression.arms.len) {
+            const is_last_arm = arm_index + 1 == match_expression.arms.len;
+            const is_certain_to_match = is_last_arm and match_expression.else_arm_expression == null;
+            if (is_certain_to_match) {
                 try self.bindPayload(node, &arm.pattern, subject, subject_type_id);
-                try self.buildArm(node, arm.body_expression, result_local_id, end_block);
+                try self.buildArmAndJumpToEnd(node, arm.body_expression, result_local_id, end_block);
                 break;
             }
 
             const arm_block = try self.reserveBlock();
             const next_block = try self.reserveBlock();
-            const is_match = try self.evaluate(node, self.analyzed_program.type_store.boolean_type_id, .{ .binary = .{
+            const is_match = try self.evaluateIntoTemporary(node, self.analyzed_program.type_store.boolean_type_id, .{ .binary = .{
                 .operation = .equal,
-                .left = compared_value,
+                .left = subject_or_case_index,
                 .right = .{ .constant = self.getPatternConstant(&arm.pattern) },
             } });
             self.terminateBlock(.{ .branch = .{ .condition = is_match, .then_block = arm_block, .else_block = next_block } });
 
-            self.startBlock(arm_block);
+            try self.startBlock(arm_block);
             try self.bindPayload(node, &arm.pattern, subject, subject_type_id);
-            try self.buildArm(node, arm.body_expression, result_local_id, end_block);
-            self.startBlock(next_block);
+            try self.buildArmAndJumpToEnd(node, arm.body_expression, result_local_id, end_block);
+            try self.startBlock(next_block);
         }
 
         if (match_expression.else_arm_expression) |else_arm_expression| {
-            try self.buildArm(node, else_arm_expression, result_local_id, end_block);
+            try self.buildArmAndJumpToEnd(node, else_arm_expression, result_local_id, end_block);
         }
 
-        self.startBlock(end_block);
+        try self.startBlock(end_block);
         return getBranchResult(result_local_id);
     }
 
@@ -514,7 +502,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         node: *const ast.Node,
         match_expression: *const ast.SubjectlessMatchExpression,
     ) CompileError!Operand {
-        const result_local_id = try self.addBranchResult(node);
+        const result_local_id = try self.addBranchResultUnlessUnit(node);
         const end_block = try self.reserveBlock();
 
         for (match_expression.arms) |arm| {
@@ -523,19 +511,17 @@ pub const FunctionControlFlowGraphBuilder = struct {
             const condition = try self.buildExpression(arm.condition);
             self.terminateBlock(.{ .branch = .{ .condition = condition, .then_block = arm_block, .else_block = next_block } });
 
-            self.startBlock(arm_block);
-            try self.buildArm(node, arm.body_expression, result_local_id, end_block);
-            self.startBlock(next_block);
+            try self.startBlock(arm_block);
+            try self.buildArmAndJumpToEnd(node, arm.body_expression, result_local_id, end_block);
+            try self.startBlock(next_block);
         }
-        // The type checker requires an `else` arm here.
-        try self.buildArm(node, match_expression.else_arm_expression.?, result_local_id, end_block);
+        try self.buildArmAndJumpToEnd(node, match_expression.else_arm_expression.?, result_local_id, end_block);
 
-        self.startBlock(end_block);
+        try self.startBlock(end_block);
         return getBranchResult(result_local_id);
     }
 
-    /// Fills the current block with one arm of an `if` or `match`, and continues at the end block.
-    fn buildArm(
+    fn buildArmAndJumpToEnd(
         self: *@This(),
         node: *const ast.Node,
         arm_body: *const ast.Node,
@@ -565,10 +551,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
         const payload_type_id = self.analyzed_program.type_id_by_symbol_id.get(symbol_id).?;
         try self.rejectString(payload_type_id, payload_binding.name_token);
 
-        const payload = try self.evaluate(node, payload_type_id, .{ .copy = .{
+        const payload = try self.evaluateIntoTemporary(node, payload_type_id, .{ .copy = .{
             .local_id = try self.getOperandLocalId(subject, subject_type_id),
             .projections = try self.arena.dupe(Projection, &.{
-                .{ .union_payload = self.analyzed_program.union_case_index_by_pattern_id.get(pattern.id).? },
+                .{ .payload_case_index = self.analyzed_program.union_case_index_by_pattern_id.get(pattern.id).? },
             }),
         } });
         try self.declareBinding(node, symbol_id, payload);
@@ -579,13 +565,11 @@ pub const FunctionControlFlowGraphBuilder = struct {
             .integer_literal => |integer_literal| .{ .integer = integer_literal.value() },
             .boolean_literal => |token| .{ .boolean = token.kind.boolean_literal },
             .case => .{ .integer = self.analyzed_program.union_case_index_by_pattern_id.get(pattern.id).? },
-            // The subject is a string too, and `rejectString` has already reported it.
             .string_literal => unreachable,
         };
     }
 
-    /// The temporary that all arms of an `if` or `match` fill. An expression of type `unit` needs none.
-    fn addBranchResult(self: *@This(), node: *const ast.Node) CompileError!?LocalId {
+    fn addBranchResultUnlessUnit(self: *@This(), node: *const ast.Node) CompileError!?LocalId {
         const type_id = self.getNodeTypeId(node);
         if (type_id == self.analyzed_program.type_store.unit_type_id) return null;
         return try self.addLocal(.{ .temporary = type_id });
@@ -595,16 +579,13 @@ pub const FunctionControlFlowGraphBuilder = struct {
         return if (result_local_id) |local_id| .{ .local = local_id } else .{ .constant = .unit };
     }
 
-    // # Places
-
-    /// Finds the memory that an expression names. The value of any other expression goes into a temporary first.
     fn buildPlace(self: *@This(), node: *const ast.Node) CompileError!Place {
         switch (node.kind) {
             .identifier => return .{ .local_id = self.local_id_by_symbol_id.get(self.getSymbolId(node.id)).? },
             .member_expression => |member_expression| switch (self.analyzed_program.member_access_by_node_id.get(node.id).?) {
                 .structure_instance_field_access => |field_access| {
                     const base = try self.buildPlace(member_expression.base);
-                    return self.projectPlace(base, .{ .field = field_access.field_index });
+                    return self.projectPlace(base, .{ .field_index = field_access.field_index });
                 },
                 else => {},
             },
@@ -613,7 +594,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 const index = try self.buildExpression(index_expression.index);
                 const array_type = self.analyzed_program.type_store.getType(self.getNodeTypeId(index_expression.base)).array;
                 try self.appendInstruction(node, .{ .check_index = .{ .index = index, .length = array_type.length } });
-                return self.projectPlace(base, .{ .array_element = index });
+                return self.projectPlace(base, .{ .element_index = index });
             },
             else => {},
         }
@@ -628,21 +609,17 @@ pub const FunctionControlFlowGraphBuilder = struct {
         };
     }
 
-    /// The local that holds a structure, union or array. There are no constants of these types, so a constant only
-    /// appears after code that never finishes, such as `{ return 1; }.x`. No block that runs reads the new temporary.
     fn getOperandLocalId(self: *@This(), operand: Operand, type_id: typing.TypeId) CompileError!LocalId {
         return switch (operand) {
             .local => |local_id| local_id,
+            // Only code that never finishes gets here, such as `{ return 1; }.x`.
             .constant => self.addLocal(.{ .temporary = type_id }),
         };
     }
 
-    // # Instructions and blocks
-
-    /// Computes a value into a new temporary.
-    fn evaluate(self: *@This(), node: *const ast.Node, type_id: typing.TypeId, value: Value) CompileError!Operand {
+    fn evaluateIntoTemporary(self: *@This(), node: *const ast.Node, type_id: typing.TypeId, value: Value) CompileError!Operand {
         const local_id = try self.addLocal(.{ .temporary = type_id });
-        try self.appendInstruction(node, .{ .evaluate = .{ .into = local_id, .value = value } });
+        try self.appendInstruction(node, .{ .evaluate = .{ .into_temporary = local_id, .value = value } });
         return .{ .local = local_id };
     }
 
@@ -660,21 +637,18 @@ pub const FunctionControlFlowGraphBuilder = struct {
         return local_id;
     }
 
-    /// Makes a block that other blocks can already jump to, before its own code is built.
     fn reserveBlock(self: *@This()) CompileError!BlockId {
         const block_id: BlockId = @fromBackingInt(@intCast(self.blocks.items.len));
         try self.blocks.append(self.arena, .{ .instructions = .empty, .terminator = null });
-        // `startBlock` can then never fail.
-        try self.started_block_ids.ensureTotalCapacity(self.arena, self.blocks.items.len);
         return block_id;
     }
 
-    fn startBlock(self: *@This(), block_id: BlockId) void {
-        self.started_block_ids.appendAssumeCapacity(block_id);
+    fn startBlock(self: *@This(), block_id: BlockId) CompileError!void {
+        try self.block_ids_in_source_order.append(self.arena, block_id);
     }
 
     fn startUnreachableBlock(self: *@This()) CompileError!void {
-        self.startBlock(try self.reserveBlock());
+        try self.startBlock(try self.reserveBlock());
     }
 
     fn terminateBlock(self: *@This(), terminator: Terminator) void {
@@ -684,35 +658,34 @@ pub const FunctionControlFlowGraphBuilder = struct {
     }
 
     fn getCurrentBlock(self: *@This()) *UnfinishedBlock {
-        return &self.blocks.items[@backingInt(self.started_block_ids.getLast())];
+        return &self.blocks.items[@backingInt(self.block_ids_in_source_order.getLast())];
     }
 
-    /// Drops the blocks that no path reaches and numbers the others in the order of the source.
-    fn finish(self: *@This()) CompileError!FunctionControlFlowGraph {
+    fn createReachableGraph(self: *@This()) CompileError!FunctionControlFlowGraph {
         const is_reachable = try self.arena.alloc(bool, self.blocks.items.len);
         @memset(is_reachable, false);
         try self.markReachableBlocks(is_reachable);
 
-        const finished_block_ids = try self.arena.alloc(BlockId, self.blocks.items.len);
-        var finished_block_count: u32 = 0;
-        for (self.started_block_ids.items) |block_id| {
+        const new_block_id_by_old_index = try self.arena.alloc(BlockId, self.blocks.items.len);
+        var reachable_block_count: u32 = 0;
+        for (self.block_ids_in_source_order.items) |block_id| {
             if (!is_reachable[@backingInt(block_id)]) continue;
-            finished_block_ids[@backingInt(block_id)] = @fromBackingInt(@intCast(finished_block_count));
-            finished_block_count += 1;
+            new_block_id_by_old_index[@backingInt(block_id)] = @fromBackingInt(@intCast(reachable_block_count));
+            reachable_block_count += 1;
         }
 
-        var finished_blocks = try std.ArrayList(Block).initCapacity(self.arena, finished_block_count);
-        for (self.started_block_ids.items) |block_id| {
+        var reachable_blocks = try std.ArrayList(Block).initCapacity(self.arena, reachable_block_count);
+        for (self.block_ids_in_source_order.items) |block_id| {
             if (!is_reachable[@backingInt(block_id)]) continue;
             const block = &self.blocks.items[@backingInt(block_id)];
-            finished_blocks.appendAssumeCapacity(.{
+            reachable_blocks.appendAssumeCapacity(.{
                 .instructions = try block.instructions.toOwnedSlice(self.arena),
                 .terminator = switch (block.terminator.?) {
-                    .jump => |target| .{ .jump = finished_block_ids[@backingInt(target)] },
+                    .jump => |target| .{ .jump = new_block_id_by_old_index[@backingInt(target)] },
                     .branch => |branch| .{ .branch = .{
                         .condition = branch.condition,
-                        .then_block = finished_block_ids[@backingInt(branch.then_block)],
-                        .else_block = finished_block_ids[@backingInt(branch.else_block)],
+                        .then_block = new_block_id_by_old_index[@backingInt(branch.then_block)],
+                        .else_block = new_block_id_by_old_index[@backingInt(branch.else_block)],
                     } },
                     .@"return" => |value| .{ .@"return" = value },
                 },
@@ -721,13 +694,13 @@ pub const FunctionControlFlowGraphBuilder = struct {
 
         return .{
             .locals = try self.locals.toOwnedSlice(self.arena),
-            .blocks = finished_blocks.items,
+            .blocks = reachable_blocks.items,
         };
     }
 
     fn markReachableBlocks(self: *@This(), is_reachable: []bool) CompileError!void {
         var pending_block_ids = std.ArrayList(BlockId).empty;
-        try pending_block_ids.append(self.arena, self.started_block_ids.items[0]);
+        try pending_block_ids.append(self.arena, self.block_ids_in_source_order.items[0]);
         while (pending_block_ids.pop()) |block_id| {
             if (is_reachable[@backingInt(block_id)]) continue;
             is_reachable[@backingInt(block_id)] = true;
@@ -738,8 +711,6 @@ pub const FunctionControlFlowGraphBuilder = struct {
             }
         }
     }
-
-    // # Lookups
 
     fn getNodeTypeId(self: *const @This(), node: *const ast.Node) typing.TypeId {
         return self.analyzed_program.type_id_by_node_id.get(node.id).?;
@@ -782,7 +753,6 @@ fn getBinaryOperation(operator: ast.BinaryOperator) lowered_program_module.Binar
         .less_than_or_equal => .less_than_or_equal,
         .greater_than => .greater_than,
         .greater_than_or_equal => .greater_than_or_equal,
-        // These become branches.
         .@"and", .@"or" => unreachable,
     };
 }

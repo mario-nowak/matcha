@@ -14,14 +14,12 @@ const TypeLayouts = type_layouts_module.TypeLayouts;
 const FunctionControlFlowGraph = program_lowering.FunctionControlFlowGraph;
 const LoweredProgram = program_lowering.LoweredProgram;
 
-/// Renders a control flow graph as an LLVM function. Each local gets its own stack memory, and LLVM moves it into registers.
 pub const FunctionRenderer = struct {
     arena: std.mem.Allocator,
     type_layouts: *TypeLayouts,
     function_signatures: *const FunctionSignatures,
     source_path_renderer: *const SourcePathRenderer,
     equality_function_renderer: *EqualityFunctionRenderer,
-    // The function that is being rendered.
     lowered_program: *const LoweredProgram,
     control_flow_graph: *const FunctionControlFlowGraph,
     writer: FunctionWriter,
@@ -167,9 +165,9 @@ pub const FunctionRenderer = struct {
     fn renderInstruction(self: *@This(), instruction: *const program_lowering.Instruction) !void {
         switch (instruction.kind) {
             .evaluate => |evaluate| {
-                const type_id = self.lowered_program.getLocalTypeId(self.control_flow_graph, evaluate.into);
-                const address = self.local_addresses[@backingInt(evaluate.into)];
-                try self.renderValue(instruction.source_node, type_id, address, evaluate.value);
+                const type_id = self.lowered_program.getLocalTypeId(self.control_flow_graph, evaluate.into_temporary);
+                const address = self.local_addresses[@backingInt(evaluate.into_temporary)];
+                try self.renderValueInto(instruction.source_node, type_id, address, evaluate.value);
             },
             .store => |store| {
                 const type_id = self.getPlaceTypeId(store.place);
@@ -189,8 +187,7 @@ pub const FunctionRenderer = struct {
         }
     }
 
-    /// Computes a value and writes it to the address.
-    fn renderValue(self: *@This(), source_node: *const ast.Node, type_id: typing.TypeId, address: []const u8, value: program_lowering.Value) !void {
+    fn renderValueInto(self: *@This(), source_node: *const ast.Node, type_id: typing.TypeId, address: []const u8, value: program_lowering.Value) !void {
         switch (value) {
             .copy => |place| try self.renderCopy(type_id, address, try self.renderPlaceAddress(place)),
             .unary => |unary| {
@@ -208,19 +205,19 @@ pub const FunctionRenderer = struct {
                 };
                 try self.renderScalarStore(type_id, address, result);
             },
-            .structure => |structure| for (structure.field_values, 0..) |field_value, field_index| {
-                const projection = program_lowering.Projection{ .field = @intCast(field_index) };
+            .structure => |structure| for (structure.field_value_by_field_index, 0..) |field_value, field_index| {
+                const projection = program_lowering.Projection{ .field_index = @intCast(field_index) };
                 try self.renderPartStore(type_id, address, projection, field_value);
             },
             .array => |array| for (array.elements, 0..) |element, element_index| {
-                const projection = program_lowering.Projection{ .array_element = .{ .constant = .{ .integer = @intCast(element_index) } } };
+                const projection = program_lowering.Projection{ .element_index = .{ .constant = .{ .integer = @intCast(element_index) } } };
                 try self.renderPartStore(type_id, address, projection, element);
             },
             .union_case => |union_case| {
                 try self.writer.writeLine("store i64 {d}, ptr {s}", .{ union_case.case_index, address });
-                try self.renderPartStore(type_id, address, .{ .union_payload = union_case.case_index }, union_case.payload);
+                try self.renderPartStore(type_id, address, .{ .payload_case_index = union_case.case_index }, union_case.payload);
             },
-            .union_case_index => |place| {
+            .active_union_case_index_of => |place| {
                 const union_address = try self.renderPlaceAddress(place);
                 try self.renderScalarStore(type_id, address, try self.writer.writeValue("load i64, ptr {s}", .{union_address}));
             },
@@ -283,8 +280,8 @@ pub const FunctionRenderer = struct {
             .aggregate => self.equality_function_renderer.writeComparison(
                 &self.writer,
                 type_id,
-                self.getOperandAddress(left),
-                self.getOperandAddress(right),
+                self.getAggregateAddress(left),
+                self.getAggregateAddress(right),
             ),
         };
     }
@@ -312,7 +309,7 @@ pub const FunctionRenderer = struct {
                     try self.renderScalarOperand(argument),
                 });
             } else {
-                try argument_list.print(self.arena, "ptr {s}", .{self.getOperandAddress(argument)});
+                try argument_list.print(self.arena, "ptr {s}", .{self.getAggregateAddress(argument)});
             }
         }
 
@@ -326,7 +323,6 @@ pub const FunctionRenderer = struct {
         }
     }
 
-    /// Continues in a new LLVM block when the condition is false.
     fn renderPanicWhen(
         self: *@This(),
         condition: []const u8,
@@ -342,7 +338,7 @@ pub const FunctionRenderer = struct {
         try self.writer.writeLabel(panic_label);
         try self.writer.writeLine("call void @{s}({s}, i64 {d}, i64 {d}{s})", .{
             panic_function_name,
-            try self.source_path_renderer.renderArguments(token.module_id),
+            try self.source_path_renderer.renderPointerAndLength(token.module_id),
             token.line,
             token.column,
             extra_arguments,
@@ -350,8 +346,6 @@ pub const FunctionRenderer = struct {
         try self.writer.writeLine("unreachable", .{});
         try self.writer.writeLabel(continue_label);
     }
-
-    // # Memory
 
     fn renderPlaceAddress(self: *@This(), place: program_lowering.Place) ![]const u8 {
         var type_id = self.lowered_program.getLocalTypeId(self.control_flow_graph, place.local_id);
@@ -366,9 +360,9 @@ pub const FunctionRenderer = struct {
     fn renderProjection(self: *@This(), type_id: typing.TypeId, address: []const u8, projection: program_lowering.Projection) ![]const u8 {
         const llvm_type = try self.type_layouts.getLlvmType(type_id);
         return switch (projection) {
-            .field => |field_index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, field_index }),
-            .union_payload => self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, type_layouts_module.union_payload_field }),
-            .array_element => |index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i64 0, i64 {s}", .{ llvm_type, address, try self.renderScalarOperand(index) }),
+            .field_index => |field_index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, field_index }),
+            .payload_case_index => self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, type_layouts_module.union_payload_field }),
+            .element_index => |index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i64 0, i64 {s}", .{ llvm_type, address, try self.renderScalarOperand(index) }),
         };
     }
 
@@ -382,7 +376,7 @@ pub const FunctionRenderer = struct {
         switch (self.type_layouts.getValueClass(type_id)) {
             .empty => {},
             .scalar => try self.renderScalarStore(type_id, address, try self.renderScalarOperand(value)),
-            .aggregate => try self.renderCopy(type_id, address, self.getOperandAddress(value)),
+            .aggregate => try self.renderCopy(type_id, address, self.getAggregateAddress(value)),
         }
     }
 
@@ -396,7 +390,7 @@ pub const FunctionRenderer = struct {
             .aggregate => try self.writer.writeLine("call void @llvm.memcpy.p0.p0.i64(ptr {s}, ptr {s}, i64 {d}, i1 false)", .{
                 target_address,
                 source_address,
-                self.type_layouts.getSize(type_id),
+                self.type_layouts.getSizeInBytes(type_id),
             }),
         }
     }
@@ -419,8 +413,7 @@ pub const FunctionRenderer = struct {
         };
     }
 
-    /// Only a local can hold an aggregate, because there are no constants of these types.
-    fn getOperandAddress(self: *const @This(), operand: program_lowering.Operand) []const u8 {
+    fn getAggregateAddress(self: *const @This(), operand: program_lowering.Operand) []const u8 {
         return self.local_addresses[@backingInt(operand.local)];
     }
 

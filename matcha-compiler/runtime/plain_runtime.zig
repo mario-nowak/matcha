@@ -1,5 +1,3 @@
-//! The part of the runtime that needs no garbage collector. Programs built with `--next` link only this part.
-
 const std = @import("std");
 const runtime_symbols = @import("runtime_symbols");
 
@@ -39,8 +37,7 @@ fn printInt(value: i64) callconv(.c) void {
     writeStdout(formatted);
 }
 
-/// Writes ` --> path:line:column` on its own line, like the location of a compile error. The path has no length limit,
-/// so it is written directly instead of through a fixed buffer.
+// The path has no length limit, so it is written directly instead of through a fixed buffer.
 pub fn writeSourceLocation(path_pointer: [*]const u8, path_length: usize, line: usize, column: usize) void {
     var buffer: [64]u8 = undefined;
     writeTo(stderr_file_descriptor, "\n  --> ");

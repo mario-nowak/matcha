@@ -9,12 +9,10 @@ const Operand = lowered_program_module.Operand;
 const Place = lowered_program_module.Place;
 const LoweredProgram = lowered_program_module.LoweredProgram;
 
-/// Writes a lowered program as text, for tests and debugging.
 pub const LoweredProgramPrinter = struct {
     arena: std.mem.Allocator,
     lowered_program: *const LoweredProgram,
     output: std.ArrayList(u8),
-    /// The type that a function belongs to, for names such as `Point.origin`.
     owner_name_by_function_symbol_id: std.AutoHashMap(symbols.SymbolId, []const u8),
 
     pub fn init(arena: std.mem.Allocator, lowered_program: *const LoweredProgram) !@This() {
@@ -67,7 +65,7 @@ pub const LoweredProgramPrinter = struct {
     }
 
     fn printControlFlowGraph(self: *@This(), control_flow_graph: *const FunctionControlFlowGraph) !void {
-        const local_names = try self.createLocalNames(control_flow_graph);
+        const local_names = try self.createUniqueLocalNames(control_flow_graph);
         for (control_flow_graph.locals, local_names) |local, name| {
             switch (local) {
                 .binding => |symbol_id| {
@@ -107,8 +105,7 @@ pub const LoweredProgramPrinter = struct {
         }
     }
 
-    /// Temporaries are numbered on their own. A name that appears again in an inner scope gets a number too.
-    fn createLocalNames(self: *@This(), control_flow_graph: *const FunctionControlFlowGraph) ![]const []const u8 {
+    fn createUniqueLocalNames(self: *@This(), control_flow_graph: *const FunctionControlFlowGraph) ![]const []const u8 {
         const local_names = try self.arena.alloc([]const u8, control_flow_graph.locals.len);
         var temporary_count: u32 = 0;
         var count_by_name = std.StringHashMap(u32).init(self.arena);
@@ -137,8 +134,8 @@ pub const LoweredProgramPrinter = struct {
     ) !void {
         switch (instruction.kind) {
             .evaluate => |evaluate| {
-                try self.write("{s} = ", .{local_names[@backingInt(evaluate.into)]});
-                try self.printValue(control_flow_graph, local_names, evaluate.into, evaluate.value);
+                try self.write("{s} = ", .{local_names[@backingInt(evaluate.into_temporary)]});
+                try self.printValue(control_flow_graph, local_names, evaluate.into_temporary, evaluate.value);
             },
             .store => |store| {
                 try self.write("store ", .{});
@@ -178,7 +175,7 @@ pub const LoweredProgramPrinter = struct {
             },
             .structure => |structure| {
                 try self.printType(self.lowered_program.getLocalTypeId(control_flow_graph, into));
-                try self.printOperands(local_names, "(", structure.field_values, ")");
+                try self.printOperands(local_names, "(", structure.field_value_by_field_index, ")");
             },
             .array => |array| try self.printOperands(local_names, "[", array.elements, "]"),
             .union_case => |union_case| {
@@ -187,7 +184,7 @@ pub const LoweredProgramPrinter = struct {
                 try self.write(".{s}", .{self.getUnionCaseName(union_type_id, union_case.case_index)});
                 try self.printOperands(local_names, "(", &.{union_case.payload}, ")");
             },
-            .union_case_index => |place| {
+            .active_union_case_index_of => |place| {
                 try self.write("union_case_index ", .{});
                 try self.printPlace(control_flow_graph, local_names, place);
             },
@@ -204,12 +201,12 @@ pub const LoweredProgramPrinter = struct {
         var type_id = self.lowered_program.getLocalTypeId(control_flow_graph, place.local_id);
         for (place.projections) |projection| {
             switch (projection) {
-                .field => |field_index| {
+                .field_index => |field_index| {
                     const structure_type = self.lowered_program.analyzed_program.type_store.getType(type_id).structure;
                     try self.write(".{s}", .{structure_type.fields[field_index].name});
                 },
-                .union_payload => |case_index| try self.write(".{s}", .{self.getUnionCaseName(type_id, case_index)}),
-                .array_element => |index| {
+                .payload_case_index => |case_index| try self.write(".{s}", .{self.getUnionCaseName(type_id, case_index)}),
+                .element_index => |index| {
                     try self.write("[", .{});
                     try self.printOperand(local_names, index);
                     try self.write("]", .{});

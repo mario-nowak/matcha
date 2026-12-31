@@ -6,13 +6,9 @@ const typing = @import("typing");
 
 const ModuleNameLowerer = llvm_codegen.lowering.ModuleNameLowerer;
 
-/// How the LLVM IR handles the values of a type.
 pub const ValueClass = enum {
-    /// `unit` has only one value, so there is nothing to compute, copy or pass.
     empty,
-    /// Fits into an LLVM register. Functions take and return it directly.
     scalar,
-    /// Stays in memory. Functions take a pointer to it, and write their result through a pointer.
     aggregate,
 };
 
@@ -21,11 +17,9 @@ const Layout = struct {
     alignment: u64,
 };
 
-/// The case index comes first, so it can be read without knowing the case.
 pub const union_case_index_field: u32 = 0;
 pub const union_payload_field: u32 = 1;
 
-/// Describes how values of Matcha types lie in memory, and collects the LLVM definitions of the types in use.
 pub const TypeLayouts = struct {
     arena: std.mem.Allocator,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
@@ -52,7 +46,6 @@ pub const TypeLayouts = struct {
             .unit => .empty,
             .boolean, .integer => .scalar,
             .structure, .@"union", .array => .aggregate,
-            // A lowered program contains no values of these types.
             .string, .function, .union_constructor => unreachable,
         };
     }
@@ -91,8 +84,7 @@ pub const TypeLayouts = struct {
         return llvm_type;
     }
 
-    /// The size in bytes, as LLVM computes it for the type from `getLlvmType`.
-    pub fn getSize(self: *const @This(), type_id: typing.TypeId) u64 {
+    pub fn getSizeInBytes(self: *const @This(), type_id: typing.TypeId) u64 {
         return self.getLayout(type_id).size;
     }
 

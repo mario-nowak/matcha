@@ -1,6 +1,5 @@
 const std = @import("std");
 
-/// Collects the lines of one LLVM function.
 pub const FunctionWriter = struct {
     arena: std.mem.Allocator,
     stack_allocations: std.ArrayList(u8),
@@ -22,7 +21,6 @@ pub const FunctionWriter = struct {
         try self.lines.print(self.arena, "    " ++ format ++ "\n", arguments);
     }
 
-    /// Writes an instruction that computes a value, and returns the name of the value.
     pub fn writeValue(self: *@This(), comptime format: []const u8, arguments: anytype) ![]const u8 {
         const name = try std.fmt.allocPrint(self.arena, "%value.{d}", .{self.value_count});
         self.value_count += 1;
@@ -41,7 +39,7 @@ pub const FunctionWriter = struct {
         return label;
     }
 
-    /// Stack memory belongs into the entry block. Anywhere else, a loop allocates it again in each round.
+    // Outside the entry block, a loop would allocate the stack memory again in each round.
     pub fn writeStackAllocation(self: *@This(), address: []const u8, llvm_type: []const u8) !void {
         try self.stack_allocations.print(self.arena, "    {s} = alloca {s}\n", .{ address, llvm_type });
     }

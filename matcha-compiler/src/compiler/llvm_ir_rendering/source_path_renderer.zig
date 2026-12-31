@@ -1,7 +1,6 @@
 const std = @import("std");
 const sources = @import("sources");
 
-/// Renders the paths of the source files as LLVM constants. Runtime panics print them.
 pub const SourcePathRenderer = struct {
     arena: std.mem.Allocator,
     source_registry: *const sources.SourceRegistry,
@@ -29,8 +28,7 @@ pub const SourcePathRenderer = struct {
         return constants.items;
     }
 
-    /// The pointer and length that the panic functions of the runtime take for a source path.
-    pub fn renderArguments(self: *const @This(), module_id: sources.ModuleId) ![]const u8 {
+    pub fn renderPointerAndLength(self: *const @This(), module_id: sources.ModuleId) ![]const u8 {
         return std.fmt.allocPrint(self.arena, "ptr @matcha.source_path.{d}, i64 {d}", .{
             module_id,
             self.source_registry.get(module_id).path.len,

@@ -169,7 +169,6 @@ pub const NodeTypeAnalyzer = struct {
         }
     }
 
-    /// A value sits inline in the value that contains it, so a type that contains itself has an infinite size.
     fn rejectTypesThatContainThemselves(self: *@This()) CompileError!void {
         const containment_states = try self.arena.alloc(TypeContainmentState, self.type_store.count());
         @memset(containment_states, .unvisited);
@@ -183,7 +182,7 @@ pub const NodeTypeAnalyzer = struct {
         type_id: typing.TypeId,
         containment_states: []TypeContainmentState,
     ) CompileError!void {
-        // Arrays have no name to report, so the check looks through them and only marks structures and unions.
+        // An array type has no name that the error could show.
         switch (self.type_store.getType(type_id)) {
             .array => |array_type| return self.rejectTypeThatContainsItself(array_type.element_type_id, containment_states),
             else => {},
@@ -688,7 +687,7 @@ pub const NodeTypeAnalyzer = struct {
         }
     }
 
-    /// A structure or an array contains its fields or elements, so a write to a part changes the binding at the root.
+    // Values are stored inline, so a write to a field or element changes the binding that contains it.
     fn requireWritableRoot(self: *@This(), place_node: *const ast.Node) CompileError!void {
         switch (place_node.kind) {
             .identifier => |identifier| {

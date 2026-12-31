@@ -8,7 +8,6 @@ const typing = @import("typing");
 const TypeLayouts = @import("type_layouts.zig").TypeLayouts;
 const ModuleNameLowerer = llvm_codegen.lowering.ModuleNameLowerer;
 
-/// Knows how Matcha functions are named in LLVM IR and what they return.
 pub const FunctionSignatures = struct {
     arena: std.mem.Allocator,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
