@@ -49,6 +49,7 @@ pub const TokenKind = union(enum) {
     percent,
     comma,
     dot,
+    dot_dot,
     //
     identifier: []const u8,
     int_literal: u64,

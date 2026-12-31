@@ -109,6 +109,71 @@ pub const strings = struct {
         }
     };
 
+    pub const parts = struct {
+        test "splits a text into words" {
+            const source =
+                \\item { printInt, printString } = import "builtin";
+                \\item findSpace(text: []u8, start: i64): i64 = {
+                \\    var position = start;
+                \\    while position < text.length and text[position] != ' ' {
+                \\        position += 1;
+                \\    }
+                \\    position
+                \\};
+                \\item main(): unit = {
+                \\    val text = "GET /grüße HTTP";
+                \\    var start = 0;
+                \\    while start < text.length {
+                \\        val end = findSpace(text, start);
+                \\        printString(text[start..end]);
+                \\        start = end + 1;
+                \\    }
+                \\    if text[..3] == "GET" { printInt(1); }
+                \\    printString(text[text.length - 4..]);
+                \\    printString(text[4..][..2]);
+                \\    printInt(text[3..3].length);
+                \\    printInt(text[text.length..].length);
+                \\    if text[..] == text { printInt(2); }
+                \\};
+            ;
+
+            var result = try e2e.runSource("split_words.mt", source);
+            defer result.deinit();
+
+            try e2e.expectSuccessOutput(&result, "GET\n/grüße\nHTTP\n1\nHTTP\n/g\n0\n0\n2\n");
+        }
+
+        test "reports a range that does not fit" {
+            inline for (.{
+                .{ "1", "4", "range 1..4 is out of bounds for length 3" },
+                .{ "4", "4", "range 4..4 is out of bounds for length 3" },
+                .{ "-1", "2", "range -1..2 is out of bounds for length 3" },
+                .{ "0", "-1", "range 0..-1 is out of bounds for length 3" },
+                .{ "3", "1", "the start of range 3..1 is after its end" },
+            }) |case| {
+                const source = "item cut(text: []u8, start: i64, end: i64): []u8 = text[start..end];\n" ++
+                    "item main(): unit = { val part = cut(\"abc\", " ++ case[0] ++ ", " ++ case[1] ++ "); };\n";
+
+                var result = try e2e.runSource("range_out_of_bounds.mt", source);
+                defer result.deinit();
+
+                try e2e.expectRuntimeError(&result, "runtime error: range out of bounds\n  --> ");
+                try e2e.expectContains(result.stderr, "/range_out_of_bounds.mt:1:56\n  " ++ case[2]);
+            }
+        }
+
+        test "reports a range outside of brackets" {
+            inline for (.{ "2..5", "..5", "\"abc\"[(0..1)]", "\"abc\"[0..1..2]" }) |expression| {
+                const source = "item main(): unit = { val range = " ++ expression ++ "; };\n";
+
+                var result = try e2e.runSource("range_outside_of_brackets.mt", source);
+                defer result.deinit();
+
+                try e2e.expectCompileDiagnostic(&result, "a range is only allowed in brackets, such as 'text[2..5]'");
+            }
+        }
+    };
+
     pub const equality = struct {
         test "compares the contents, also inside of a structure" {
             const source =

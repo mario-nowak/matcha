@@ -38,6 +38,7 @@ pub const NodeKind = union(enum) {
     structure_literal: StructureLiteral,
     array_literal: ArrayLiteral,
     index_expression: IndexExpression,
+    slice_expression: SliceExpression,
 };
 
 pub const Node = struct {
@@ -94,6 +95,7 @@ pub const Node = struct {
             .structure_literal => |structure_literal| structure_literal.dot_token,
             .array_literal => |array_literal| array_literal.left_bracket,
             .index_expression => |index_expression| index_expression.left_bracket,
+            .slice_expression => |slice_expression| slice_expression.left_bracket,
         };
     }
 };
@@ -388,6 +390,14 @@ pub const StructureFieldInitializer = struct {
 pub const ArrayLiteral = struct {
     left_bracket: lexing.Token,
     elements: []Node,
+    right_bracket: lexing.Token,
+};
+
+pub const SliceExpression = struct {
+    base: *Node,
+    left_bracket: lexing.Token,
+    start: ?*Node,
+    end: ?*Node,
     right_bracket: lexing.Token,
 };
 

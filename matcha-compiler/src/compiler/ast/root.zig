@@ -48,6 +48,7 @@ pub const QualifiedStructureLiteral = @import("node.zig").QualifiedStructureLite
 pub const StructureLiteral = @import("node.zig").StructureLiteral;
 pub const StructureFieldInitializer = @import("node.zig").StructureFieldInitializer;
 pub const ArrayLiteral = @import("node.zig").ArrayLiteral;
+pub const SliceExpression = @import("node.zig").SliceExpression;
 pub const IndexExpression = @import("node.zig").IndexExpression;
 pub const Module = @import("program.zig").Module;
 pub const Program = @import("program.zig").Program;

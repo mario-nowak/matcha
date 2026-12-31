@@ -271,6 +271,7 @@ pub const Lexer = struct {
                 '!' => if (next_character == '=') .not_equal else null,
                 '<' => if (next_character == '=') .less_than_or_equal else null,
                 '>' => if (next_character == '=') .greater_than_or_equal else null,
+                '.' => if (next_character == '.') .dot_dot else null,
                 else => null,
             };
 

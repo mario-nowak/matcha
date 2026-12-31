@@ -184,6 +184,34 @@ pub const ProgramLowerer = struct {
                 );
             }
 
+            test "uses the length as the end of a range without an end" {
+                const source =
+                    \\item rest(text: []u8, start: i64): []u8 = text[start..];
+                    \\item main(): unit = unit;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramLowererFixture(&arena, source);
+
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
+
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
+                    \\function rest(text: []u8, start: i64): []u8
+                    \\block0:
+                    \\  t0 = copy text
+                    \\  t1 = slice_length t0
+                    \\  t2 = copy start
+                    \\  check_range t2..t1, t1
+                    \\  t3 = part t0[t2..t1]
+                    \\  return t3
+                    \\
+                    \\function main(): unit
+                    \\block0:
+                    \\  return unit
+                    \\
+                );
+            }
+
             test "gives a union case without a payload the payload unit" {
                 const source =
                     \\item Answer = union { None, Some: i64 };

@@ -99,6 +99,11 @@ pub const InstructionKind = union(enum) {
         index: Operand,
         length: Operand,
     },
+    check_range: struct {
+        start: Operand,
+        end: Operand,
+        length: Operand,
+    },
 };
 
 pub const Value = union(enum) {
@@ -125,6 +130,11 @@ pub const Value = union(enum) {
     },
     active_union_case_index_of: Place,
     slice_length_of: Place,
+    slice_part: struct {
+        slice: Place,
+        start: Operand,
+        end: Operand,
+    },
     call: struct {
         function_symbol_id: symbols.SymbolId,
         arguments: []const Operand,

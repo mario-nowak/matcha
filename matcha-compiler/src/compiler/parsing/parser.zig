@@ -32,6 +32,7 @@ pub const Parser = struct {
     const ParseState = struct {
         current_binding_power: f64 = 0.0,
         allow_structure_literal: bool = true,
+        can_start_range: bool = false,
     };
 
     const OperatorInfo = struct {
@@ -892,7 +893,7 @@ pub const Parser = struct {
         while (true) {
             switch ((try self.lexer.peek()).kind) {
                 .dot => target = try self.parseMemberExpression(target),
-                .left_bracket => target = try self.parseIndexExpression(target),
+                .left_bracket => target = try self.parseBracketExpression(target),
                 else => break,
             }
         }
@@ -1225,9 +1226,11 @@ pub const Parser = struct {
             }
 
             if (next_token.kind == .left_bracket) {
-                left_hand_side = try self.parseIndexExpression(left_hand_side);
+                left_hand_side = try self.parseBracketExpression(left_hand_side);
                 continue;
             }
+
+            if (next_token.kind == .dot_dot and !state.can_start_range) try self.rejectRange(next_token);
 
             const operator = getInfixOperatorInfo(next_token.kind) orelse {
                 // In case we reach the end of the file, there is nothing more to parse so our current
@@ -1245,6 +1248,7 @@ pub const Parser = struct {
                 right_hand_side.* = try self.parseExpression(.{
                     .current_binding_power = operator.right_binding_power,
                     .allow_structure_literal = state.allow_structure_literal,
+                    .can_start_range = state.can_start_range,
                 });
 
                 const left_hand_side_pointer = try self.arena.create(ast.Node);
@@ -1329,6 +1333,7 @@ pub const Parser = struct {
             .byte_literal => self.createNode(.{ .byte_literal = token }),
             .identifier => try self.parseIdentifierExpression(token, state),
             .dot => try self.parseDotExpression(token, state),
+            .dot_dot => try self.rejectRange(token),
             .@"if" => try self.parseIfExpression(token),
             .match => try self.parseMatchExpression(token),
             .left_bracket => try self.parseArrayLiteral(token),
@@ -1411,6 +1416,7 @@ pub const Parser = struct {
         operand.* = try self.parseExpression(.{
             .current_binding_power = prefix_binding_power,
             .allow_structure_literal = state.allow_structure_literal,
+            .can_start_range = state.can_start_range,
         });
 
         return self.createNode(.{
@@ -1583,32 +1589,56 @@ pub const Parser = struct {
         });
     }
 
-    fn parseIndexExpression(self: *@This(), left_hand_side: ast.Node) CompileError!ast.Node {
+    fn parseBracketExpression(self: *@This(), left_hand_side: ast.Node) CompileError!ast.Node {
         const left_bracket_token = try self.lexer.next();
         if (left_bracket_token.kind != .left_bracket) {
             unreachable;
         }
 
-        const index = try self.arena.create(ast.Node);
-        index.* = try self.parseExpression(.{ .current_binding_power = 0 });
-
-        const right_bracket_token = try self.lexer.next();
-        if (right_bracket_token.kind != .right_bracket) {
-            try self.diagnostic_store.emitErrorFromToken(right_bracket_token, "expected ']' after index expression");
-            return error.DiagnosticsEmitted;
-        }
-
         const base = try self.arena.create(ast.Node);
         base.* = left_hand_side;
 
-        return self.createNode(.{
-            .index_expression = .{
-                .base = base,
-                .left_bracket = left_bracket_token,
-                .index = index,
-                .right_bracket = right_bracket_token,
-            },
-        });
+        const index_or_start: ?*ast.Node = if ((try self.lexer.peek()).kind == .dot_dot) null else try self.parseBracketOperand(.start);
+        if (index_or_start) |index| {
+            if ((try self.lexer.peek()).kind != .dot_dot) {
+                return self.createNode(.{ .index_expression = .{
+                    .base = base,
+                    .left_bracket = left_bracket_token,
+                    .index = index,
+                    .right_bracket = try self.expectRightBracket("expected ']' after index expression"),
+                } });
+            }
+        }
+
+        _ = try self.lexer.next();
+        const end: ?*ast.Node = if ((try self.lexer.peek()).kind == .right_bracket) null else try self.parseBracketOperand(.end);
+        return self.createNode(.{ .slice_expression = .{
+            .base = base,
+            .left_bracket = left_bracket_token,
+            .start = index_or_start,
+            .end = end,
+            .right_bracket = try self.expectRightBracket("expected ']' after range"),
+        } });
+    }
+
+    fn parseBracketOperand(self: *@This(), position: enum { start, end }) CompileError!*ast.Node {
+        const operand = try self.arena.create(ast.Node);
+        operand.* = try self.parseExpression(.{ .current_binding_power = 0, .can_start_range = position == .start });
+        return operand;
+    }
+
+    fn expectRightBracket(self: *@This(), message: []const u8) CompileError!lexing.Token {
+        const token = try self.lexer.next();
+        if (token.kind != .right_bracket) {
+            try self.diagnostic_store.emitErrorFromToken(token, message);
+            return error.DiagnosticsEmitted;
+        }
+        return token;
+    }
+
+    fn rejectRange(self: *@This(), range_token: lexing.Token) CompileError!noreturn {
+        try self.diagnostic_store.emitErrorFromToken(range_token, "a range is only allowed in brackets, such as 'text[2..5]'");
+        return error.DiagnosticsEmitted;
     }
 
     fn parseMemberExpression(self: *@This(), left_hand_side: ast.Node) CompileError!ast.Node {

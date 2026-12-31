@@ -291,6 +291,11 @@ pub const NameResolver = struct {
             .structure_literal => |structure_literal| try self.resolveStructureLiteralNode(structure_literal, environment),
             .array_literal => |array_literal| try self.resolveArrayLiteralNode(array_literal, environment),
             .index_expression => |index_expression| try self.resolveIndexExpressionNode(index_expression, environment),
+            .slice_expression => |slice_expression| {
+                try self.resolveNode(slice_expression.base, environment);
+                if (slice_expression.start) |start| try self.resolveNode(start, environment);
+                if (slice_expression.end) |end| try self.resolveNode(end, environment);
+            },
             .implicit_member_expression,
             .integer_literal,
             .boolean_literal,

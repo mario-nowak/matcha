@@ -15,6 +15,7 @@ const runtime_declarations = std.fmt.comptimePrint(
     \\declare void @{s}(i64)
     \\declare void @{s}(ptr)
     \\declare void @{s}(ptr, i64, i64, i64, i64, i1 zeroext, i64)
+    \\declare void @{s}(ptr, i64, i64, i64, i64, i1 zeroext, i64, i1 zeroext, i64)
     \\declare void @{s}(ptr, i64, i64, i64)
     \\declare void @{s}(ptr, i64, i64, i64)
     \\
@@ -22,6 +23,7 @@ const runtime_declarations = std.fmt.comptimePrint(
     runtime_symbols.builtin_print_int_function_name,
     runtime_symbols.builtin_print_string_function_name,
     runtime_symbols.runtime_panic_index_out_of_bounds_function_name,
+    runtime_symbols.runtime_panic_range_out_of_bounds_function_name,
     runtime_symbols.runtime_panic_division_by_zero_function_name,
     runtime_symbols.runtime_panic_integer_overflow_function_name,
 }) ++ overflow_intrinsic_declarations;
