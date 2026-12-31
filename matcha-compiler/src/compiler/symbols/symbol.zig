@@ -92,6 +92,7 @@ pub const ResolvedUnionCase = struct {
 pub const FunctionImplementationKind = union(enum) {
     user_defined,
     builtin_print_int,
+    builtin_print_string,
 };
 
 pub const BindingMutability = enum {
@@ -103,6 +104,11 @@ pub const ResolvedTypeReference = union(enum) {
     builtin: BuiltinType,
     symbol: SymbolId,
     array: ResolvedArrayTypeReference,
+    slice: ResolvedSliceTypeReference,
+};
+
+pub const ResolvedSliceTypeReference = struct {
+    element_type_reference: *const ResolvedTypeReference,
 };
 
 pub const ResolvedArrayTypeReference = struct {

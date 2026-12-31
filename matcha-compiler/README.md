@@ -5,7 +5,7 @@
 It is still early in development, but it already reads `.mt` source files, parses and analyzes them, emits LLVM IR, and links that IR together with the Matcha runtime into a native executable. The final native link step is performed through `clang`.
 
 > [!IMPORTANT]
-> The compiler on `main` is being rebuilt without a garbage collector. Until then, it has no strings, no growable arrays and no input or output except `printInt`. For the complete language, use [release 0.4.0](https://github.com/mario-nowak/matcha/releases/tag/matcha-compiler-v0.4.0) and the examples in its tag.
+> The compiler on `main` is being rebuilt without a garbage collector. Until then, it has string literals but no operations that build new strings, no growable arrays, and no input or output except `printInt` and `printString`. For the complete language, use [release 0.4.0](https://github.com/mario-nowak/matcha/releases/tag/matcha-compiler-v0.4.0) and the examples in its tag.
 
 > [!WARNING]
 > This compiler is still experimental. Matcha is currently best understood as a fast-moving `v0.4.0` hobby language project rather than a stable platform.
@@ -31,13 +31,14 @@ The current compiler supports:
 - the integer types `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64`, where an overflow stops the program
 - `boolean`, `unit`, and `never`
 - fixed arrays such as `[4]i64`, with indexing and `length`
+- string literals as read-only slices of bytes, `[]u8`, with indexing, `length`, and `for`
 - structures with fields, methods, and type functions
 - tagged unions with payloads, methods, and type functions
 - structures, unions, and arrays as plain values: an assignment copies them, and `==` compares their contents
 - `if`, `while`, `for`, `loop`, and `match`, including exhaustive pattern matching on unions
 - short-circuiting `and` and `or`
 - modules
-- the built-in `printInt`
+- the built-in `printInt` and `printString`
 
 For the most accurate view of what works today, use the examples in [`examples/`](./examples) and the tests in [`tests/e2e/`](./tests/e2e).
 

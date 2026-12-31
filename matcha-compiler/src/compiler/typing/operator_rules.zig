@@ -43,7 +43,7 @@ pub fn getBinaryOperatorRules(type_store: *const TypeStore, operand_type_id: Typ
             .@"and" = null,
             .@"or" = null,
         }),
-        .structure, .array => BinaryOperatorRules.init(.{
+        .structure, .array, .slice => BinaryOperatorRules.init(.{
             .add = null,
             .equal = .{ .argument_type_id = operand_type_id, .return_type_id = type_store.boolean_type_id },
             .not_equal = .{ .argument_type_id = operand_type_id, .return_type_id = type_store.boolean_type_id },
@@ -102,6 +102,7 @@ pub fn getUnaryOperatorRules(type_store: *const TypeStore, operand_type_id: Type
         .structure,
         .function,
         .array,
+        .slice,
         .@"union",
         .union_constructor,
         => null,

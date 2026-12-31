@@ -1,6 +1,8 @@
 const std = @import("std");
 const sources = @import("sources");
 
+const renderByteConstant = @import("byte_constant_renderer.zig").renderByteConstant;
+
 pub const SourcePathRenderer = struct {
     arena: std.mem.Allocator,
     source_registry: *const sources.SourceRegistry,
@@ -15,15 +17,8 @@ pub const SourcePathRenderer = struct {
     pub fn renderConstants(self: *const @This()) ![]const u8 {
         var constants = std.ArrayList(u8).empty;
         for (self.source_registry.source_files.items, 0..) |source_file, module_id| {
-            try constants.print(self.arena, "@matcha.source_path.{d} = private unnamed_addr constant [{d} x i8] c\"", .{ module_id, source_file.path.len });
-            for (source_file.path) |byte| {
-                if (std.ascii.isPrint(byte) and byte != '\\' and byte != '"') {
-                    try constants.append(self.arena, byte);
-                } else {
-                    try constants.print(self.arena, "\\{X:0>2}", .{byte});
-                }
-            }
-            try constants.appendSlice(self.arena, "\"\n");
+            const name = try std.fmt.allocPrint(self.arena, "matcha.source_path.{d}", .{module_id});
+            try renderByteConstant(&constants, self.arena, name, source_file.path);
         }
         return constants.items;
     }

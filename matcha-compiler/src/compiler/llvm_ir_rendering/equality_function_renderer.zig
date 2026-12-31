@@ -71,24 +71,20 @@ pub const EqualityFunctionRenderer = struct {
                 try writer.writeLine("ret i1 {s}", .{result});
             },
             .array => |array_type| {
-                try writer.writeStackAllocation("%index", "i64");
-                try writer.writeLine("store i64 0, ptr %index", .{});
-                try writer.writeLine("br label %condition", .{});
-                try writer.writeLabel("condition");
-                const index = try writer.writeValue("load i64, ptr %index", .{});
-                const has_element = try writer.writeValue("icmp ult i64 {s}, {d}", .{ index, array_type.length });
-                try writer.writeLine("br i1 {s}, label %compare, label %equal", .{has_element});
-                try writer.writeLabel("compare");
-                const left = try writer.writeValue("getelementptr inbounds {s}, ptr %left, i64 0, i64 {s}", .{ llvm_type, index });
-                const right = try writer.writeValue("getelementptr inbounds {s}, ptr %right, i64 0, i64 {s}", .{ llvm_type, index });
-                const is_element_equal = try self.writeComparison(&writer, array_type.element_type_id, left, right);
-                const next_index = try writer.writeValue("add i64 {s}, 1", .{index});
-                try writer.writeLine("store i64 {s}, ptr %index", .{next_index});
-                try writer.writeLine("br i1 {s}, label %condition, label %different", .{is_element_equal});
-                try writer.writeLabel("equal");
-                try writer.writeLine("ret i1 true", .{});
-                try writer.writeLabel("different");
-                try writer.writeLine("ret i1 false", .{});
+                const length = try std.fmt.allocPrint(self.arena, "{d}", .{array_type.length});
+                try self.writeElementComparison(&writer, array_type.element_type_id, length, "%left", "%right");
+            },
+            .slice => |slice_type| {
+                const left_length_address = try writer.writeValue("getelementptr inbounds {s}, ptr %left, i32 0, i32 1", .{llvm_type});
+                const right_length_address = try writer.writeValue("getelementptr inbounds {s}, ptr %right, i32 0, i32 1", .{llvm_type});
+                const left_length = try writer.writeValue("load i64, ptr {s}", .{left_length_address});
+                const right_length = try writer.writeValue("load i64, ptr {s}", .{right_length_address});
+                const is_same_length = try writer.writeValue("icmp eq i64 {s}, {s}", .{ left_length, right_length });
+                try writer.writeLine("br i1 {s}, label %same_length, label %different", .{is_same_length});
+                try writer.writeLabel("same_length");
+                const left_elements = try writer.writeValue("load ptr, ptr %left", .{});
+                const right_elements = try writer.writeValue("load ptr, ptr %right", .{});
+                try self.writeElementComparison(&writer, slice_type.element_type_id, left_length, left_elements, right_elements);
             },
             .@"union" => |union_type| {
                 const left_case_index = try writer.writeValue("load i64, ptr %left", .{});
@@ -115,5 +111,34 @@ pub const EqualityFunctionRenderer = struct {
         }
 
         return writer.render(try std.fmt.allocPrint(self.arena, "internal i1 @{s}(ptr %left, ptr %right)", .{try self.getFunctionName(type_id)}));
+    }
+
+    fn writeElementComparison(
+        self: *@This(),
+        writer: *FunctionWriter,
+        element_type_id: typing.TypeId,
+        length: []const u8,
+        left_elements: []const u8,
+        right_elements: []const u8,
+    ) !void {
+        const llvm_element_type = try self.type_layouts.getLlvmType(element_type_id);
+        try writer.writeStackAllocation("%index", "i64");
+        try writer.writeLine("store i64 0, ptr %index", .{});
+        try writer.writeLine("br label %condition", .{});
+        try writer.writeLabel("condition");
+        const index = try writer.writeValue("load i64, ptr %index", .{});
+        const has_element = try writer.writeValue("icmp ult i64 {s}, {s}", .{ index, length });
+        try writer.writeLine("br i1 {s}, label %compare, label %equal", .{has_element});
+        try writer.writeLabel("compare");
+        const left = try writer.writeValue("getelementptr inbounds {s}, ptr {s}, i64 {s}", .{ llvm_element_type, left_elements, index });
+        const right = try writer.writeValue("getelementptr inbounds {s}, ptr {s}, i64 {s}", .{ llvm_element_type, right_elements, index });
+        const is_element_equal = try self.writeComparison(writer, element_type_id, left, right);
+        const next_index = try writer.writeValue("add i64 {s}, 1", .{index});
+        try writer.writeLine("store i64 {s}, ptr %index", .{next_index});
+        try writer.writeLine("br i1 {s}, label %condition, label %different", .{is_element_equal});
+        try writer.writeLabel("equal");
+        try writer.writeLine("ret i1 true", .{});
+        try writer.writeLabel("different");
+        try writer.writeLine("ret i1 false", .{});
     }
 };

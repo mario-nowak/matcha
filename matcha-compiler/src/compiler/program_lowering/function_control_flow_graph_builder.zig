@@ -180,8 +180,8 @@ pub const FunctionControlFlowGraphBuilder = struct {
     fn buildForIn(self: *@This(), node: *const ast.Node, for_in: *const ast.ForIn) AllocationError!void {
         const index_type_id = self.analyzed_program.type_store.getIntegerTypeId(.i64);
         const boolean_type_id = self.analyzed_program.type_store.boolean_type_id;
-        const array_type_id = self.getNodeTypeId(for_in.iterable);
-        const array_type = self.analyzed_program.type_store.getType(array_type_id).array;
+        const iterable_type_id = self.getNodeTypeId(for_in.iterable);
+        const element_type_id = self.analyzed_program.type_store.getElementTypeId(iterable_type_id).?;
 
         const condition_block = try self.reserveBlock();
         const body_block = try self.reserveBlock();
@@ -189,7 +189,8 @@ pub const FunctionControlFlowGraphBuilder = struct {
         const leave_block = try self.reserveBlock();
 
         // The loop runs over its own copy, so a write to the array in the body does not change the items.
-        const array_local_id = try self.getOperandLocalId(try self.buildExpression(for_in.iterable), array_type_id);
+        const iterable_local_id = try self.getOperandLocalId(try self.buildExpression(for_in.iterable), iterable_type_id);
+        const length = try self.buildLength(node, .{ .local_id = iterable_local_id }, iterable_type_id);
         const index_local_id = try self.addLocal(.{ .temporary = index_type_id });
         try self.store(node, .{ .local_id = index_local_id }, createI64Constant(0));
         self.terminateBlock(.{ .jump = condition_block });
@@ -198,13 +199,13 @@ pub const FunctionControlFlowGraphBuilder = struct {
         const has_item = try self.evaluateIntoTemporary(node, boolean_type_id, .{ .binary = .{
             .operation = .less_than,
             .left = .{ .local = index_local_id },
-            .right = createI64Constant(array_type.length),
+            .right = length,
         } });
         self.terminateBlock(.{ .branch = .{ .condition = has_item, .then_block = body_block, .else_block = leave_block } });
 
         try self.startBlock(body_block);
-        const item = try self.evaluateIntoTemporary(node, array_type.element_type_id, .{ .copy = .{
-            .local_id = array_local_id,
+        const item = try self.evaluateIntoTemporary(node, element_type_id, .{ .copy = .{
+            .local_id = iterable_local_id,
             .projections = try self.arena.dupe(Projection, &.{.{ .element_index = .{ .local = index_local_id } }}),
         } });
         try self.declareBinding(node, self.getSymbolId(node.id), item);
@@ -285,7 +286,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 }
                 return self.evaluateIntoTemporary(node, type_id, .{ .array = .{ .elements = elements } });
             },
-            .string_literal => unreachable,
+            .string_literal => |token| return self.evaluateIntoTemporary(node, type_id, .{ .string_literal = token.kind.string_literal }),
             .binding_declaration,
             .item_definition,
             .return_statement,
@@ -315,14 +316,9 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 .case_index = union_case.case_index,
                 .payload = .{ .constant = .unit },
             } }),
-            .array_instance_field_access => |array_field| switch (array_field) {
-                .length => {
-                    const base = node.kind.member_expression.base;
-                    // The base can be a call with side effects.
-                    _ = try self.buildPlace(base);
-                    const array_type = self.analyzed_program.type_store.getType(self.getNodeTypeId(base)).array;
-                    return createI64Constant(array_type.length);
-                },
+            .length_access => {
+                const base = node.kind.member_expression.base;
+                return self.buildLength(node, try self.buildPlace(base), self.getNodeTypeId(base));
             },
             .instance_method_access,
             .type_function_access,
@@ -572,16 +568,30 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 else => {},
             },
             .index_expression => |index_expression| {
-                const base = try self.buildPlace(index_expression.base);
+                const base_type_id = self.getNodeTypeId(index_expression.base);
+                const base = switch (self.analyzed_program.type_store.getType(base_type_id)) {
+                    // The code of an index can replace the slice after the check of an earlier index, so the access needs its own copy.
+                    .slice => Place{ .local_id = try self.getOperandLocalId(try self.buildExpression(index_expression.base), base_type_id) },
+                    else => try self.buildPlace(index_expression.base),
+                };
                 const index = try self.buildExpression(index_expression.index);
-                const array_type = self.analyzed_program.type_store.getType(self.getNodeTypeId(index_expression.base)).array;
-                try self.appendInstruction(node, .{ .check_index = .{ .index = index, .length = array_type.length } });
+                const length = try self.buildLength(node, base, base_type_id);
+                try self.appendInstruction(node, .{ .check_index = .{ .index = index, .length = length } });
                 return self.projectPlace(base, .{ .element_index = index });
             },
             else => {},
         }
 
         return .{ .local_id = try self.getOperandLocalId(try self.buildExpression(node), self.getNodeTypeId(node)) };
+    }
+
+    fn buildLength(self: *@This(), node: *const ast.Node, place: Place, type_id: typing.TypeId) AllocationError!Operand {
+        const type_store = &self.analyzed_program.type_store;
+        return switch (type_store.getType(type_id)) {
+            .array => |array_type| createI64Constant(array_type.length),
+            .slice => self.evaluateIntoTemporary(node, type_store.getIntegerTypeId(.i64), .{ .slice_length_of = place }),
+            else => unreachable,
+        };
     }
 
     fn projectPlace(self: *@This(), base: Place, projection: Projection) AllocationError!Place {

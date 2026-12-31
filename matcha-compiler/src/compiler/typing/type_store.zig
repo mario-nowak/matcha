@@ -5,6 +5,7 @@ const TypeId = @import("type.zig").TypeId;
 const TypeKind = @import("type.zig").TypeKind;
 const Type = @import("type.zig").Type;
 const ArrayType = @import("type.zig").ArrayType;
+const SliceType = @import("type.zig").SliceType;
 const PreliminaryType = @import("type.zig").PreliminaryType;
 
 /// Table for storing types by their ID.
@@ -14,6 +15,7 @@ pub const TypeStore = struct {
     entries: std.AutoHashMap(TypeId, Type),
     next_type_id: TypeId,
     type_id_by_array_type: std.AutoHashMap(ArrayType, TypeId),
+    type_id_by_slice_type: std.AutoHashMap(SliceType, TypeId),
     unit_type_id: TypeId,
     boolean_type_id: TypeId,
     type_id_by_integer_type: std.EnumArray(symbols.IntegerType, TypeId),
@@ -40,6 +42,7 @@ pub const TypeStore = struct {
             .entries = std.AutoHashMap(TypeId, Type).init(arena),
             .next_type_id = 0,
             .type_id_by_array_type = std.AutoHashMap(ArrayType, TypeId).init(arena),
+            .type_id_by_slice_type = std.AutoHashMap(SliceType, TypeId).init(arena),
             .unit_type_id = undefined,
             .boolean_type_id = undefined,
             .type_id_by_integer_type = .initUndefined(),
@@ -110,6 +113,23 @@ pub const TypeStore = struct {
         const type_id = try self.addType(.{ .array = array_type });
         try self.type_id_by_array_type.put(array_type, type_id);
         return type_id;
+    }
+
+    pub fn getOrCreateSliceType(self: *@This(), slice_type: SliceType) !TypeId {
+        if (self.type_id_by_slice_type.get(slice_type)) |existing_type_id| {
+            return existing_type_id;
+        }
+
+        const type_id = try self.addType(.{ .slice = slice_type });
+        try self.type_id_by_slice_type.put(slice_type, type_id);
+        return type_id;
+    }
+
+    pub fn getElementTypeId(self: *const @This(), type_id: TypeId) ?TypeId {
+        return switch (self.getType(type_id)) {
+            inline .array, .slice => |sequence_type| sequence_type.element_type_id,
+            else => null,
+        };
     }
 
     /// Number of allocated type IDs. IDs are dense, so all IDs are smaller than this count.

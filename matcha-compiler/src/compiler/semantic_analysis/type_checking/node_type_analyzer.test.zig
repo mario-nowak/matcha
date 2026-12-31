@@ -2267,7 +2267,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.member_access_by_node_id.get(member_expression.id).?).toMatch(.{ .array_instance_field_access = .length });
+                try expect(result.member_access_by_node_id.get(member_expression.id).?).toMatch(.{ .length_access = {} });
             }
 
             test "types the length of an array as an integer" {
@@ -2930,11 +2930,57 @@ pub const NodeTypeAnalyzer = struct {
             }
         };
 
-        pub const string_literals = struct {
-            test "rejects a string literal" {
+        pub const slices = struct {
+            test "gives a string literal the type of a slice of bytes" {
+                const source =
+                    \\item name(): []u8 = "Matcha";
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const literal = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                const type_id = result.type_id_by_node_id.get(literal.id).?;
+                try expect(result.type_store.getType(type_id)).toMatch(.{ .slice = .{ .element_type_id = result.type_store.getIntegerTypeId(.u8) } });
+            }
+
+            test "accepts the length, an element and a loop over a slice" {
+                const source =
+                    \\item sum(values: []i64): i64 = {
+                    \\    var total = values.length + values[0];
+                    \\    for value in values { total += value; }
+                    \\    total
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                _ = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(fixture.diagnostic_store.items().len).toMatch(0);
+            }
+
+            test "accepts a structure that contains a slice of itself" {
+                const source =
+                    \\item Node = structure { children: []Node; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                _ = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(fixture.diagnostic_store.items().len).toMatch(0);
+            }
+
+            test "rejects a write through a slice" {
                 const source =
                     \\item main(): unit = {
-                    \\    val name = "Matcha";
+                    \\    var name = "Matcha";
+                    \\    name[0] = 109;
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -2945,7 +2991,64 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "string literals are not supported yet" },
+                    .{ .message = "cannot write through a slice of type []u8, because it is read-only" },
+                });
+            }
+
+            test "rejects a write to a field of an element of a slice" {
+                const source =
+                    \\item Point = structure { x: i64; };
+                    \\item move(points: []Point): unit = {
+                    \\    var local_points = points;
+                    \\    local_points[0].x = 1;
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot write through a slice of type []Point, because it is read-only" },
+                });
+            }
+
+            test "rejects a write to the length of a slice" {
+                const source =
+                    \\item main(): unit = {
+                    \\    var name = "Matcha";
+                    \\    name.length = 1;
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot assign to read-only member 'length'" },
+                });
+            }
+
+            test "rejects an array where a slice is expected" {
+                const source =
+                    \\item main(): unit = {
+                    \\    val values: []i64 = [1, 2];
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "declaration 'values' expects []i64, found [2]i64" },
                 });
             }
         };

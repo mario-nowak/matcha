@@ -11,7 +11,7 @@ Matcha is an experimental compiled programming language. The project is still ea
 ## What Matcha looks like
 
 > [!IMPORTANT]
-> The compiler on `main` is being rebuilt without a garbage collector. Until then, it has no strings, no growable arrays and no input or output except `printInt`. For the complete language, use [release 0.4.0](https://github.com/mario-nowak/matcha/releases/tag/matcha-compiler-v0.4.0) and the examples in its tag.
+> The compiler on `main` is being rebuilt without a garbage collector. Until then, it has string literals but no operations that build new strings, no growable arrays, and no input or output except `printInt` and `printString`. For the complete language, use [release 0.4.0](https://github.com/mario-nowak/matcha/releases/tag/matcha-compiler-v0.4.0) and the examples in its tag.
 
 This is [`matcha-compiler/examples/shapes.mt`](./matcha-compiler/examples/shapes.mt):
 
@@ -96,13 +96,14 @@ Today, the compiler on `main` supports:
 - the integer types `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64`, where an overflow stops the program
 - `boolean`, `unit`, and `never`
 - fixed arrays such as `[4]i64`, with indexing and `length`
+- string literals as read-only slices of bytes, `[]u8`, with indexing, `length`, and `for`
 - structures with fields, methods, and type functions
 - tagged unions with payloads, methods, and type functions
 - structures, unions, and arrays as plain values: an assignment copies them, and `==` compares their contents
 - `if`, `while`, `for`, `loop`, and `match`, including exhaustive pattern matching on unions
 - short-circuiting `and` and `or`
 - modules
-- the built-in `printInt`
+- the built-in `printInt` and `printString`
 - LLVM IR emission and native binary generation
 
 The documented compiler setup is currently macOS-first.

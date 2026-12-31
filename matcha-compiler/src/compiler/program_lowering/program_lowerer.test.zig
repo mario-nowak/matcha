@@ -154,6 +154,36 @@ pub const ProgramLowerer = struct {
                 );
             }
 
+            test "copies a slice before it computes the index" {
+                const source =
+                    \\item main(): unit = {
+                    \\    val name = "Ada";
+                    \\    val first = name[0];
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramLowererFixture(&arena, source);
+
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
+
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
+                    \\function main(): unit
+                    \\  val name: []u8
+                    \\  val first: u8
+                    \\block0:
+                    \\  t0 = "Ada"
+                    \\  store name, t0
+                    \\  t1 = copy name
+                    \\  t2 = slice_length t1
+                    \\  check_index 0, t2
+                    \\  t3 = copy t1[0]
+                    \\  store first, t3
+                    \\  return unit
+                    \\
+                );
+            }
+
             test "gives a union case without a payload the payload unit" {
                 const source =
                     \\item Answer = union { None, Some: i64 };

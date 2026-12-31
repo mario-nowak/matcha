@@ -146,7 +146,8 @@ pub const LoweredProgramPrinter = struct {
             .check_index => |check_index| {
                 try self.write("check_index ", .{});
                 try self.printOperand(local_names, check_index.index);
-                try self.write(", {d}", .{check_index.length});
+                try self.write(", ", .{});
+                try self.printOperand(local_names, check_index.length);
             },
         }
     }
@@ -183,6 +184,11 @@ pub const LoweredProgramPrinter = struct {
                 try self.printType(union_type_id);
                 try self.write(".{s}", .{self.getUnionCaseName(union_type_id, union_case.case_index)});
                 try self.printOperands(local_names, "(", &.{union_case.payload}, ")");
+            },
+            .string_literal => |content| try self.write("\"{f}\"", .{std.zig.fmtString(content)}),
+            .slice_length_of => |place| {
+                try self.write("slice_length ", .{});
+                try self.printPlace(control_flow_graph, local_names, place);
             },
             .active_union_case_index_of => |place| {
                 try self.write("union_case_index ", .{});

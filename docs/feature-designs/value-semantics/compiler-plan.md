@@ -89,7 +89,7 @@ Each stage ends with working programs and e2e tests. From stage 3 on, it also en
    7. **Sized integers:** `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32` and `u64`. There is no `int`. A literal without an expected type and every length is an `i64`. There are no silent conversions, and overflow stops the program. An index can have any integer type. This step is done. Still missing: conversions between the types, and operations that wrap around.
 2. **References and slices.**
    - Slices of fixed arrays: `[]T` and `[&]T`. They need no heap.
-   - String literals are slices of bytes, `[]u8`, in the memory of the program. They do not promise UTF-8. That is the task of `String` in the library. From here on, programs can print text again.
+   - String literals are slices of bytes, `[]u8`, in the memory of the program. They do not promise UTF-8. That is the task of `String` in the library. From here on, programs can print text again. This part is done, with `[]T` as a type, `length`, an index, `for` and `==`. A literal is the only source of a slice so far.
    - Syntax and types for `*T`, `&T`, `*x`, `&x` and `.*`.
    - `*` is a prefix in expression position and multiplication between operands, so the parser can tell them apart.
    - `moving` arrives here, because a `&T` cannot be copied.
