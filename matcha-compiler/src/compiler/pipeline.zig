@@ -6,6 +6,7 @@ const sources = @import("sources");
 const diagnostics = @import("diagnostics");
 const semantic_analysis = @import("semantic_analysis");
 const program_lowering = @import("program_lowering");
+const reference_checking = @import("reference_checking");
 const llvm_ir_rendering = @import("llvm_ir_rendering");
 
 pub const EmitFormat = enum {
@@ -21,7 +22,8 @@ pub fn generateLlvmIrFromFile(
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
     const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
-    return renderLlvmIr(arena, io, &analyzed_program, source_registry);
+    const lowered_program = try lowerAndCheckProgram(arena, &analyzed_program, diagnostic_store);
+    return renderLlvmIr(arena, io, &lowered_program, source_registry);
 }
 
 fn analyzeFile(
@@ -57,11 +59,10 @@ fn analyzeFile(
 fn renderLlvmIr(
     arena: std.mem.Allocator,
     io: std.Io,
-    analyzed_program: *const semantic_analysis.AnalyzedProgram,
+    lowered_program: *const program_lowering.LoweredProgram,
     source_registry: *const sources.SourceRegistry,
 ) ![]const u8 {
-    const lowered_program = try lowerProgram(arena, analyzed_program);
-
+    const analyzed_program = lowered_program.analyzed_program;
     const working_directory = try std.process.currentPathAlloc(io, arena);
     const module_name_renderer = llvm_ir_rendering.ModuleNameRenderer.init(arena, working_directory, source_registry);
     var type_layouts = llvm_ir_rendering.TypeLayouts.init(arena, analyzed_program, &module_name_renderer);
@@ -93,16 +94,20 @@ fn renderLlvmIr(
         &function_renderer,
     );
 
-    return llvm_ir_renderer.renderProgram(&lowered_program);
+    return llvm_ir_renderer.renderProgram(lowered_program);
 }
 
-fn lowerProgram(
+fn lowerAndCheckProgram(
     arena: std.mem.Allocator,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
+    diagnostic_store: *diagnostics.DiagnosticStore,
 ) !program_lowering.LoweredProgram {
     var function_control_flow_graph_builder = program_lowering.FunctionControlFlowGraphBuilder.init(arena);
     var program_lowerer = program_lowering.ProgramLowerer.init(arena, &function_control_flow_graph_builder);
-    return program_lowerer.lowerProgram(analyzed_program);
+    const lowered_program = try program_lowerer.lowerProgram(analyzed_program);
+    var reference_checker = reference_checking.ReferenceChecker.init(arena, diagnostic_store);
+    try reference_checker.checkProgram(&lowered_program);
+    return lowered_program;
 }
 
 fn generateControlFlowGraphTextFromFile(
@@ -113,7 +118,7 @@ fn generateControlFlowGraphTextFromFile(
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
     const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
-    const lowered_program = try lowerProgram(arena, &analyzed_program);
+    const lowered_program = try lowerAndCheckProgram(arena, &analyzed_program, diagnostic_store);
     var lowered_program_printer = try program_lowering.LoweredProgramPrinter.init(arena, &lowered_program);
     return lowered_program_printer.printProgram();
 }

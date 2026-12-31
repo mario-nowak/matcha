@@ -1,4 +1,5 @@
 const std = @import("std");
+const diagnostics = @import("diagnostics");
 const program_lowering = @import("program_lowering");
 const semantic_analysis = @import("semantic_analysis");
 
@@ -7,6 +8,7 @@ const setupAnalyzedProgramFixture = @import("analyzed_program_helpers.zig").setu
 const ProgramLowererFixture = struct {
     program_lowerer: program_lowering.ProgramLowerer,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
+    diagnostic_store: *diagnostics.DiagnosticStore,
 };
 
 pub fn setupProgramLowererFixture(arena_state: *std.heap.ArenaAllocator, source: []const u8) !ProgramLowererFixture {
@@ -18,6 +20,7 @@ pub fn setupProgramLowererFixture(arena_state: *std.heap.ArenaAllocator, source:
     return .{
         .program_lowerer = program_lowering.ProgramLowerer.init(arena, function_control_flow_graph_builder),
         .analyzed_program = analyzed_program_fixture.analyzed_program,
+        .diagnostic_store = analyzed_program_fixture.diagnostic_store,
     };
 }
 

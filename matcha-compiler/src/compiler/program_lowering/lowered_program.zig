@@ -101,6 +101,8 @@ pub const InstructionKind = union(enum) {
         index: Operand,
         length: Operand,
     },
+    // Only for a binding that a reference may point to.
+    end_binding: LocalId,
     check_range: struct {
         start: Operand,
         end: Operand,

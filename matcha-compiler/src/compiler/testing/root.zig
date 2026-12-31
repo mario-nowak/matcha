@@ -12,3 +12,4 @@ pub const setupNodeTypeAnalyzerFixture = @import("node_type_analyzer_helpers.zig
 pub const setupAnalyzedProgramFixture = @import("analyzed_program_helpers.zig").setupAnalyzedProgramFixture;
 pub const setupProgramLowererFixture = @import("program_lowerer_helpers.zig").setupProgramLowererFixture;
 pub const printLoweredProgram = @import("program_lowerer_helpers.zig").printLoweredProgram;
+pub const setupReferenceCheckerFixture = @import("reference_checker_helpers.zig").setupReferenceCheckerFixture;

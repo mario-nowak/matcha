@@ -33,7 +33,7 @@ The current compiler supports:
 - fixed arrays such as `[4]i64`, with indexing and `length`
 - string literals as read-only slices of bytes, `[]u8`, with indexing, `length`, `for`, and parts such as `text[2..5]`
 - byte literals such as `'{'` for one ASCII character, which are a `u8`
-- read references `*T` and write references `&T` for parameters, local variables, and method receivers
+- read references `*T` and write references `&T` for parameters, local variables, and method receivers, with a checker that rejects a write while a reference is in use and a reference that outlives its target
 - structures with fields, methods, and type functions
 - tagged unions with payloads, methods, and type functions
 - structures, unions, and arrays as plain values: an assignment copies them, and `==` compares their contents

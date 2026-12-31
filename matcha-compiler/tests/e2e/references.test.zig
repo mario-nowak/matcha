@@ -22,16 +22,17 @@ pub const references = struct {
             \\    var numbers = [1, 2, 3];
             \\    val last = 2;
             \\    increase(&numbers[last]);
-            \\    swap(&numbers[0], &numbers[last]);
-            \\    printInt(numbers[0]);
-            \\    printInt(numbers[2]);
+            \\    printInt(numbers[last]);
+            \\    swap(&line.from.y, &line.to.x);
+            \\    printInt(line.from.y);
+            \\    printInt(line.to.x);
             \\};
         ;
 
         var result = try e2e.runSource("references_to_parts.mt", source);
         defer result.deinit();
 
-        try e2e.expectSuccessOutput(&result, "14\n11\n13\n1\n");
+        try e2e.expectSuccessOutput(&result, "14\n11\n13\n3\n2\n");
     }
 
     test "lets the methods of a parser move its position" {
@@ -126,5 +127,26 @@ pub const references = struct {
         defer result.deinit();
 
         try e2e.expectSuccessOutput(&result, "abc\n");
+    }
+
+    test "shows where a reference is created and where it is still used" {
+        const source =
+            \\item { printInt } = import "builtin";
+            \\item main(): unit = {
+            \\    var count = 1;
+            \\    val reader = *count;
+            \\    count = 2;
+            \\    printInt(reader.*);
+            \\};
+        ;
+
+        var result = try e2e.runSource("write_while_reader_in_use.mt", source);
+        defer result.deinit();
+
+        try e2e.expectCompileDiagnostic(&result, "error: cannot write to 'count' while a read reference to it is still in use\n");
+        try e2e.expectContains(result.stderr, "note: the reference is created here\n");
+        try e2e.expectContains(result.stderr, "/write_while_reader_in_use.mt:4:18\n");
+        try e2e.expectContains(result.stderr, "note: the reference is still used here\n");
+        try e2e.expectContains(result.stderr, "/write_while_reader_in_use.mt:6:20\n");
     }
 };

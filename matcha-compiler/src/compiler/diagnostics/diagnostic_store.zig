@@ -1,5 +1,6 @@
 const std = @import("std");
 const Diagnostic = @import("diagnostic.zig").Diagnostic;
+const DiagnosticNote = @import("diagnostic.zig").DiagnosticNote;
 const DiagnosticSpan = @import("diagnostic_span.zig").DiagnosticSpan;
 
 pub const DiagnosticStore = struct {
@@ -27,6 +28,15 @@ pub const DiagnosticStore = struct {
 
     pub fn emitErrorFromToken(self: *@This(), token: anytype, message: []const u8) !void {
         try self.emitErrorFromSpan(DiagnosticSpan.fromToken(token), message);
+    }
+
+    pub fn emitErrorWithNotes(self: *@This(), token: anytype, message: []const u8, notes: []const DiagnosticNote) !void {
+        try self.emit(.{
+            .severity = .@"error",
+            .message = message,
+            .span = DiagnosticSpan.fromToken(token),
+            .notes = try self.arena.dupe(DiagnosticNote, notes),
+        });
     }
 
     pub fn emitFormattedErrorFromToken(
