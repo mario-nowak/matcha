@@ -286,6 +286,7 @@ pub const NodeTypeAnalyzer = struct {
             .expression_statement => |expression_statement| try self.checkExpressionStatementNode(node.id, &expression_statement, environment),
             .array_literal => |array_literal| try self.checkArrayLiteralNode(node.id, &array_literal, parent_node_expectation, environment),
             .index_expression => |index_expression| try self.checkIndexExpressionNode(node.id, &index_expression, environment),
+            .slice_expression => |slice_expression| try self.checkSliceExpressionNode(node.id, &slice_expression, environment),
         };
 
         try self.rejectNodeTypeOutsideCalleePosition(node, .function, "functions can only be called; function values are not supported yet", parent_node_expectation);
@@ -1490,17 +1491,43 @@ pub const NodeTypeAnalyzer = struct {
             return error.DiagnosticsEmitted;
         };
 
-        const index_type_id = try self.checkNode(index_expression.index, .as_expression, environment);
-        const is_integer_or_never = switch (self.type_store.getType(index_type_id)) {
-            .integer, .never => true,
-            else => false,
-        };
-        if (!is_integer_or_never) {
-            try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, index_expression.index.primaryToken(), "index must be an integer, found {s}", .{try self.getTypeName(index_type_id)});
-            return error.DiagnosticsEmitted;
+        try self.checkIndexNode(index_expression.index, environment);
+        return self.recordNodeType(node_id, element_type_id);
+    }
+
+    fn checkSliceExpressionNode(
+        self: *@This(),
+        node_id: ast.NodeId,
+        slice_expression: *const ast.SliceExpression,
+        environment: TypeCheckEnvironment,
+    ) CompileError!typing.TypeId {
+        const base_type_id = try self.checkNode(slice_expression.base, .as_expression, environment);
+        switch (self.type_store.getType(base_type_id)) {
+            .slice => {},
+            .array => {
+                try self.diagnostic_store.emitErrorFromToken(slice_expression.left_bracket, "taking a part of an array is not supported yet, only a part of a slice");
+                return error.DiagnosticsEmitted;
+            },
+            else => {
+                try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, slice_expression.left_bracket, "cannot take a part of a value of type {s}", .{try self.getTypeName(base_type_id)});
+                return error.DiagnosticsEmitted;
+            },
         }
 
-        return self.recordNodeType(node_id, element_type_id);
+        if (slice_expression.start) |start| try self.checkIndexNode(start, environment);
+        if (slice_expression.end) |end| try self.checkIndexNode(end, environment);
+        return self.recordNodeType(node_id, base_type_id);
+    }
+
+    fn checkIndexNode(self: *@This(), node: *const ast.Node, environment: TypeCheckEnvironment) CompileError!void {
+        const type_id = try self.checkNode(node, .as_expression, environment);
+        switch (self.type_store.getType(type_id)) {
+            .integer, .never => {},
+            else => {
+                try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, node.primaryToken(), "index must be an integer, found {s}", .{try self.getTypeName(type_id)});
+                return error.DiagnosticsEmitted;
+            },
+        }
     }
 
     fn checkExpressionStatementNode(

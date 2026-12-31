@@ -149,6 +149,14 @@ pub const LoweredProgramPrinter = struct {
                 try self.write(", ", .{});
                 try self.printOperand(local_names, check_index.length);
             },
+            .check_range => |check_range| {
+                try self.write("check_range ", .{});
+                try self.printOperand(local_names, check_range.start);
+                try self.write("..", .{});
+                try self.printOperand(local_names, check_range.end);
+                try self.write(", ", .{});
+                try self.printOperand(local_names, check_range.length);
+            },
         }
     }
 
@@ -189,6 +197,15 @@ pub const LoweredProgramPrinter = struct {
             .slice_length_of => |place| {
                 try self.write("slice_length ", .{});
                 try self.printPlace(control_flow_graph, local_names, place);
+            },
+            .slice_part => |slice_part| {
+                try self.write("part ", .{});
+                try self.printPlace(control_flow_graph, local_names, slice_part.slice);
+                try self.write("[", .{});
+                try self.printOperand(local_names, slice_part.start);
+                try self.write("..", .{});
+                try self.printOperand(local_names, slice_part.end);
+                try self.write("]", .{});
             },
             .active_union_case_index_of => |place| {
                 try self.write("union_case_index ", .{});

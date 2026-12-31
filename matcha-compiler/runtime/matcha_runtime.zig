@@ -5,6 +5,7 @@ comptime {
     @export(&printInt, .{ .name = runtime_symbols.builtin_print_int_function_name });
     @export(&printString, .{ .name = runtime_symbols.builtin_print_string_function_name });
     @export(&panicIndexOutOfBounds, .{ .name = runtime_symbols.runtime_panic_index_out_of_bounds_function_name });
+    @export(&panicRangeOutOfBounds, .{ .name = runtime_symbols.runtime_panic_range_out_of_bounds_function_name });
     @export(&panicDivisionByZero, .{ .name = runtime_symbols.runtime_panic_division_by_zero_function_name });
     @export(&panicIntegerOverflow, .{ .name = runtime_symbols.runtime_panic_integer_overflow_function_name });
 }
@@ -56,6 +57,10 @@ fn writeSourceLocation(path_pointer: [*]const u8, path_length: usize, line: usiz
     writeTo(stderr_file_descriptor, std.fmt.bufPrint(&buffer, ":{d}:{d}", .{ line, column }) catch unreachable);
 }
 
+fn decodeIndex(bits: u64, is_signed: bool) i128 {
+    return if (is_signed) @as(i64, @bitCast(bits)) else bits;
+}
+
 fn panicIndexOutOfBounds(
     path_pointer: [*]const u8,
     path_length: usize,
@@ -67,9 +72,32 @@ fn panicIndexOutOfBounds(
 ) callconv(.c) noreturn {
     writeTo(stderr_file_descriptor, "runtime error: index out of bounds");
     writeSourceLocation(path_pointer, path_length, line, column);
-    const index: i128 = if (is_index_signed) @as(i64, @bitCast(index_bits)) else index_bits;
+    const index = decodeIndex(index_bits, is_index_signed);
     var buffer: [128]u8 = undefined;
     reportAndExit(std.fmt.bufPrint(&buffer, "\n  index {d} is out of bounds for length {d}", .{ index, length }) catch unreachable);
+}
+
+fn panicRangeOutOfBounds(
+    path_pointer: [*]const u8,
+    path_length: usize,
+    line: usize,
+    column: usize,
+    start_bits: u64,
+    is_start_signed: bool,
+    end_bits: u64,
+    is_end_signed: bool,
+    length: usize,
+) callconv(.c) noreturn {
+    writeTo(stderr_file_descriptor, "runtime error: range out of bounds");
+    writeSourceLocation(path_pointer, path_length, line, column);
+    const start = decodeIndex(start_bits, is_start_signed);
+    const end = decodeIndex(end_bits, is_end_signed);
+    var buffer: [192]u8 = undefined;
+    const is_backwards = start > end and end >= 0 and end <= length;
+    reportAndExit((if (is_backwards)
+        std.fmt.bufPrint(&buffer, "\n  the start of range {d}..{d} is after its end", .{ start, end })
+    else
+        std.fmt.bufPrint(&buffer, "\n  range {d}..{d} is out of bounds for length {d}", .{ start, end, length })) catch unreachable);
 }
 
 fn panicDivisionByZero(path_pointer: [*]const u8, path_length: usize, line: usize, column: usize) callconv(.c) noreturn {

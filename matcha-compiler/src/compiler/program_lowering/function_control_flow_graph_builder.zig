@@ -279,6 +279,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
             },
             .qualified_structure_literal => |structure_literal| return self.buildStructure(node, structure_literal.fields),
             .structure_literal => |structure_literal| return self.buildStructure(node, structure_literal.fields),
+            .slice_expression => |*slice_expression| return self.buildSlicePart(node, slice_expression),
             .array_literal => |array_literal| {
                 const elements = try self.arena.alloc(Operand, array_literal.elements.len);
                 for (array_literal.elements, elements) |*element_node, *element| {
@@ -304,6 +305,16 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 return .{ .constant = .unit };
             },
         }
+    }
+
+    fn buildSlicePart(self: *@This(), node: *const ast.Node, slice_expression: *const ast.SliceExpression) AllocationError!Operand {
+        const type_id = self.getNodeTypeId(node);
+        const slice = Place{ .local_id = try self.getOperandLocalId(try self.buildExpression(slice_expression.base), type_id) };
+        const length = try self.buildLength(node, slice, type_id);
+        const start = if (slice_expression.start) |start_node| try self.buildExpression(start_node) else createI64Constant(0);
+        const end = if (slice_expression.end) |end_node| try self.buildExpression(end_node) else length;
+        try self.appendInstruction(node, .{ .check_range = .{ .start = start, .end = end, .length = length } });
+        return self.evaluateIntoTemporary(node, type_id, .{ .slice_part = .{ .slice = slice, .start = start, .end = end } });
     }
 
     fn buildMember(self: *@This(), node: *const ast.Node) AllocationError!Operand {

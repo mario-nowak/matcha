@@ -176,6 +176,27 @@ pub const FunctionRenderer = struct {
                     try std.fmt.allocPrint(self.arena, ", i64 {s}, i1 zeroext {}, i64 {s}", .{ index, is_signed, length }),
                 );
             },
+            .check_range => |check_range| {
+                const start = try self.renderIndexOperand(check_range.start);
+                const end = try self.renderIndexOperand(check_range.end);
+                const length = try self.renderScalarOperand(check_range.length);
+                // As for an index, a negative number is a very large unsigned one.
+                const is_end_too_large = try self.writer.writeValue("icmp ugt i64 {s}, {s}", .{ end, length });
+                const is_start_after_end = try self.writer.writeValue("icmp ugt i64 {s}, {s}", .{ start, end });
+                const is_out_of_bounds = try self.writer.writeValue("or i1 {s}, {s}", .{ is_end_too_large, is_start_after_end });
+                try self.renderPanicWhen(
+                    is_out_of_bounds,
+                    runtime_symbols.runtime_panic_range_out_of_bounds_function_name,
+                    instruction.source_node,
+                    try std.fmt.allocPrint(self.arena, ", i64 {s}, i1 zeroext {}, i64 {s}, i1 zeroext {}, i64 {s}", .{
+                        start,
+                        self.getOperandIntegerType(check_range.start).isSigned(),
+                        end,
+                        self.getOperandIntegerType(check_range.end).isSigned(),
+                        length,
+                    }),
+                );
+            },
         }
     }
 
@@ -218,6 +239,15 @@ pub const FunctionRenderer = struct {
             .slice_length_of => |place| {
                 const length_address = try self.renderSliceLengthAddress(try self.renderPlaceAddress(place));
                 try self.renderScalarStore(type_id, address, try self.writer.writeValue("load i64, ptr {s}", .{length_address}));
+            },
+            .slice_part => |slice_part| {
+                const start = try self.renderIndexOperand(slice_part.start);
+                const end = try self.renderIndexOperand(slice_part.end);
+                const first_element_address = try self.renderProjection(type_id, try self.renderPlaceAddress(slice_part.slice), .{ .element_index = slice_part.start });
+                try self.writer.writeLine("store ptr {s}, ptr {s}", .{ first_element_address, address });
+                const length = try self.writer.writeValue("sub i64 {s}, {s}", .{ end, start });
+                const length_address = try self.renderSliceLengthAddress(address);
+                try self.writer.writeLine("store i64 {s}, ptr {s}", .{ length, length_address });
             },
             .active_union_case_index_of => |place| {
                 const union_address = try self.renderPlaceAddress(place);

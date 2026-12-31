@@ -3011,6 +3011,87 @@ pub const NodeTypeAnalyzer = struct {
             }
         };
 
+        pub const slice_parts = struct {
+            test "gives a part of a slice the type of the slice" {
+                const source =
+                    \\item cut(values: []i64, start: u8, end: i32): []i64 = values[start..end];
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const slice_expression = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                const type_id = result.type_id_by_node_id.get(slice_expression.id).?;
+                try expect(result.type_store.getType(type_id)).toMatch(.{ .slice = .{ .element_type_id = result.type_store.getIntegerTypeId(.i64) } });
+            }
+
+            test "rejects a part of an array" {
+                const source =
+                    \\item main(): unit = { val numbers = [1, 2, 3]; val part = numbers[0..2]; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "taking a part of an array is not supported yet, only a part of a slice" },
+                });
+            }
+
+            test "rejects a part of a number" {
+                const source =
+                    \\item main(): unit = { val number = 5; val part = number[0..2]; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot take a part of a value of type i64" },
+                });
+            }
+
+            test "rejects a range that does not start with an integer" {
+                const source =
+                    \\item cut(text: []u8): []u8 = text[true..];
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "index must be an integer, found boolean" },
+                });
+            }
+
+            test "rejects an assignment to a part of a slice" {
+                const source =
+                    \\item main(): unit = { var text = "abc"; text[0..1] = "x"; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "invalid assignment target" },
+                });
+            }
+        };
+
         pub const slices = struct {
             test "gives a string literal the type of a slice of bytes" {
                 const source =

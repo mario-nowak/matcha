@@ -96,7 +96,7 @@ Today, the compiler on `main` supports:
 - the integer types `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64`, where an overflow stops the program
 - `boolean`, `unit`, and `never`
 - fixed arrays such as `[4]i64`, with indexing and `length`
-- string literals as read-only slices of bytes, `[]u8`, with indexing, `length`, and `for`
+- string literals as read-only slices of bytes, `[]u8`, with indexing, `length`, `for`, and parts such as `text[2..5]`
 - byte literals such as `'{'` for one ASCII character, which are a `u8`
 - structures with fields, methods, and type functions
 - tagged unions with payloads, methods, and type functions
