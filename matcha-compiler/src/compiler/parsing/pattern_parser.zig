@@ -34,6 +34,7 @@ pub const PatternParser = struct {
             } }),
             .boolean_literal => return self.createPattern(.{ .boolean_literal = token }),
             .string_literal => return self.createPattern(.{ .string_literal = token }),
+            .byte_literal => return self.createPattern(.{ .byte_literal = token }),
             .dot => return self.parseCase(null, token),
             .identifier => {
                 if ((try self.lexer.peek()).kind != .dot) {

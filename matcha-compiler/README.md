@@ -32,6 +32,7 @@ The current compiler supports:
 - `boolean`, `unit`, and `never`
 - fixed arrays such as `[4]i64`, with indexing and `length`
 - string literals as read-only slices of bytes, `[]u8`, with indexing, `length`, and `for`
+- byte literals such as `'{'` for one ASCII character, which are a `u8`
 - structures with fields, methods, and type functions
 - tagged unions with payloads, methods, and type functions
 - structures, unions, and arrays as plain values: an assignment copies them, and `==` compares their contents

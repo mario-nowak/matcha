@@ -1421,7 +1421,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "integer match arms must use integer literals" },
+                    .{ .message = "integer match arms must use integer or byte literals" },
                 });
             }
 
@@ -2927,6 +2927,87 @@ pub const NodeTypeAnalyzer = struct {
                 _ = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
+            }
+        };
+
+        pub const byte_literals = struct {
+            test "gives a byte literal and the number next to it the type u8" {
+                const source =
+                    \\item next(): u8 = 1 + 'a';
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const sum = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.binary_expression;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(sum.left.id).?).toMatch(result.type_store.getIntegerTypeId(.u8));
+                try expect(result.type_id_by_node_id.get(sum.right.id).?).toMatch(result.type_store.getIntegerTypeId(.u8));
+            }
+
+            test "rejects a byte literal where another integer type is expected" {
+                const source =
+                    \\item main(): unit = { val count: i64 = 'a'; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "declaration 'count' expects i64, found u8" },
+                });
+            }
+
+            test "rejects a byte pattern for another integer type" {
+                const source =
+                    \\item check(count: i64): boolean = match count { 'a' => true, else => false };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "a byte literal has the type u8, but the match subject has the type i64" },
+                });
+            }
+
+            test "rejects a byte pattern and a number pattern for the same value" {
+                const source =
+                    \\item check(byte: u8): i64 = match byte { 'a' => 1, 97 => 2, else => 3 };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "duplicate integer match arm for value 97" },
+                });
+            }
+
+            test "rejects a byte pattern for a boolean" {
+                const source =
+                    \\item check(flag: boolean): i64 = match flag { 'a' => 1, else => 3 };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "boolean match arms must use boolean literals" },
+                });
             }
         };
 

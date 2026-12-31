@@ -10,6 +10,7 @@ pub const Pattern = struct {
             .integer_literal => |integer_literal| integer_literal.minus_token orelse integer_literal.literal_token,
             .boolean_literal => |token| token,
             .string_literal => |token| token,
+            .byte_literal => |token| token,
             .case => |case| case.qualifier_token orelse case.dot_token,
         };
     }
@@ -19,6 +20,7 @@ pub const PatternKind = union(enum) {
     integer_literal: IntegerLiteralPattern,
     boolean_literal: lexing.Token,
     string_literal: lexing.Token,
+    byte_literal: lexing.Token,
     case: CasePattern,
 };
 

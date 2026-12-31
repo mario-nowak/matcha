@@ -52,6 +52,9 @@ pub const Lexer = struct {
         if (current_character == '"') {
             return self.lexStringLiteral();
         }
+        if (current_character == '\'') {
+            return self.lexByteLiteral();
+        }
         if (isAlphabetic(current_character)) {
             return self.lexKeywordOrIdentifier();
         }
@@ -223,24 +226,17 @@ pub const Lexer = struct {
                 }
 
                 const escaped_character = self.source[self.offset_in_source];
-                const decoded_character: u8 = switch (escaped_character) {
-                    'n' => '\n',
-                    'r' => '\r',
-                    't' => '\t',
-                    '"' => '"',
-                    '\\' => '\\',
-                    else => {
-                        self.offset_in_source += 1;
-                        self.column += 1;
-                        const total_length: u32 = @intCast(self.offset_in_source - start_offset);
-                        return self.emitError(
-                            start_line,
-                            start_column,
-                            start_offset,
-                            total_length,
-                            "unknown string escape sequence",
-                        );
-                    },
+                const decoded_character = decodeEscapedCharacter(escaped_character) orelse {
+                    self.offset_in_source += 1;
+                    self.column += 1;
+                    const total_length: u32 = @intCast(self.offset_in_source - start_offset);
+                    return self.emitError(
+                        start_line,
+                        start_column,
+                        start_offset,
+                        total_length,
+                        "unknown string escape sequence",
+                    );
                 };
                 try content.append(self.arena, decoded_character);
                 self.offset_in_source += 1;
@@ -336,6 +332,73 @@ pub const Lexer = struct {
         }
 
         return self.emitError(line, column, offset_in_source, 1, "unrecognized character");
+    }
+
+    fn lexByteLiteral(self: *Lexer) CompileError!Token {
+        const start_offset = self.offset_in_source;
+        const content_length = self.findByteLiteralContentLength() orelse
+            return self.emitError(self.line, self.column, start_offset, 1, "unterminated byte literal");
+        const content = self.source[start_offset + 1 ..][0..content_length];
+        const length_in_source: u32 = @intCast(content_length + 2);
+
+        const value = decodeByteLiteralContent(content) catch |decode_error| {
+            const message = switch (decode_error) {
+                error.Empty => "a byte literal cannot be empty",
+                error.UnknownEscapeSequence => "unknown escape sequence in a byte literal",
+                error.NotAscii => try std.fmt.allocPrint(self.arena, "a byte literal can only hold an ASCII character, use a string for \"{s}\"", .{content}),
+                error.SeveralCharacters => try std.fmt.allocPrint(self.arena, "a byte literal can only hold one character, use a string for \"{s}\"", .{content}),
+            };
+            return self.emitError(self.line, self.column, start_offset, length_in_source, message);
+        };
+
+        const token = Token{
+            .module_id = self.module_id,
+            .line = self.line,
+            .column = self.column,
+            .offset_in_source = start_offset,
+            .length_in_source = length_in_source,
+            .kind = .{ .byte_literal = value },
+        };
+        self.offset_in_source += length_in_source;
+        self.column += length_in_source;
+
+        return token;
+    }
+
+    fn findByteLiteralContentLength(self: *const Lexer) ?usize {
+        const source_after_quote = self.source[self.offset_in_source + 1 ..];
+        var length: usize = 0;
+        while (length < source_after_quote.len) {
+            switch (source_after_quote[length]) {
+                '\'' => return length,
+                '\n' => return null,
+                '\\' => length += 2,
+                else => length += 1,
+            }
+        }
+        return null;
+    }
+
+    fn decodeByteLiteralContent(content: []const u8) error{ Empty, UnknownEscapeSequence, NotAscii, SeveralCharacters }!u8 {
+        if (content.len == 0) return error.Empty;
+        if (content[0] == '\\') {
+            const decoded_character = decodeEscapedCharacter(content[1]) orelse return error.UnknownEscapeSequence;
+            return if (content.len == 2) decoded_character else error.SeveralCharacters;
+        }
+
+        const first_character_length = std.unicode.utf8ByteSequenceLength(content[0]) catch return error.NotAscii;
+        if (content.len > first_character_length) return error.SeveralCharacters;
+        return if (std.ascii.isAscii(content[0])) content[0] else error.NotAscii;
+    }
+
+    fn decodeEscapedCharacter(escaped_character: u8) ?u8 {
+        return switch (escaped_character) {
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            '"', '\'', '\\' => escaped_character,
+            else => null,
+        };
     }
 
     fn asBooleanLiteral(alphanumeric: []const u8) ?TokenKind {

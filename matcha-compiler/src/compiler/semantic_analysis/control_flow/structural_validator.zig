@@ -61,6 +61,7 @@ pub const StructuralValidator = struct {
             .integer_literal,
             .boolean_literal,
             .string_literal,
+            .byte_literal,
             .unit_literal,
             => {},
         }

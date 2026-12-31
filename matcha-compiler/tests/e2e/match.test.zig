@@ -130,7 +130,7 @@ test "invalid integer match arm type reports a semantic diagnostic" {
     var result = try e2e.runSource("invalid_integer_match_arm_type.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "integer match arms must use integer literals");
+    try e2e.expectCompileDiagnostic(&result, "integer match arms must use integer or byte literals");
 }
 
 test "name match arm reports a parse diagnostic" {

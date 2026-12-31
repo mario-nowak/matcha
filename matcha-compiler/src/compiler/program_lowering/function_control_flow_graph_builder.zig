@@ -286,6 +286,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 }
                 return self.evaluateIntoTemporary(node, type_id, .{ .array = .{ .elements = elements } });
             },
+            .byte_literal => |token| return self.createIntegerConstant(token.kind.byte_literal, type_id),
             .string_literal => |token| return self.evaluateIntoTemporary(node, type_id, .{ .string_literal = token.kind.string_literal }),
             .binding_declaration,
             .item_definition,
@@ -534,6 +535,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         return switch (pattern.kind) {
             .integer_literal => |integer_literal| self.createIntegerConstant(integer_literal.value(), subject_type_id),
             .boolean_literal => |token| .{ .constant = .{ .boolean = token.kind.boolean_literal } },
+            .byte_literal => |token| self.createIntegerConstant(token.kind.byte_literal, subject_type_id),
             .case => createI64Constant(self.analyzed_program.union_case_index_by_pattern_id.get(pattern.id).?),
             .string_literal => unreachable,
         };

@@ -385,6 +385,56 @@ test "Lexer > next: skips consecutive line comments" {
 
 pub const Lexer = struct {
     pub const next = struct {
+        pub const byte_literals = struct {
+            test "captures one ASCII character, also with an escape" {
+                const source =
+                    \\'a' '{' '"' '\'' '\\' '\n'
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const lexer_pipeline = try setupLexerPipeline(&arena, source);
+
+                const tokens = try collectTokens(lexer_pipeline.lexer);
+
+                try expect(tokens).toMatch(.{
+                    .{ .column = 1, .length_in_source = 3, .kind = .{ .byte_literal = 'a' } },
+                    .{ .column = 5, .kind = .{ .byte_literal = '{' } },
+                    .{ .column = 9, .kind = .{ .byte_literal = '"' } },
+                    .{ .column = 13, .length_in_source = 4, .kind = .{ .byte_literal = '\'' } },
+                    .{ .column = 18, .kind = .{ .byte_literal = '\\' } },
+                    .{ .column = 23, .kind = .{ .byte_literal = '\n' } },
+                    .{ .kind = .end_of_file },
+                });
+            }
+
+            test "rejects everything that is not one ASCII character" {
+                inline for (.{
+                    .{ "'ü'", "a byte literal can only hold an ASCII character, use a string for \"ü\"" },
+                    .{ "'世'", "a byte literal can only hold an ASCII character, use a string for \"世\"" },
+                    .{ "'ab'", "a byte literal can only hold one character, use a string for \"ab\"" },
+                    .{ "'üa'", "a byte literal can only hold one character, use a string for \"üa\"" },
+                    .{ "'\\nn'", "a byte literal can only hold one character, use a string for \"\\nn\"" },
+                    .{ "''", "a byte literal cannot be empty" },
+                    .{ "'\\x'", "unknown escape sequence in a byte literal" },
+                    .{ "'a", "unterminated byte literal" },
+                    .{ "'\\'", "unterminated byte literal" },
+                    .{ "'a\n'", "unterminated byte literal" },
+                    .{ "'", "unterminated byte literal" },
+                }) |case| {
+                    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                    defer arena.deinit();
+                    const lexer_pipeline = try setupLexerPipeline(&arena, case[0]);
+
+                    const result = lexer_pipeline.lexer.next();
+
+                    try std.testing.expectError(error.DiagnosticsEmitted, result);
+                    try expect(lexer_pipeline.diagnostic_store.items()).toMatch(.{
+                        .{ .severity = .@"error", .message = case[1] },
+                    });
+                }
+            }
+        };
+
         pub const integer_literals = struct {
             test "captures the largest integer literal that fits into a `u64`" {
                 const source = "18446744073709551615";

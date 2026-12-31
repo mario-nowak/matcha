@@ -276,6 +276,7 @@ pub const NodeTypeAnalyzer = struct {
             .integer_literal => try self.checkIntegerLiteralNode(node, node.getIntegerLiteralValue().?, parent_node_expectation),
             .boolean_literal => try self.checkBooleanLiteralNode(node.id),
             .string_literal => try self.checkStringLiteralNode(node.id),
+            .byte_literal => try self.recordNodeType(node.id, self.type_store.getIntegerTypeId(.u8)),
             .unit_literal => try self.checkUnitLiteralNode(node.id),
             .identifier => |identifier_token| try self.checkIdentifierNode(node.id, identifier_token),
             .if_statement => |if_statement| try self.checkIfStatementNode(node.id, &if_statement, environment),
@@ -1713,7 +1714,7 @@ pub const NodeTypeAnalyzer = struct {
                                 try self.type_id_by_symbol_id.put(binding_symbol_id, union_type.cases[case_index].type_id);
                             }
                         },
-                        .integer_literal, .boolean_literal, .string_literal => {
+                        .integer_literal, .boolean_literal, .string_literal, .byte_literal => {
                             try self.diagnostic_store.emitErrorFromToken(arm.pattern.primaryToken(), "union match arms must use case patterns");
                             return error.DiagnosticsEmitted;
                         },
@@ -1729,26 +1730,35 @@ pub const NodeTypeAnalyzer = struct {
             .integer_open => {
                 var integer_patterns = std.AutoHashMap(i128, void).init(self.arena);
                 for (match_expression.arms) |arm| {
-                    switch (arm.pattern.kind) {
-                        .integer_literal => |integer_literal| {
-                            const value = integer_literal.value();
-                            try self.requireIntegerFitsType(arm.pattern.primaryToken(), value, subject_type.integer);
-                            if (integer_patterns.contains(value)) {
-                                try self.diagnostic_store.emitFormattedErrorFromToken(
-                                    self.arena,
-                                    arm.pattern.primaryToken(),
-                                    "duplicate integer match arm for value {d}",
-                                    .{value},
-                                );
-                                return error.DiagnosticsEmitted;
-                            }
-                            try integer_patterns.put(value, {});
-                        },
+                    const pattern_token = arm.pattern.primaryToken();
+                    const value: i128 = switch (arm.pattern.kind) {
+                        .integer_literal => |integer_literal| integer_literal.value(),
+                        .byte_literal => |token| token.kind.byte_literal,
                         else => {
-                            try self.diagnostic_store.emitErrorFromToken(arm.pattern.primaryToken(), "integer match arms must use integer literals");
+                            try self.diagnostic_store.emitErrorFromToken(pattern_token, "integer match arms must use integer or byte literals");
                             return error.DiagnosticsEmitted;
                         },
+                    };
+                    if (arm.pattern.kind == .byte_literal and subject_type.integer != .u8) {
+                        try self.diagnostic_store.emitFormattedErrorFromToken(
+                            self.arena,
+                            pattern_token,
+                            "a byte literal has the type u8, but the match subject has the type {s}",
+                            .{@tagName(subject_type.integer)},
+                        );
+                        return error.DiagnosticsEmitted;
                     }
+                    try self.requireIntegerFitsType(pattern_token, value, subject_type.integer);
+                    if (integer_patterns.contains(value)) {
+                        try self.diagnostic_store.emitFormattedErrorFromToken(
+                            self.arena,
+                            pattern_token,
+                            "duplicate integer match arm for value {d}",
+                            .{value},
+                        );
+                        return error.DiagnosticsEmitted;
+                    }
+                    try integer_patterns.put(value, {});
                     try self.joinMatchArmType(&arm_result_type, arm.body_expression, parent_node_expectation, environment);
                 }
             },

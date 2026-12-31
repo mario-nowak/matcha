@@ -1326,6 +1326,7 @@ pub const Parser = struct {
             .int_literal => self.createNode(.{ .integer_literal = token }),
             .boolean_literal => self.createNode(.{ .boolean_literal = token }),
             .string_literal => self.createNode(.{ .string_literal = token }),
+            .byte_literal => self.createNode(.{ .byte_literal = token }),
             .identifier => try self.parseIdentifierExpression(token, state),
             .dot => try self.parseDotExpression(token, state),
             .@"if" => try self.parseIfExpression(token),

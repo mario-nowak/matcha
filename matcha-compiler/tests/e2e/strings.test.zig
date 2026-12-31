@@ -74,6 +74,41 @@ pub const strings = struct {
         }
     };
 
+    pub const byte_literals = struct {
+        test "compares, calculates with and matches single bytes" {
+            const source =
+                \\item { printInt, printString } = import "builtin";
+                \\item describe(byte: u8): []u8 = match byte {
+                \\    '{' => "brace",
+                \\    '"' => "quote",
+                \\    '\n' => "line break",
+                \\    else => "other",
+                \\};
+                \\item main(): unit = {
+                \\    for byte in "{\"\nü" { printString(describe(byte)); }
+                \\    if "7"[0] - '0' == 7 { printInt(1); }
+                \\    if "abc"[1] == 'b' { printInt(2); }
+                \\};
+            ;
+
+            var result = try e2e.runSource("byte_literals.mt", source);
+            defer result.deinit();
+
+            try e2e.expectSuccessOutput(&result, "brace\nquote\nline break\nother\nother\n1\n2\n");
+        }
+
+        test "reports a character that needs more than one byte" {
+            const source =
+                \\item main(): unit = { val byte = 'ü'; };
+            ;
+
+            var result = try e2e.runSource("byte_literal_outside_ascii.mt", source);
+            defer result.deinit();
+
+            try e2e.expectCompileDiagnostic(&result, "a byte literal can only hold an ASCII character, use a string for \"ü\"");
+        }
+    };
+
     pub const equality = struct {
         test "compares the contents, also inside of a structure" {
             const source =

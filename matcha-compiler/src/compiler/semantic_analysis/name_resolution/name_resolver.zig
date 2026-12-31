@@ -295,6 +295,7 @@ pub const NameResolver = struct {
             .integer_literal,
             .boolean_literal,
             .string_literal,
+            .byte_literal,
             .unit_literal,
             .leave_statement,
             .continue_statement,
@@ -550,7 +551,7 @@ pub const NameResolver = struct {
                         body_expression_environment.node_scope = &body_expression_scope;
                     }
                 },
-                .integer_literal, .boolean_literal, .string_literal => {},
+                .integer_literal, .boolean_literal, .string_literal, .byte_literal => {},
             }
 
             try self.resolveNode(arm.body_expression, body_expression_environment);
