@@ -189,7 +189,7 @@ pub fn emitIndexExpressionPointer(
 
     const base_type_id = lowered_program.analyzed_program.type_id_by_node_id.get(index_expression.base.id) orelse unreachable;
     const element_type_id = switch (lowered_program.analyzed_program.type_store.getType(base_type_id)) {
-        .array => |id| id,
+        .array => |array_type| array_type.element_type_id,
         else => unreachable,
     };
 

@@ -18,6 +18,7 @@ comptime {
     referenceAllTestsRecursive(@import("cli.test.zig"));
     referenceAllTestsRecursive(@import("pattern_matching.test.zig"));
     referenceAllTestsRecursive(@import("modules.test.zig"));
+    referenceAllTestsRecursive(@import("values.test.zig"));
 }
 
 /// Test blocks inside nested structs are only analyzed when the struct is referenced.

@@ -10,7 +10,8 @@ pub const NamedTypeExpression = struct {
 };
 
 pub const ArrayTypeExpression = struct {
-    element_type: *TypeExpression,
     left_bracket_token: lexing.Token,
+    length_token: lexing.Token,
     right_bracket_token: lexing.Token,
+    element_type: *TypeExpression,
 };

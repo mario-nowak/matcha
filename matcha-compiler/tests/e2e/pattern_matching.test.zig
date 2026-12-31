@@ -262,7 +262,7 @@ pub const Matcha = struct {
                     const source =
                         \\item { printInt } = import "builtin";
                         \\item Maybe = union { None, Some: int };
-                        \\val maybes: Maybe[] = [.Some(1), .None, .Some(20)];
+                        \\val maybes: [3]Maybe = [.Some(1), .None, .Some(20)];
                         \\var sum = 0;
                         \\for maybe in maybes {
                         \\    sum += match maybe {

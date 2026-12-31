@@ -24,7 +24,7 @@ pub fn buildFile(
     const llvm_ir_path = try std.fs.path.join(arena, &.{ temp_dir.path, "program.ll" });
     try compiler.pipeline.writeFile(io, llvm_ir_path, llvm_ir);
 
-    try linkNativeBinary(arena, io, llvm_ir_path, binary_output_path);
+    try linkNativeBinary(arena, io, compiler_path, llvm_ir_path, binary_output_path);
     var stdout_writer = std.Io.File.stdout().writerStreaming(io, &.{});
     try stdout_writer.interface.print("built {s}\n", .{binary_output_path});
     return binary_output_path;
@@ -51,13 +51,22 @@ pub fn runFile(
         &.{ temporary_directory.path, executableFileName("matcha-run") },
     );
     try compiler.pipeline.writeFile(io, llvm_ir_path, llvm_ir);
-    try linkNativeBinary(arena, io, llvm_ir_path, binary_path);
+    try linkNativeBinary(arena, io, compiler_path, llvm_ir_path, binary_path);
 
     return runNativeBinary(arena, io, binary_path, program_arguments);
 }
 
-fn linkNativeBinary(arena: std.mem.Allocator, io: std.Io, llvm_ir_path: []const u8, binary_output_path: []const u8) !void {
-    const runtime_library_path = try resolveRuntimeLibraryPath(arena, io);
+fn linkNativeBinary(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    compiler_path: compiler.pipeline.CompilerPath,
+    llvm_ir_path: []const u8,
+    binary_output_path: []const u8,
+) !void {
+    const runtime_library_path = try resolveRuntimeLibraryPath(arena, io, switch (compiler_path) {
+        .current => "libmatcha_runtime.a",
+        .next => "libmatcha_plain_runtime.a",
+    });
 
     if (std.fs.path.dirname(binary_output_path)) |directory| {
         try std.Io.Dir.cwd().createDirPath(io, directory);
@@ -73,7 +82,18 @@ fn linkNativeBinary(arena: std.mem.Allocator, io: std.Io, llvm_ir_path: []const 
         llvm_ir_path,
         runtime_library_path,
     });
-    try appendGarbageCollectorLinkerFlags(arena, io, &argv);
+    if (builtin.os.tag == .linux) {
+        // Ubuntu's clang defaults to PIE executables, but the current runtime
+        // static library is not built with PIE-compatible relocations.
+        try argv.append(arena, "-no-pie");
+        // Zig-generated objects omit GNU-stack metadata. Mark the final binary
+        // explicitly so GNU ld does not infer an executable stack or warn.
+        try argv.append(arena, "-Wl,-z,noexecstack");
+    }
+    switch (compiler_path) {
+        .current => try appendGarbageCollectorLinkerFlags(arena, io, &argv),
+        .next => {},
+    }
     try argv.appendSlice(arena, &.{
         "-o",
         binary_output_path,
@@ -90,15 +110,7 @@ fn appendGarbageCollectorLinkerFlags(arena: std.mem.Allocator, io: std.Io, argv:
             try argv.append(arena, try std.fmt.allocPrint(arena, "-L{s}", .{gc_library_dir}));
             try argv.append(arena, "-lgc");
         },
-        .linux => {
-            // Ubuntu's clang defaults to PIE executables, but the current runtime
-            // static library is not built with PIE-compatible relocations.
-            try argv.append(arena, "-no-pie");
-            // Zig-generated objects omit GNU-stack metadata. Mark the final binary
-            // explicitly so GNU ld does not infer an executable stack or warn.
-            try argv.append(arena, "-Wl,-z,noexecstack");
-            try argv.append(arena, "-lgc");
-        },
+        .linux => try argv.append(arena, "-lgc"),
         else => return error.UnsupportedHostPlatform,
     }
 }
@@ -137,11 +149,11 @@ fn brewPrefix(arena: std.mem.Allocator, io: std.Io, package_name: []const u8) ![
     return arena.dupe(u8, std.mem.trimEnd(u8, result.stdout, "\r\n"));
 }
 
-fn resolveRuntimeLibraryPath(arena: std.mem.Allocator, io: std.Io) ![]const u8 {
+fn resolveRuntimeLibraryPath(arena: std.mem.Allocator, io: std.Io, library_file_name: []const u8) ![]const u8 {
     const self_exe_path = try std.process.executablePathAlloc(io, arena);
     const executable_directory = std.fs.path.dirname(self_exe_path) orelse return error.UnexpectedExecutablePath;
     const install_prefix = std.fs.path.dirname(executable_directory) orelse return error.UnexpectedExecutablePath;
-    return std.fs.path.join(arena, &.{ install_prefix, "lib", "libmatcha_runtime.a" });
+    return std.fs.path.join(arena, &.{ install_prefix, "lib", library_file_name });
 }
 
 fn runChildProcess(io: std.Io, argv: []const []const u8) !void {

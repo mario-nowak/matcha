@@ -196,5 +196,20 @@ pub const Parser = struct {
                 try std.testing.expectEqual(.current, command.run.compiler_path);
             }
         };
+
+        pub const emit_format = struct {
+            test "emits the control flow graphs when emit has the --control-flow-graphs flag" {
+                const command_line = "matcha emit --control-flow-graphs examples/learning-matcha.mt";
+                var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena_state.deinit();
+                var iter = try std.process.Args.IteratorGeneral(.{}).init(std.testing.allocator, command_line);
+                defer iter.deinit();
+                _ = iter.next();
+
+                const command = try parser.parse(arena_state.allocator(), std.testing.io, &iter);
+
+                try std.testing.expectEqual(.control_flow_graphs, command.emit.format);
+            }
+        };
     };
 };

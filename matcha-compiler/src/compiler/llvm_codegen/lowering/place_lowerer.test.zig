@@ -25,7 +25,7 @@ pub const PlaceLowerer = struct {
 
         test "lowers an indexed target to an array element" {
             const source =
-                \\val numbers = [1];
+                \\var numbers = [1];
                 \\numbers[0] = 2;
             ;
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

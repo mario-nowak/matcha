@@ -50,7 +50,7 @@ test "while loops and headless loops update values until leave" {
 test "a function can end with a loop that only exits through return" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item firstAbove(numbers: int[], limit: int): int = {
+        \\item firstAbove(numbers: [3]int, limit: int): int = {
         \\    var index = 0;
         \\    loop {
         \\        if numbers[index] > limit {

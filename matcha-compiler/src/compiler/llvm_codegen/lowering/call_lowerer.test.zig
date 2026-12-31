@@ -213,36 +213,6 @@ pub const CallLowerer = struct {
 
                 try expect(decisions.get(call_expression.id).?).toMatch(.{ .builtin = .read_line });
             }
-
-            test "lowers getArguments to a builtin call" {
-                const source =
-                    \\item { getArguments } = import "builtin";
-                    \\val arguments = getArguments();
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupLowererFixture(lowering.CallLowerer, &arena, source);
-                const call_expression = fixture.analyzed_program.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value;
-
-                const decisions = try fixture.lowerer.lower(fixture.analyzed_program);
-
-                try expect(decisions.get(call_expression.id).?).toMatch(.{ .builtin = .get_arguments });
-            }
-
-            test "lowers startProcess to a builtin call" {
-                const source =
-                    \\item { startProcess } = import "builtin";
-                    \\val output = startProcess("echo", ["hello"]);
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupLowererFixture(lowering.CallLowerer, &arena, source);
-                const call_expression = fixture.analyzed_program.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value;
-
-                const decisions = try fixture.lowerer.lower(fixture.analyzed_program);
-
-                try expect(decisions.get(call_expression.id).?).toMatch(.{ .builtin = .start_process });
-            }
         };
 
         pub const methods = struct {
@@ -259,21 +229,6 @@ pub const CallLowerer = struct {
                 const decisions = try fixture.lowerer.lower(fixture.analyzed_program);
 
                 try expect(decisions.get(call_expression.id).?).toMatch(.{ .string_method = .trim });
-            }
-
-            test "lowers split on a string to a string method call" {
-                const source =
-                    \\val text = "a,b";
-                    \\val parts = text.split(",");
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupLowererFixture(lowering.CallLowerer, &arena, source);
-                const call_expression = fixture.analyzed_program.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value;
-
-                const decisions = try fixture.lowerer.lower(fixture.analyzed_program);
-
-                try expect(decisions.get(call_expression.id).?).toMatch(.{ .string_method = .split });
             }
 
             test "lowers toInt on a string to a string method call" {
@@ -334,36 +289,6 @@ pub const CallLowerer = struct {
                 const decisions = try fixture.lowerer.lower(fixture.analyzed_program);
 
                 try expect(decisions.get(call_expression.id).?).toMatch(.{ .integer_method = .to_string });
-            }
-
-            test "lowers append on an array to an array method call" {
-                const source =
-                    \\val numbers = [1];
-                    \\numbers.append(2);
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupLowererFixture(lowering.CallLowerer, &arena, source);
-                const call_expression = fixture.analyzed_program.resolved_program.program.modules[0].statements[1].kind.expression_statement.expression;
-
-                const decisions = try fixture.lowerer.lower(fixture.analyzed_program);
-
-                try expect(decisions.get(call_expression.id).?).toMatch(.{ .array_method = .append });
-            }
-
-            test "lowers join on a string array to an array method call" {
-                const source =
-                    \\val words = ["a", "b"];
-                    \\val sentence = words.join(" ");
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupLowererFixture(lowering.CallLowerer, &arena, source);
-                const call_expression = fixture.analyzed_program.resolved_program.program.modules[0].statements[1].kind.binding_declaration.value;
-
-                const decisions = try fixture.lowerer.lower(fixture.analyzed_program);
-
-                try expect(decisions.get(call_expression.id).?).toMatch(.{ .array_method = .join });
             }
         };
     };

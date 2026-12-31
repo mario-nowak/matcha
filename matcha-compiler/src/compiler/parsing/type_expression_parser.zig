@@ -22,14 +22,10 @@ pub const TypeExpressionParser = struct {
     }
 
     pub fn parse(self: *@This()) CompileError!*type_expressions.TypeExpression {
-        const primary = try self.parsePrimary();
-        return self.parseArraySuffixes(primary);
-    }
-
-    fn parsePrimary(self: *@This()) CompileError!*type_expressions.TypeExpression {
         const token = try self.lexer.next();
         switch (token.kind) {
             .identifier => return self.allocateTypeExpression(.{ .named = .{ .name_token = token } }),
+            .left_bracket => return self.parseArrayTypeExpression(token),
             else => {
                 try self.diagnostic_store.emitErrorFromToken(token, "expected type annotation");
                 return error.DiagnosticsEmitted;
@@ -37,30 +33,24 @@ pub const TypeExpressionParser = struct {
         }
     }
 
-    fn parseArraySuffixes(
-        self: *@This(),
-        base_type_expression: *type_expressions.TypeExpression,
-    ) CompileError!*type_expressions.TypeExpression {
-        var type_expression = base_type_expression;
-
-        while ((try self.lexer.peek()).kind == .left_bracket) {
-            const left_bracket_token = try self.lexer.next();
-            const right_bracket_token = try self.lexer.next();
-            if (right_bracket_token.kind != .right_bracket) {
-                try self.diagnostic_store.emitErrorFromToken(right_bracket_token, "expected ']' after array type suffix");
-                return error.DiagnosticsEmitted;
-            }
-
-            type_expression = try self.allocateTypeExpression(.{
-                .array = .{
-                    .element_type = type_expression,
-                    .left_bracket_token = left_bracket_token,
-                    .right_bracket_token = right_bracket_token,
-                },
-            });
+    fn parseArrayTypeExpression(self: *@This(), left_bracket_token: lexing.Token) CompileError!*type_expressions.TypeExpression {
+        const length_token = try self.lexer.next();
+        if (length_token.kind != .int_literal) {
+            try self.diagnostic_store.emitErrorFromToken(length_token, "expected the length of the array type");
+            return error.DiagnosticsEmitted;
+        }
+        const right_bracket_token = try self.lexer.next();
+        if (right_bracket_token.kind != .right_bracket) {
+            try self.diagnostic_store.emitErrorFromToken(right_bracket_token, "expected ']' after the length of the array type");
+            return error.DiagnosticsEmitted;
         }
 
-        return type_expression;
+        return self.allocateTypeExpression(.{ .array = .{
+            .left_bracket_token = left_bracket_token,
+            .length_token = length_token,
+            .right_bracket_token = right_bracket_token,
+            .element_type = try self.parse(),
+        } });
     }
 
     fn allocateTypeExpression(

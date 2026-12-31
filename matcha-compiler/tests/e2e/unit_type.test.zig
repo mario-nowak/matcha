@@ -128,7 +128,7 @@ test "match expressions can evaluate to unit" {
 test "an array can be constructed with unit elements" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val unit_array: unit[] = [unit, unit, unit];
+        \\val unit_array: [3]unit = [unit, unit, unit];
         \\printInt(unit_array.length);
     ;
 
@@ -140,7 +140,7 @@ test "an array can be constructed with unit elements" {
 
 test "an array of unit elements can be accessed" {
     const source =
-        \\val unit_array: unit[] = [unit, unit, unit];
+        \\val unit_array: [3]unit = [unit, unit, unit];
         \\val first_element: unit = unit_array[0];
     ;
 
@@ -152,7 +152,7 @@ test "an array of unit elements can be accessed" {
 
 test "accessing an array of unit element out of bounds results in a panic" {
     const source =
-        \\val unit_array: unit[] = [unit, unit, unit];
+        \\val unit_array: [3]unit = [unit, unit, unit];
         \\val first_element: unit = unit_array[3];
     ;
 
@@ -166,7 +166,7 @@ test "accessing an array of unit element out of bounds results in a panic" {
 test "the values of an array of unit elements are evaluated" {
     const source =
         \\item { printString } = import "builtin";
-        \\val unit_array: unit[] = [
+        \\val unit_array: [3]unit = [
         \\    printString("Hello, world!"),
         \\    printString("Hello, world!"),
         \\    printString("Hello, world!")
@@ -182,7 +182,7 @@ test "the values of an array of unit elements are evaluated" {
 test "an array of unit elements can be iterated over" {
     const source =
         \\item { printString } = import "builtin";
-        \\val unit_array: unit[] = [unit, unit, unit];
+        \\val unit_array: [3]unit = [unit, unit, unit];
         \\for element in unit_array {
         \\    printString("Hello, world!");
         \\}
@@ -194,24 +194,10 @@ test "an array of unit elements can be iterated over" {
     try e2e.expectSuccessOutput(&result, "Hello, world!\nHello, world!\nHello, world!\n");
 }
 
-test "an array of unit elements can be appended to" {
-    const source =
-        \\item { printInt } = import "builtin";
-        \\var unit_array: unit[] = [unit, unit, unit];
-        \\unit_array.append(unit);
-        \\printInt(unit_array.length);
-    ;
-
-    var result = try e2e.runSource("unit_literal_array.mt", source);
-    defer result.deinit();
-
-    try e2e.expectSuccessOutput(&result, "4\n");
-}
-
 test "an element of an array of unit elements can be assigned to" {
     const source =
         \\item { printString, printInt } = import "builtin";
-        \\var unit_array: unit[] = [unit, unit, unit];
+        \\var unit_array: [3]unit = [unit, unit, unit];
         \\unit_array[1] = printString("evaluated");
         \\printInt(unit_array.length);
     ;
@@ -224,7 +210,7 @@ test "an element of an array of unit elements can be assigned to" {
 
 test "assigning to an element of an array of unit elements out of bounds results in a panic" {
     const source =
-        \\var unit_array: unit[] = [unit, unit, unit];
+        \\var unit_array: [3]unit = [unit, unit, unit];
         \\unit_array[3] = unit;
     ;
 
@@ -237,7 +223,7 @@ test "assigning to an element of an array of unit elements out of bounds results
 test "the elements of an array of unit elements can be used in a for-in loop" {
     const source =
         \\item { printString } = import "builtin";
-        \\val unit_array: unit[] = [unit, unit, unit];
+        \\val unit_array: [3]unit = [unit, unit, unit];
         \\for element in unit_array {
         \\    val x: unit = element;
         \\    printString("iterated");
@@ -250,42 +236,13 @@ test "the elements of an array of unit elements can be used in a for-in loop" {
     try e2e.expectSuccessOutput(&result, "iterated\niterated\niterated\n");
 }
 
-test "an empty array of unit elements can be appended to" {
-    const source =
-        \\item { printInt } = import "builtin";
-        \\var unit_array: unit[] = [];
-        \\unit_array.append(unit);
-        \\unit_array.append(unit);
-        \\printInt(unit_array.length);
-    ;
-
-    var result = try e2e.runSource("unit_literal_array.mt", source);
-    defer result.deinit();
-
-    try e2e.expectSuccessOutput(&result, "2\n");
-}
-
-test "the argument of an append to an array of unit elements is evaluated" {
-    const source =
-        \\item { printString, printInt } = import "builtin";
-        \\var unit_array: unit[] = [unit];
-        \\unit_array.append(printString("evaluated"));
-        \\printInt(unit_array.length);
-    ;
-
-    var result = try e2e.runSource("unit_literal_array.mt", source);
-    defer result.deinit();
-
-    try e2e.expectSuccessOutput(&result, "evaluated\n2\n");
-}
-
 test "an array of unit elements can be passed to and returned from functions" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item makeArray(): unit[] = {
+        \\item makeArray(): [2]unit = {
         \\    return [unit, unit];
         \\};
-        \\item countOf(array: unit[]): int = {
+        \\item countOf(array: [2]unit): int = {
         \\    return array.length;
         \\};
         \\printInt(countOf(makeArray()));
@@ -300,7 +257,7 @@ test "an array of unit elements can be passed to and returned from functions" {
 test "an array of arrays of unit elements can be constructed and accessed" {
     const source =
         \\item { printInt } = import "builtin";
-        \\val nested: unit[][] = [[unit], [unit, unit]];
+        \\val nested: [3][2]unit = [[unit, unit], [unit, unit], [unit, unit]];
         \\printInt(nested[1].length);
     ;
 
@@ -516,8 +473,7 @@ test "arrays can contain structures without runtime representation" {
         \\item UnitStruct = structure {
         \\    field: unit;
         \\};
-        \\var instances: UnitStruct[] = [UnitStruct { field = unit }, UnitStruct { field = unit }];
-        \\instances.append(UnitStruct { field = printString("appended") });
+        \\val instances: [2]UnitStruct = [UnitStruct { field = unit }, UnitStruct { field = printString("evaluated") }];
         \\val first: UnitStruct = instances[0];
         \\printInt(instances.length);
     ;
@@ -525,7 +481,7 @@ test "arrays can contain structures without runtime representation" {
     var result = try e2e.runSource("unit_structure_array.mt", source);
     defer result.deinit();
 
-    try e2e.expectSuccessOutput(&result, "appended\n3\n");
+    try e2e.expectSuccessOutput(&result, "evaluated\n2\n");
 }
 
 test "multiple erased function arguments are evaluated in order" {

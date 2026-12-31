@@ -283,7 +283,7 @@ This design changes the heap stage. `Box` and `List` are library code, so they n
 The current plan, not yet decided: library `Box<T>` and `List<T>` for one allocator first, and the lease later.
 
 1. It needs generic structures, `linear`, the rules of sections 1 and 2, and the unsafe layer. It needs no contracts.
-2. The two target programs of `compiler-plan.md`, the JSON parser and 1BRC, need one allocator only. So the old path of the compiler can go at this point.
+2. The two target programs of `compiler-plan.md`, the JSON parser and 1BRC, need one allocator only. So both can run without the lease.
 3. It is built in the shape of the final design: a `Memory<T>` layer with a pointer and the pool, "allocate first, then create", and `unbox`, `drain`, `reserve` and `appendWithinCapacity` as in sections 5 and 6.
 4. The lease then arrives as one more type parameter. `Memory<T>` becomes `Memory<T, L>`, and the bodies stay the same.
 5. It does not test a container that is not linear by itself, and it does not test "not after the arena". Both wait for the lease.

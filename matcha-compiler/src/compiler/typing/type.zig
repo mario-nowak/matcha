@@ -27,7 +27,7 @@ pub const Type = union(TypeKind) {
 
     structure: StructureType,
     function: FunctionType,
-    array: TypeId,
+    array: ArrayType,
     @"union": UnionType,
 
     union_constructor: UnionConstructor,
@@ -39,7 +39,7 @@ pub const Type = union(TypeKind) {
             .integer => arena.dupe(u8, "int"),
             .string => arena.dupe(u8, "string"),
             .structure => |structure_type| arena.dupe(u8, symbol_table.getSymbol(structure_type.symbol_id).name),
-            .array => |element_type_id| std.fmt.allocPrint(arena, "{s}[]", .{try store.getType(element_type_id).name(store, symbol_table, arena)}),
+            .array => |array_type| std.fmt.allocPrint(arena, "[{d}]{s}", .{ array_type.length, try store.getType(array_type.element_type_id).name(store, symbol_table, arena) }),
             .function => |function_type| {
                 var parameter_text = std.ArrayList(u8).empty;
                 for (function_type.parameter_type_ids, 0..) |parameter_type_id, index| {
@@ -85,6 +85,11 @@ pub const StructureType = struct {
 pub const StructureTypeField = struct {
     name: []const u8,
     type_id: TypeId,
+};
+
+pub const ArrayType = struct {
+    element_type_id: TypeId,
+    length: u64,
 };
 
 pub const UnionType = struct {

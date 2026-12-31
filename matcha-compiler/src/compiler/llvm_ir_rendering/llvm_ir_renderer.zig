@@ -1,0 +1,68 @@
+const std = @import("std");
+const program_lowering = @import("program_lowering");
+const runtime_symbols = @import("runtime_symbols");
+
+const EqualityFunctionRenderer = @import("equality_function_renderer.zig").EqualityFunctionRenderer;
+const FunctionRenderer = @import("function_renderer.zig").FunctionRenderer;
+const SourcePathRenderer = @import("source_path_renderer.zig").SourcePathRenderer;
+const TypeLayouts = @import("type_layouts.zig").TypeLayouts;
+
+const runtime_declarations = std.fmt.comptimePrint(
+    \\declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+    \\declare void @{s}(i64)
+    \\declare void @{s}(ptr, i64, i64, i64, i64, i64)
+    \\declare void @{s}(ptr, i64, i64, i64)
+    \\declare void @{s}(ptr, i64, i64, i64)
+    \\
+, .{
+    runtime_symbols.builtin_print_int_function_name,
+    runtime_symbols.runtime_panic_index_out_of_bounds_function_name,
+    runtime_symbols.runtime_panic_division_by_zero_function_name,
+    runtime_symbols.runtime_panic_division_overflow_function_name,
+});
+
+pub const LlvmIrRenderer = struct {
+    arena: std.mem.Allocator,
+    target_triple: []const u8,
+    type_layouts: *TypeLayouts,
+    source_path_renderer: *const SourcePathRenderer,
+    equality_function_renderer: *EqualityFunctionRenderer,
+    function_renderer: *FunctionRenderer,
+
+    pub fn init(
+        arena: std.mem.Allocator,
+        target_triple: []const u8,
+        type_layouts: *TypeLayouts,
+        source_path_renderer: *const SourcePathRenderer,
+        equality_function_renderer: *EqualityFunctionRenderer,
+        function_renderer: *FunctionRenderer,
+    ) @This() {
+        return .{
+            .arena = arena,
+            .target_triple = target_triple,
+            .type_layouts = type_layouts,
+            .source_path_renderer = source_path_renderer,
+            .equality_function_renderer = equality_function_renderer,
+            .function_renderer = function_renderer,
+        };
+    }
+
+    pub fn renderProgram(self: *@This(), lowered_program: *const program_lowering.LoweredProgram) ![]const u8 {
+        var functions = std.ArrayList(u8).empty;
+        try functions.appendSlice(self.arena, try self.function_renderer.renderMain(lowered_program));
+        for (lowered_program.functions) |*function| {
+            try functions.append(self.arena, '\n');
+            try functions.appendSlice(self.arena, try self.function_renderer.renderFunction(lowered_program, function));
+        }
+        // These have to come last, because rendering the other functions requests them.
+        try self.equality_function_renderer.renderRequestedFunctions(&functions);
+
+        return std.fmt.allocPrint(self.arena, "target triple = \"{s}\"\n\n{s}\n{s}{s}\n{s}", .{
+            self.target_triple,
+            runtime_declarations,
+            self.type_layouts.definitions.items,
+            try self.source_path_renderer.renderConstants(),
+            functions.items,
+        });
+    }
+};

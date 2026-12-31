@@ -9,9 +9,9 @@ item Point = structure {
         y = 0,
     };
 
-    item invert(self: Point): unit = {
-        self.x *= -1;
-        self.y *= -1;
+    item inverted(self: Point): Point = .{
+        x = -self.x,
+        y = -self.y,
     };
 
     item movedBy(self: Point, other: Point): Point = .{
@@ -31,6 +31,5 @@ val offset: Point = .{
     x = 3,
     y = 6,
 };
-val other_point = origin.movedBy(offset);
-other_point.invert();
+val other_point = origin.movedBy(offset).inverted();
 other_point.print();

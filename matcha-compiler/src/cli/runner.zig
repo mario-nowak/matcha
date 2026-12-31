@@ -34,6 +34,7 @@ pub fn run(
                 io,
                 emit_command.input_path,
                 emit_command.output_path,
+                emit_command.format,
                 emit_command.compiler_path,
                 &diagnostic_store,
                 &source_registry,
@@ -106,7 +107,6 @@ pub fn reportUnreportedError(io: std.Io, run_error: anyerror) void {
         error.OutputFileUnwritable,
         error.ChildProcessFailed,
         error.DependencyLookupFailed,
-        error.NextCompilerPathNotImplemented,
         => {},
         else => {
             var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});

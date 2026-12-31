@@ -1,0 +1,20 @@
+pub const LoweredProgram = @import("lowered_program.zig").LoweredProgram;
+pub const LoweredFunction = @import("lowered_program.zig").LoweredFunction;
+pub const FunctionControlFlowGraph = @import("lowered_program.zig").FunctionControlFlowGraph;
+pub const Local = @import("lowered_program.zig").Local;
+pub const LocalId = @import("lowered_program.zig").LocalId;
+pub const Block = @import("lowered_program.zig").Block;
+pub const BlockId = @import("lowered_program.zig").BlockId;
+pub const Place = @import("lowered_program.zig").Place;
+pub const Projection = @import("lowered_program.zig").Projection;
+pub const Operand = @import("lowered_program.zig").Operand;
+pub const Constant = @import("lowered_program.zig").Constant;
+pub const Instruction = @import("lowered_program.zig").Instruction;
+pub const InstructionKind = @import("lowered_program.zig").InstructionKind;
+pub const Value = @import("lowered_program.zig").Value;
+pub const BinaryOperation = @import("lowered_program.zig").BinaryOperation;
+pub const Terminator = @import("lowered_program.zig").Terminator;
+
+pub const ProgramLowerer = @import("program_lowerer.zig").ProgramLowerer;
+pub const FunctionControlFlowGraphBuilder = @import("function_control_flow_graph_builder.zig").FunctionControlFlowGraphBuilder;
+pub const LoweredProgramPrinter = @import("lowered_program_printer.zig").LoweredProgramPrinter;

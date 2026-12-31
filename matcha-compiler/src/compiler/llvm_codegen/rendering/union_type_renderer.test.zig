@@ -37,7 +37,7 @@ pub const UnionTypeRenderer = struct {
         test "renders each payload with its llvm type" {
             const source =
                 \\item User = structure { name: string; };
-                \\item Payload = union { Number: int, Text: string, Owner: User, Owners: User[] };
+                \\item Payload = union { Number: int, Text: string, Owner: User, Owners: [2]User };
             ;
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
@@ -65,22 +65,6 @@ pub const UnionTypeRenderer = struct {
 
             try expect(rendered).toMatch(
                 \\%matcha.module.main.union.Signal.case.Ready = type { i32 }
-            );
-        }
-
-        test "renders a payload that refers to its own union as a pointer" {
-            const source =
-                \\item Tree = union { Leaf: int, Parent: Tree };
-            ;
-            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-            defer arena.deinit();
-            const fixture = try setupUnionTypeRendererFixture(&arena, source);
-
-            const rendered = try fixture.union_type_renderer.renderUnionTypeDefinitions(&fixture.lowered_program);
-
-            try expect(rendered).toMatch(
-                \\%matcha.module.main.union.Tree.case.Leaf = type { i32, i64 }
-                \\%matcha.module.main.union.Tree.case.Parent = type { i32, ptr }
             );
         }
 

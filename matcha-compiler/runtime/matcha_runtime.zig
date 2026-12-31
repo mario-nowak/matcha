@@ -1,5 +1,12 @@
 const std = @import("std");
 const runtime_symbols = @import("runtime_symbols");
+const plain_runtime = @import("plain_runtime.zig");
+
+const panic = plain_runtime.reportAndExit;
+const stderr_file_descriptor = plain_runtime.stderr_file_descriptor;
+const writeSourceLocation = plain_runtime.writeSourceLocation;
+const writeStdout = plain_runtime.writeStdout;
+const writeTo = plain_runtime.writeTo;
 
 // Exports every runtime function under the name the compiler uses for it.
 comptime {
@@ -7,7 +14,6 @@ comptime {
     @export(&allocate, .{ .name = runtime_symbols.runtime_allocate_function_name });
     @export(&allocateAtomic, .{ .name = runtime_symbols.runtime_allocate_atomic_function_name });
     @export(&arrayAppendSlot, .{ .name = runtime_symbols.runtime_array_append_slot_function_name });
-    @export(&printInt, .{ .name = runtime_symbols.builtin_print_int_function_name });
     @export(&printString, .{ .name = runtime_symbols.builtin_print_string_function_name });
     @export(&readFile, .{ .name = runtime_symbols.builtin_read_file_function_name });
     @export(&readFileChunk, .{ .name = runtime_symbols.builtin_read_file_chunk_function_name });
@@ -24,22 +30,15 @@ comptime {
     @export(&stringSlice, .{ .name = runtime_symbols.builtin_string_slice_method_name });
     @export(&arrayJoin, .{ .name = runtime_symbols.builtin_array_join_method_name });
     @export(&intToString, .{ .name = runtime_symbols.builtin_int_to_string_method_name });
-    @export(&panicIndexOutOfBounds, .{ .name = runtime_symbols.runtime_panic_index_out_of_bounds_function_name });
     @export(&panicStringIndexOutOfBounds, .{ .name = runtime_symbols.runtime_panic_string_index_out_of_bounds_function_name });
-    @export(&panicDivisionByZero, .{ .name = runtime_symbols.runtime_panic_division_by_zero_function_name });
-    @export(&panicDivisionOverflow, .{ .name = runtime_symbols.runtime_panic_division_overflow_function_name });
 }
 
 extern fn GC_init() void;
 extern fn GC_malloc(size: usize) ?*anyopaque;
 extern fn GC_malloc_atomic(size: usize) ?*anyopaque;
-extern fn write(fd: c_int, buf: [*]const u8, count: usize) isize;
 
 var threaded_io: std.Io.Threaded = .init_single_threaded;
 const io = threaded_io.io();
-
-const stdout_file_descriptor: c_int = 1;
-const stderr_file_descriptor: c_int = 2;
 
 const MatchaString = extern struct {
     ptr: [*]const u8,
@@ -51,24 +50,6 @@ const ArrayHeader = extern struct {
     capacity: i64,
     data: ?*anyopaque,
 };
-
-fn writeTo(file_descriptor: c_int, bytes: []const u8) void {
-    if (bytes.len == 0) {
-        return;
-    }
-
-    _ = write(file_descriptor, bytes.ptr, bytes.len);
-}
-
-fn writeStdout(bytes: []const u8) void {
-    writeTo(stdout_file_descriptor, bytes);
-}
-
-fn panic(message: []const u8) noreturn {
-    writeTo(stderr_file_descriptor, message);
-    writeTo(stderr_file_descriptor, "\n");
-    std.process.exit(1);
-}
 
 fn isWhitespace(byte: u8) bool {
     return switch (byte) {
@@ -148,12 +129,6 @@ fn arrayAppendSlot(header: *ArrayHeader, element_size: usize) callconv(.c) ?*any
     const slot: [*]u8 = data_bytes + (length * element_size);
     header.length += 1;
     return @ptrCast(slot);
-}
-
-fn printInt(value: i64) callconv(.c) void {
-    var buffer: [32]u8 = undefined;
-    const formatted = std.fmt.bufPrint(&buffer, "{d}\n", .{value}) catch unreachable;
-    writeStdout(formatted);
 }
 
 fn printString(ptr: [*]const u8, len: usize) callconv(.c) void {
@@ -516,37 +491,9 @@ fn intToString(out: *MatchaString, value: i64) callconv(.c) void {
     out.* = copyBytesToAtomic(rendered);
 }
 
-/// Writes ` --> path:line:column` on its own line, like the location of a compile error. The path has no length limit,
-/// so it is written directly instead of through a fixed buffer.
-fn writeSourceLocation(path_pointer: [*]const u8, path_length: usize, line: usize, column: usize) void {
-    var buffer: [64]u8 = undefined;
-    writeTo(stderr_file_descriptor, "\n  --> ");
-    writeTo(stderr_file_descriptor, path_pointer[0..path_length]);
-    writeTo(stderr_file_descriptor, std.fmt.bufPrint(&buffer, ":{d}:{d}", .{ line, column }) catch unreachable);
-}
-
-fn panicIndexOutOfBounds(path_pointer: [*]const u8, path_length: usize, line: usize, column: usize, index: i64, length: usize) callconv(.c) noreturn {
-    writeTo(stderr_file_descriptor, "runtime error: array index out of bounds");
-    writeSourceLocation(path_pointer, path_length, line, column);
-    var buffer: [128]u8 = undefined;
-    panic(std.fmt.bufPrint(&buffer, "\n  index {d} is out of bounds for length {d}", .{ index, length }) catch unreachable);
-}
-
 fn panicStringIndexOutOfBounds(path_pointer: [*]const u8, path_length: usize, line: usize, column: usize, index: i64, length: usize) callconv(.c) noreturn {
     writeTo(stderr_file_descriptor, "runtime error: string index out of bounds");
     writeSourceLocation(path_pointer, path_length, line, column);
     var buffer: [128]u8 = undefined;
     panic(std.fmt.bufPrint(&buffer, "\n  index {d} is out of bounds for length {d}", .{ index, length }) catch unreachable);
-}
-
-fn panicDivisionByZero(path_pointer: [*]const u8, path_length: usize, line: usize, column: usize) callconv(.c) noreturn {
-    writeTo(stderr_file_descriptor, "runtime error: division by zero");
-    writeSourceLocation(path_pointer, path_length, line, column);
-    panic("");
-}
-
-fn panicDivisionOverflow(path_pointer: [*]const u8, path_length: usize, line: usize, column: usize) callconv(.c) noreturn {
-    writeTo(stderr_file_descriptor, "runtime error: integer overflow in division");
-    writeSourceLocation(path_pointer, path_length, line, column);
-    panic("");
 }
