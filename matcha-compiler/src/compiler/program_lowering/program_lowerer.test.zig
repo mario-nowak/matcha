@@ -705,23 +705,5 @@ pub const ProgramLowerer = struct {
                 );
             }
         };
-
-        pub const unsupported_types = struct {
-            test "rejects a string" {
-                const source =
-                    \\val name = "Matcha";
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                var fixture = try setupProgramLowererFixture(&arena, source);
-
-                const result = fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
-
-                try expect(result).toBeError(error.DiagnosticsEmitted);
-                try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "strings are not supported with --next yet" },
-                });
-            }
-        };
     };
 };

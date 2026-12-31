@@ -10,7 +10,6 @@ pub const TypeKind = enum {
     unit,
     boolean,
     integer,
-    string,
     structure,
     function,
     array,
@@ -23,7 +22,6 @@ pub const Type = union(TypeKind) {
     unit,
     boolean,
     integer,
-    string,
 
     structure: StructureType,
     function: FunctionType,
@@ -37,7 +35,6 @@ pub const Type = union(TypeKind) {
             .unit => arena.dupe(u8, "unit"),
             .boolean => arena.dupe(u8, "boolean"),
             .integer => arena.dupe(u8, "int"),
-            .string => arena.dupe(u8, "string"),
             .structure => |structure_type| arena.dupe(u8, symbol_table.getSymbol(structure_type.symbol_id).name),
             .array => |array_type| std.fmt.allocPrint(arena, "[{d}]{s}", .{ array_type.length, try store.getType(array_type.element_type_id).name(store, symbol_table, arena) }),
             .function => |function_type| {
@@ -112,28 +109,7 @@ pub const FunctionType = struct {
     return_type_id: TypeId,
 };
 
-pub const ArrayInstanceMethod = enum {
-    append,
-    join,
-};
-
 pub const ArrayInstanceField = enum {
-    length,
-};
-
-pub const StringInstanceMethod = enum {
-    trim,
-    split,
-    to_int,
-    slice,
-    get_byte_at,
-};
-
-pub const IntegerInstanceMethod = enum {
-    to_string,
-};
-
-pub const StringInstanceField = enum {
     length,
 };
 
@@ -152,11 +128,7 @@ pub const MemberAccess = union(enum) {
         owner_symbol_id: symbols.SymbolId,
         function_symbol_id: symbols.SymbolId,
     },
-    string_instance_field_access: StringInstanceField,
     array_instance_field_access: ArrayInstanceField,
-    array_instance_method_access: ArrayInstanceMethod,
-    integer_instance_method_access: IntegerInstanceMethod,
-    string_instance_method_access: StringInstanceMethod,
 };
 
 pub const TypeIdBySymbolId = std.AutoHashMap(symbols.SymbolId, TypeId);

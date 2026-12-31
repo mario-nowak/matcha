@@ -1,4 +1,4 @@
-item { printString } = import "builtin";
+item { printInt } = import "builtin";
 
 item Point = structure {
     x: int;
@@ -21,9 +21,11 @@ item Point = structure {
 
     item length(self: Point): int = self.x * self.x + self.y * self.y;
 
-    item print(self: Point): unit = printString(
-        "Point { x = " + self.x.toString() + ", y = " + self.y.toString() + " } (length: " + self.length().toString() + ")"
-    );
+    item print(self: Point): unit = {
+        printInt(self.x);
+        printInt(self.y);
+        printInt(self.length());
+    };
 };
 
 val origin = Point.origin();

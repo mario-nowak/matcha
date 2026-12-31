@@ -8,5 +8,5 @@ test "structure methods smoke test prints the inverted point" {
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expectEqualStrings("Point { x = -3, y = -6 } (length: 45)\n", result.stdout);
+    try std.testing.expectEqualStrings("-3\n-6\n45\n", result.stdout);
 }

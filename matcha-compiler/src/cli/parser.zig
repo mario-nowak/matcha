@@ -1,10 +1,8 @@
 const std = @import("std");
 const clap = @import("clap");
-const matcha = @import("matcha");
 
 const Command = @import("command.zig").Command;
 const HelpTopic = @import("command.zig").HelpTopic;
-const CompilerPath = matcha.compiler.pipeline.CompilerPath;
 
 const Subcommand = enum {
     help,
@@ -27,7 +25,6 @@ const top_level_params = clap.parseParamsComptime(
 const command_params = clap.parseParamsComptime(
     \\-h, --help            Display this help and exit.
     \\    --output <str>    Write output to this path.
-    \\    --next            Use the next compiler path. It does not support strings yet.
     \\<str>
     \\
 );
@@ -35,8 +32,7 @@ const command_params = clap.parseParamsComptime(
 const emit_params = clap.parseParamsComptime(
     \\-h, --help            Display this help and exit.
     \\    --output <str>    Write output to this path.
-    \\    --next            Use the next compiler path. It does not support strings yet.
-    \\    --control-flow-graphs    Emit the control flow graphs of the next compiler path instead of LLVM IR.
+    \\    --control-flow-graphs    Emit the control flow graphs instead of LLVM IR.
     \\<str>
     \\
 );
@@ -89,9 +85,9 @@ pub fn writeHelp(io: std.Io, topic: ?HelpTopic) !void {
                 "  matcha help\n" ++
                 "  matcha --help\n" ++
                 "  matcha --version\n" ++
-                "  matcha emit [--next] [--control-flow-graphs] <input.mt> [--output <file.ll>]\n" ++
-                "  matcha build [--next] <input.mt> [--output <binary>]\n" ++
-                "  matcha run [--next] <input.mt> [-- <program args...>]\n\n" ++
+                "  matcha emit [--control-flow-graphs] <input.mt> [--output <file.ll>]\n" ++
+                "  matcha build <input.mt> [--output <binary>]\n" ++
+                "  matcha run <input.mt> [-- <program args...>]\n\n" ++
                 "Commands:\n" ++
                 "  help     Show this help message\n" ++
                 "  emit     Emit LLVM IR or control flow graphs\n" ++
@@ -106,17 +102,15 @@ pub fn writeHelp(io: std.Io, topic: ?HelpTopic) !void {
         .build => try clap.helpToFile(io, .stdout(), clap.Help, &command_params, .{}),
         .run => try stdout.writeAll(
             "Usage:\n" ++
-                "  matcha run [--next] <input.mt> [-- <program args...>]\n\n" ++
+                "  matcha run <input.mt> [-- <program args...>]\n\n" ++
                 "Options:\n" ++
-                "  -h, --help  Display this help and exit.\n" ++
-                "      --next  Use the next compiler path. It does not support strings yet.\n",
+                "  -h, --help  Display this help and exit.\n",
         ),
     }
 }
 
 const run_params = clap.parseParamsComptime(
     \\-h, --help  Display this help and exit.
-    \\    --next  Use the next compiler path. It does not support strings yet.
     \\<str>
     \\
 );
@@ -156,10 +150,6 @@ fn validateInputPath(io: std.Io, input_path: []const u8) !void {
     return error.InputPathWithoutMatchaExtension;
 }
 
-fn selectCompilerPath(next_flag_count: usize) CompilerPath {
-    return if (next_flag_count > 0) .next else .current;
-}
-
 fn parseEmitCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: anytype) !Command {
     var diagnostic = clap.Diagnostic{};
     const result = clap.parseEx(
@@ -186,7 +176,6 @@ fn parseEmitCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: any
         .input_path = input_path,
         .output_path = result.args.output,
         .format = if (result.args.@"control-flow-graphs" != 0) .control_flow_graphs else .llvm_ir,
-        .compiler_path = selectCompilerPath(result.args.next),
     } };
 }
 
@@ -215,7 +204,6 @@ fn parseBuildCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: an
     return .{ .build = .{
         .input_path = input_path,
         .output_path = result.args.output,
-        .compiler_path = selectCompilerPath(result.args.next),
     } };
 }
 
@@ -257,6 +245,5 @@ fn parseRunCommand(arena: std.mem.Allocator, io: std.Io, argument_iterator: anyt
     return .{ .run = .{
         .input_path = input_path,
         .program_arguments = try program_arguments.toOwnedSlice(arena),
-        .compiler_path = selectCompilerPath(result.args.next),
     } };
 }

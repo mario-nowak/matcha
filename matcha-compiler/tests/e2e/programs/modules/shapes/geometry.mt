@@ -17,7 +17,7 @@ export item scaled(point: Point): Point = .{
     y = double(point.y),
 };
 
-export item describe(shape: Shape): string = match shape {
-    .Dot(point) => "dot with length " + point.length().toString(),
-    .Empty => "empty",
+export item measure(shape: Shape): int = match shape {
+    .Dot(point) => point.length(),
+    .Empty => 0,
 };

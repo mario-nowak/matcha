@@ -1,16 +1,16 @@
-item { printString } = import "builtin";
-item { Point, Shape, scaled, describe } = import "geometry.mt";
+item { printInt } = import "builtin";
+item { Point, Shape, scaled, measure } = import "geometry.mt";
 
-item describeTwice(shape: Shape): string = describe(shape) + " / " + describe(shape);
+item measureTwice(shape: Shape): int = measure(shape) + measure(shape);
 
 // geometry.mt also defines a function named `double`, without exporting it.
-item double(text: string): string = text + text;
+item double(value: int): int = value * 100;
 
 val point: Point = .{
     x = 1,
     y = 2,
 };
-printString(describe(Shape.Dot(scaled(point))));
-printString(describe(Shape.Empty));
-printString(describeTwice(Shape.Empty));
-printString(double("ab"));
+printInt(measure(Shape.Dot(scaled(point))));
+printInt(measure(Shape.Empty));
+printInt(measureTwice(Shape.Dot(point)));
+printInt(double(3));

@@ -7,12 +7,6 @@ const diagnostics = @import("diagnostics");
 const semantic_analysis = @import("semantic_analysis");
 const program_lowering = @import("program_lowering");
 const llvm_ir_rendering = @import("llvm_ir_rendering");
-const llvm_codegen = @import("llvm_codegen");
-
-pub const CompilerPath = enum {
-    current,
-    next,
-};
 
 pub const EmitFormat = enum {
     llvm_ir,
@@ -23,16 +17,11 @@ pub fn generateLlvmIrFromFile(
     arena: std.mem.Allocator,
     io: std.Io,
     input_path: []const u8,
-    compiler_path: CompilerPath,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
     const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
-
-    return switch (compiler_path) {
-        .current => generateLlvmIrOnCurrentPath(arena, io, &analyzed_program, source_registry),
-        .next => generateLlvmIrOnNextPath(arena, io, &analyzed_program, diagnostic_store, source_registry),
-    };
+    return renderLlvmIr(arena, io, &analyzed_program, source_registry);
 }
 
 fn analyzeFile(
@@ -63,34 +52,29 @@ fn analyzeFile(
         structural_validator,
         exit_behavior_analyzer,
     );
-    const runtime_representation_analyzer = semantic_analysis.runtime_representation.RuntimeRepresentationAnalyzer.init(
-        arena,
-    );
     var semantic_analyzer = semantic_analysis.SemanticAnalyzer.init(
         name_resolver,
         node_type_analyzer,
         control_flow_validator,
-        runtime_representation_analyzer,
     );
     return semantic_analyzer.analyzeProgram(&program);
 }
 
-fn generateLlvmIrOnNextPath(
+fn renderLlvmIr(
     arena: std.mem.Allocator,
     io: std.Io,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
-    diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *const sources.SourceRegistry,
 ) ![]const u8 {
-    const lowered_program = try lowerProgram(arena, analyzed_program, diagnostic_store);
+    const lowered_program = try lowerProgram(arena, analyzed_program);
 
     const working_directory = try std.process.currentPathAlloc(io, arena);
-    const module_name_lowerer = llvm_codegen.lowering.ModuleNameLowerer.init(arena, working_directory, source_registry);
-    var type_layouts = llvm_ir_rendering.TypeLayouts.init(arena, analyzed_program, &module_name_lowerer);
+    const module_name_renderer = llvm_ir_rendering.ModuleNameRenderer.init(arena, working_directory, source_registry);
+    var type_layouts = llvm_ir_rendering.TypeLayouts.init(arena, analyzed_program, &module_name_renderer);
     const function_signatures = try llvm_ir_rendering.FunctionSignatures.init(
         arena,
         analyzed_program,
-        &module_name_lowerer,
+        &module_name_renderer,
         &type_layouts,
     );
     const source_path_renderer = llvm_ir_rendering.SourcePathRenderer.init(arena, source_registry);
@@ -117,86 +101,10 @@ fn generateLlvmIrOnNextPath(
 fn lowerProgram(
     arena: std.mem.Allocator,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
-    diagnostic_store: *diagnostics.DiagnosticStore,
 ) !program_lowering.LoweredProgram {
-    var function_control_flow_graph_builder = program_lowering.FunctionControlFlowGraphBuilder.init(arena, diagnostic_store);
+    var function_control_flow_graph_builder = program_lowering.FunctionControlFlowGraphBuilder.init(arena);
     var program_lowerer = program_lowering.ProgramLowerer.init(arena, &function_control_flow_graph_builder);
     return program_lowerer.lowerProgram(analyzed_program);
-}
-
-fn generateLlvmIrOnCurrentPath(
-    arena: std.mem.Allocator,
-    io: std.Io,
-    analyzed_program: *const semantic_analysis.AnalyzedProgram,
-    source_registry: *sources.SourceRegistry,
-) ![]const u8 {
-    var llvm_type_table_lowerer = llvm_codegen.lowering.LlvmTypeTableLowerer.init(arena);
-    var call_lowerer = llvm_codegen.lowering.CallLowerer.init(arena);
-    var member_access_lowerer = llvm_codegen.lowering.MemberAccessLowerer.init(arena);
-    var binary_operation_lowerer = llvm_codegen.lowering.BinaryOperationLowerer.init(arena);
-    var place_lowerer = llvm_codegen.lowering.PlaceLowerer.init(arena);
-    const working_directory = try std.process.currentPathAlloc(io, arena);
-    const module_name_lowerer = llvm_codegen.lowering.ModuleNameLowerer.init(arena, working_directory, source_registry);
-    var structure_layout_lowerer = llvm_codegen.lowering.StructureLayoutLowerer.init(arena, &module_name_lowerer);
-    var union_layout_lowerer = llvm_codegen.lowering.UnionLayoutLowerer.init(arena, &module_name_lowerer);
-    var function_layout_lowerer = llvm_codegen.lowering.FunctionLayoutLowerer.init(arena, &module_name_lowerer);
-
-    var lowering_analyzer = llvm_codegen.lowering.LoweringAnalyzer.init(
-        &llvm_type_table_lowerer,
-        &call_lowerer,
-        &member_access_lowerer,
-        &binary_operation_lowerer,
-        &place_lowerer,
-        &structure_layout_lowerer,
-        &union_layout_lowerer,
-        &function_layout_lowerer,
-    );
-    var function_symbol_generator = llvm_codegen.FunctionSymbolGenerator.init(arena);
-    var function_ir_builder = llvm_codegen.FunctionIrBuilder.init(arena);
-    var runtime_call_emitter = llvm_codegen.RuntimeCallEmitter.init(arena);
-    var runtime_symbol_renderer = llvm_codegen.RuntimeSymbolRenderer.init(arena);
-    var string_literal_renderer = llvm_codegen.StringLiteralRenderer.init(arena);
-    var string_literal_pool = llvm_codegen.StringLiteralPool.init(arena);
-    var string_literal_emitter = llvm_codegen.StringLiteralEmitter.init(arena);
-    var structure_type_renderer = llvm_codegen.StructureTypeRenderer.init(arena);
-    var union_type_renderer = llvm_codegen.UnionTypeRenderer.init(arena);
-
-    var node_emitter = llvm_codegen.NodeEmitter.init(
-        arena,
-        &function_symbol_generator,
-        &function_ir_builder,
-        &runtime_call_emitter,
-        &string_literal_pool,
-        &string_literal_emitter,
-        source_registry,
-    );
-
-    var function_emitter = llvm_codegen.FunctionEmitter.init(
-        arena,
-        &function_symbol_generator,
-        &function_ir_builder,
-        &runtime_call_emitter,
-        &node_emitter,
-    );
-
-    var llvm_module_renderer = llvm_codegen.rendering.LlvmModuleRenderer.init(
-        arena,
-        getLlvmTargetTriple(),
-        &function_emitter,
-        &runtime_call_emitter,
-        &runtime_symbol_renderer,
-        &string_literal_pool,
-        &string_literal_renderer,
-        &structure_type_renderer,
-        &union_type_renderer,
-    );
-
-    var llvm_ir_code_generator = llvm_codegen.LlvmIrCodeGenerator.init(
-        &lowering_analyzer,
-        &llvm_module_renderer,
-    );
-
-    return llvm_ir_code_generator.generateLlvmIr(analyzed_program);
 }
 
 fn generateControlFlowGraphTextFromFile(
@@ -207,7 +115,7 @@ fn generateControlFlowGraphTextFromFile(
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
     const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
-    const lowered_program = try lowerProgram(arena, &analyzed_program, diagnostic_store);
+    const lowered_program = try lowerProgram(arena, &analyzed_program);
     var lowered_program_printer = try program_lowering.LoweredProgramPrinter.init(arena, &lowered_program);
     return lowered_program_printer.printProgram();
 }
@@ -218,12 +126,11 @@ pub fn emitFile(
     input_path: []const u8,
     output_path: ?[]const u8,
     format: EmitFormat,
-    compiler_path: CompilerPath,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) !void {
     const emitted_text = switch (format) {
-        .llvm_ir => try generateLlvmIrFromFile(arena, io, input_path, compiler_path, diagnostic_store, source_registry),
+        .llvm_ir => try generateLlvmIrFromFile(arena, io, input_path, diagnostic_store, source_registry),
         .control_flow_graphs => try generateControlFlowGraphTextFromFile(arena, io, input_path, diagnostic_store, source_registry),
     };
     const resolved_output_path = output_path orelse switch (format) {

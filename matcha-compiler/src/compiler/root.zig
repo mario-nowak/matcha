@@ -8,5 +8,4 @@ pub const diagnostics = @import("diagnostics");
 pub const typing = @import("typing");
 pub const semantic_analysis = @import("semantic_analysis");
 pub const program_lowering = @import("program_lowering");
-pub const llvm_codegen = @import("llvm_codegen");
 pub const pipeline = @import("pipeline.zig");

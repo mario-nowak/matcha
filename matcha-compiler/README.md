@@ -2,7 +2,10 @@
 
 `matcha-compiler` is the current reference compiler for Matcha.
 
-It is still early in development, but it already reads `.mt` source files, parses and analyzes them, emits LLVM IR, and links that IR together with the Matcha runtime into a native executable. The runtime currently uses Boehm GC (`bdw-gc`), and the final native link step is performed through `clang`.
+It is still early in development, but it already reads `.mt` source files, parses and analyzes them, emits LLVM IR, and links that IR together with the Matcha runtime into a native executable. The final native link step is performed through `clang`.
+
+> [!IMPORTANT]
+> The compiler on `main` is being rebuilt without a garbage collector. Until then, it has no strings, no growable arrays and no input or output except `printInt`. For the complete language, use [release 0.4.0](https://github.com/mario-nowak/matcha/releases/tag/matcha-compiler-v0.4.0) and the examples in its tag.
 
 > [!WARNING]
 > This compiler is still experimental. Matcha is currently best understood as a fast-moving `v0.4.0` hobby language project rather than a stable platform.
@@ -21,16 +24,18 @@ This directory contains:
 
 ## Currently implemented
 
-The current compiler supports a practical core language, including:
+The current compiler supports:
 
 - `val` and `var`
-- `int`, `boolean`, and `string`
-- arrays with indexing, `append`, and `length`
+- `int`, `boolean`, and `unit`
+- fixed arrays such as `[4]int`, with indexing and `length`
 - structures with fields, methods, and type functions
 - tagged unions with payloads, methods, and type functions
+- structures, unions, and arrays as plain values: an assignment copies them, and `==` compares their contents
 - `if`, `while`, `for`, `loop`, and `match`, including exhaustive pattern matching on unions
 - short-circuiting `and` and `or`
-- built-ins such as `printInt`, `printString`, `readFile`, `readLine`, and `getArguments`
+- modules
+- the built-in `printInt`
 
 For the most accurate view of what works today, use the examples in [`examples/`](./examples) and the tests in [`tests/e2e/`](./tests/e2e).
 
@@ -49,7 +54,7 @@ matcha --help
 Then try an example program from this repository:
 
 ```sh
-git clone https://github.com/mario-nowak/matcha.git
+git clone --branch matcha-compiler-v0.4.0 https://github.com/mario-nowak/matcha.git
 cd matcha/matcha-compiler
 matcha run examples/learning-matcha.mt
 ```
@@ -65,11 +70,11 @@ xcode-select --install
 From `matcha-compiler/` on macOS:
 
 ```sh
-brew install mise llvm@20 bdw-gc
+brew install mise llvm@20
 mise trust
 mise install
 mise run build
-./zig-out/bin/matcha run examples/learning-matcha.mt
+./zig-out/bin/matcha run examples/shapes.mt
 ```
 
 ## macOS setup
@@ -79,7 +84,7 @@ The documented source-build setup path currently targets macOS and uses Homebrew
 ### 1. Install system dependencies
 
 ```sh
-brew install mise llvm@20 bdw-gc
+brew install mise llvm@20
 ```
 
 ### 2. Trust the repository tool configuration
@@ -100,7 +105,6 @@ That gives you:
 - `zig 0.17.1`
 - Homebrew LLVM 20 on `PATH`
 - `clang` and LLVM tools for linking and IR workflows
-- `bdw-gc` for the runtime and final native binary
 
 ## Installing the released compiler manually
 
@@ -111,10 +115,7 @@ bin/matcha
 lib/libmatcha_runtime.a
 ```
 
-`matcha` also expects:
-
-- `clang` on `PATH`
-- `bdw-gc` installed through Homebrew
+`matcha` also expects `clang` on `PATH`. Release 0.4.0 and older also need `bdw-gc` from Homebrew.
 
 After extraction, verify the install with:
 
@@ -153,20 +154,20 @@ Show CLI help:
 Emit LLVM IR:
 
 ```sh
-./zig-out/bin/matcha emit examples/learning-matcha.mt
+./zig-out/bin/matcha emit examples/shapes.mt
 ```
 
 By default, this writes:
 
 ```text
-examples/learning-matcha-llvm-codegen.ll
+examples/shapes-llvm-codegen.ll
 ```
 
 Build a native binary:
 
 ```sh
-./zig-out/bin/matcha build examples/learning-matcha.mt
-./examples/learning-matcha
+./zig-out/bin/matcha build examples/shapes.mt
+./examples/shapes
 ```
 
 By default, `build` writes a binary next to the source file using the source stem as the output path.
@@ -174,20 +175,20 @@ By default, `build` writes a binary next to the source file using the source ste
 Build to an explicit output path:
 
 ```sh
-./zig-out/bin/matcha build examples/learning-matcha.mt --output ./tmp/learning-matcha
-./tmp/learning-matcha
+./zig-out/bin/matcha build examples/shapes.mt --output ./tmp/shapes
+./tmp/shapes
 ```
 
 Compile and run in one step:
 
 ```sh
-./zig-out/bin/matcha run examples/learning-matcha.mt
+./zig-out/bin/matcha run examples/shapes.mt
 ```
 
-Pass program arguments through `run`:
+Write the control flow graph of each function as text:
 
 ```sh
-./zig-out/bin/matcha run examples/customer-import-audit.mt -- ./sample-input.txt
+./zig-out/bin/matcha emit --control-flow-graphs examples/shapes.mt
 ```
 
 ## Common development commands
@@ -243,13 +244,12 @@ zig build e2e --summary all
 At a high level:
 
 1. `src/cli/` parses commands such as `emit`, `build`, and `run`
-2. `src/compiler/` lexes, parses, performs semantic analysis, and emits LLVM IR
+2. `src/compiler/` lexes, parses, performs semantic analysis, turns each function into a control flow graph, and renders LLVM IR
 3. `src/toolchain/` takes the emitted IR and performs the native link/run workflow
 4. `runtime/` provides the runtime functions linked into compiled programs
 5. the final link step combines:
    - emitted LLVM IR
    - static `libmatcha_runtime.a`
-   - `bdw-gc`
 6. the result is a native executable
 
 Command behavior:
@@ -264,7 +264,7 @@ Command behavior:
 matcha-compiler/
 ├── src/
 │   ├── cli/            # command parsing and CLI execution
-│   ├── compiler/       # lexer, parser, semantic analysis, LLVM IR codegen
+│   ├── compiler/       # lexer, parser, semantic analysis, control flow graphs, LLVM IR
 │   └── toolchain/      # native build/run orchestration and linking
 ├── runtime/            # Matcha runtime linked into compiled programs
 ├── tests/
@@ -276,16 +276,14 @@ matcha-compiler/
 
 ## Examples
 
-Example programs live in [`examples/`](./examples):
+[`shapes.mt`](./examples/shapes.mt) shows what the compiler supports today.
 
-- [`learning-matcha.mt`](./examples/learning-matcha.mt), which gives a guided tour of the currently implemented language
-- [`aoc-2024-01.mt`](./examples/aoc-2024-01.mt), which shows Advent of Code-style parsing and list processing
-- [`customer-import-audit.mt`](./examples/customer-import-audit.mt), which offers a more idiomatic example with structures, unions, normalization, and decision logic
+Two larger programs in [`examples/`](./examples) do not compile at the moment. They are the goal of the rebuild:
 
-If you want one file to read first, start with [`examples/learning-matcha.mt`](./examples/learning-matcha.mt).
+- [`todo-api-round-trip/`](./examples/todo-api-round-trip), a JSON parser with an API client
+- [`one-billion-row-challenge/`](./examples/one-billion-row-challenge)
 
 ## Notes
 
 - The documented setup currently targets macOS.
-- Native linking expects Homebrew-installed `bdw-gc`.
 - The final native link step currently shells out to `clang`.

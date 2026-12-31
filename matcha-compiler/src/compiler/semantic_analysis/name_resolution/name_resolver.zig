@@ -107,10 +107,6 @@ pub const NameResolver = struct {
     fn createBuiltinItemTable(self: *@This()) !ImportableItemByName {
         var builtin_item_table = ImportableItemByName.init(self.arena);
         try self.addPrintIntBuiltinDebuggingFunction(&builtin_item_table);
-        try self.addPrintStringBuiltinDebuggingFunction(&builtin_item_table);
-        try self.addReadFileBuiltinFunction(&builtin_item_table);
-        try self.addReadFileChunkBuiltinFunction(&builtin_item_table);
-        try self.addReadLineBuiltinFunction(&builtin_item_table);
 
         return builtin_item_table;
     }
@@ -134,98 +130,6 @@ pub const NameResolver = struct {
             } },
         });
         try builtin_item_table.put("printInt", .{ .symbol_id = function_id, .is_exported = true });
-    }
-
-    fn addPrintStringBuiltinDebuggingFunction(self: *@This(), builtin_item_table: *ImportableItemByName) !void {
-        const parameter_id = try self.symbol_table.insertSymbol(.{
-            .name = "value",
-            .declared_at = null,
-            .kind = .{ .binding = .{
-                .binding_mutability = .immutable,
-                .declared_type_reference = .{ .builtin = .string },
-            } },
-        });
-        const function_id = try self.symbol_table.insertSymbol(.{
-            .name = "printString",
-            .declared_at = null,
-            .kind = .{ .function = .{
-                .parameter_symbol_ids = try self.arena.dupe(symbols.SymbolId, &.{parameter_id}),
-                .return_type_reference = .{ .builtin = .unit },
-                .implementation_kind = .builtin_print_string,
-            } },
-        });
-        try builtin_item_table.put("printString", .{ .symbol_id = function_id, .is_exported = true });
-    }
-
-    fn addReadFileBuiltinFunction(self: *@This(), builtin_item_table: *ImportableItemByName) !void {
-        const parameter_id = try self.symbol_table.insertSymbol(.{
-            .name = "path",
-            .declared_at = null,
-            .kind = .{ .binding = .{
-                .binding_mutability = .immutable,
-                .declared_type_reference = .{ .builtin = .string },
-            } },
-        });
-        const function_id = try self.symbol_table.insertSymbol(.{
-            .name = "readFile",
-            .declared_at = null,
-            .kind = .{ .function = .{
-                .parameter_symbol_ids = try self.arena.dupe(symbols.SymbolId, &.{parameter_id}),
-                .return_type_reference = .{ .builtin = .string },
-                .implementation_kind = .builtin_read_file,
-            } },
-        });
-        try builtin_item_table.put("readFile", .{ .symbol_id = function_id, .is_exported = true });
-    }
-
-    fn addReadFileChunkBuiltinFunction(self: *@This(), builtin_item_table: *ImportableItemByName) !void {
-        const path_parameter_id = try self.symbol_table.insertSymbol(.{
-            .name = "path",
-            .declared_at = null,
-            .kind = .{ .binding = .{
-                .binding_mutability = .immutable,
-                .declared_type_reference = .{ .builtin = .string },
-            } },
-        });
-        const offset_bytes_parameter_id = try self.symbol_table.insertSymbol(.{
-            .name = "offset_bytes",
-            .declared_at = null,
-            .kind = .{ .binding = .{
-                .binding_mutability = .immutable,
-                .declared_type_reference = .{ .builtin = .integer },
-            } },
-        });
-        const length_bytes_parameter_id = try self.symbol_table.insertSymbol(.{
-            .name = "length_bytes",
-            .declared_at = null,
-            .kind = .{ .binding = .{
-                .binding_mutability = .immutable,
-                .declared_type_reference = .{ .builtin = .integer },
-            } },
-        });
-        const function_id = try self.symbol_table.insertSymbol(.{
-            .name = "readFileChunk",
-            .declared_at = null,
-            .kind = .{ .function = .{
-                .parameter_symbol_ids = try self.arena.dupe(symbols.SymbolId, &.{ path_parameter_id, offset_bytes_parameter_id, length_bytes_parameter_id }),
-                .return_type_reference = .{ .builtin = .string },
-                .implementation_kind = .builtin_read_file_chunk,
-            } },
-        });
-        try builtin_item_table.put("readFileChunk", .{ .symbol_id = function_id, .is_exported = true });
-    }
-
-    fn addReadLineBuiltinFunction(self: *@This(), builtin_item_table: *ImportableItemByName) !void {
-        const function_id = try self.symbol_table.insertSymbol(.{
-            .name = "readLine",
-            .declared_at = null,
-            .kind = .{ .function = .{
-                .parameter_symbol_ids = &.{},
-                .return_type_reference = .{ .builtin = .string },
-                .implementation_kind = .builtin_read_line,
-            } },
-        });
-        try builtin_item_table.put("readLine", .{ .symbol_id = function_id, .is_exported = true });
     }
 
     fn buildModuleScope(self: *@This(), module: *const ast.Module) CompileError!scope.ModuleScope {
@@ -993,7 +897,6 @@ pub const NameResolver = struct {
         if (std.mem.eql(u8, name, "unit")) return .unit;
         if (std.mem.eql(u8, name, "boolean")) return .boolean;
         if (std.mem.eql(u8, name, "int")) return .integer;
-        if (std.mem.eql(u8, name, "string")) return .string;
         return null;
     }
 };

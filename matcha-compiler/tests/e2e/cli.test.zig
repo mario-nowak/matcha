@@ -14,25 +14,5 @@ pub const Matcha = struct {
                 try e2e.expectContains(result.stderr, "error: cannot read input file 'tests/e2e/programs/does_not_exist.mt': FileNotFound");
             }
         };
-
-        pub const next_path = struct {
-            test "reports that strings are not supported" {
-                const source = "val name = \"Matcha\";";
-
-                var result = try e2e.runSourceWith("main.mt", source, .{ .compiler_arguments = &.{"--next"} });
-                defer result.deinit();
-
-                try e2e.expectCompileDiagnostic(&result, "strings are not supported with --next yet");
-            }
-
-            test "reports a syntax error from the shared parser" {
-                const source = "val answer = 42";
-
-                var result = try e2e.runSourceWith("main.mt", source, .{ .compiler_arguments = &.{"--next"} });
-                defer result.deinit();
-
-                try e2e.expectCompileDiagnostic(&result, "expected ';' after declaration");
-            }
-        };
     };
 };

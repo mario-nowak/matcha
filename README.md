@@ -6,56 +6,17 @@
   <img src="./assets/matcha-1024.png" alt="Matcha logo" width="180" />
 </p>
 
-Matcha is an experimental compiled programming language with a GC-managed runtime. The project is still early in development, but it already includes a real compiler, runtime, and CLI capable of producing native binaries from Matcha source code.
+Matcha is an experimental compiled programming language. The project is still early in development, but it already includes a real compiler, runtime, and CLI capable of producing native binaries from Matcha source code.
 
 ## What Matcha looks like
 
-Snippet adapted from [`matcha-compiler/examples/learning-matcha.mt`](./matcha-compiler/examples/learning-matcha.mt):
+> [!IMPORTANT]
+> The compiler on `main` is being rebuilt without a garbage collector. Until then, it has no strings, no growable arrays and no input or output except `printInt`. For the complete language, use [release 0.4.0](https://github.com/mario-nowak/matcha/releases/tag/matcha-compiler-v0.4.0) and the examples in its tag.
+
+This is [`matcha-compiler/examples/shapes.mt`](./matcha-compiler/examples/shapes.mt):
 
 ```matcha
-val numbers = [2, 3, 4, 5];
-var sum = 0;
-for number in numbers {
-    sum += number;
-}
-
-val label = match sum {
-    14 => "expected total",
-    else => "unexpected total",
-};
-printString(label);
-
-item Point = structure {
-    x: int;
-    y: int;
-
-    item origin(): Point = .{
-        x = 0,
-        y = 0,
-    };
-
-    item invert(self: Point): unit = {
-        self.x *= -1;
-        self.y *= -1;
-    };
-
-    item movedBy(self: Point, other: Point): Point = .{
-        x = self.x + other.x,
-        y = self.y + other.y,
-    };
-
-    item length(self: Point): int = self.x * self.x + self.y * self.y;
-
-    item print(self: Point): unit = printString(
-        "Point { x = " + self.x.toString() + ", y = " + self.y.toString() + " } (length: " + self.length().toString() + ")"
-    );
-};
-
-val origin = Point.origin();
-val offset: Point = .{ x = 3, y = 6 };
-val other_point = origin.movedBy(offset);
-other_point.invert();
-other_point.print();
+item { printInt } = import "builtin";
 
 item Size = structure {
     width: int;
@@ -74,16 +35,23 @@ item Shape = union {
     };
 };
 
-val shapes: Shape[] = [.Square(2), .Rectangle(.{ width = 3, height = 4 }), .Empty];
+val shapes: [3]Shape = [.Square(2), .Rectangle(.{ width = 3, height = 4 }), .Empty];
+var total_area = 0;
 for shape in shapes {
-    printInt(shape.area());
+    total_area += shape.area();
 }
+printInt(total_area);
+
+val original = Size { width = 1, height = 2 };
+var copied = original;
+copied.width = 9;
+printInt(original.width);
 ```
 
 ## Start here
 
 - [Matcha goals](./docs/goals.md) explains why the language exists, what it optimizes for, and what it intentionally does not try to be.
-- [learning-matcha.mt](./matcha-compiler/examples/learning-matcha.mt) is a runnable tour of the current language surface.
+- [learning-matcha.mt](https://github.com/mario-nowak/matcha/blob/matcha-compiler-v0.4.0/matcha-compiler/examples/learning-matcha.mt) is a runnable tour of the language in release 0.4.0.
 
 > [!WARNING]
 > Matcha is early-stage software. The language, compiler, runtime, CLI, and tooling may all change significantly.
@@ -110,7 +78,7 @@ xcode-select --install
 ### 3. Clone the repository and run an example
 
 ```sh
-git clone https://github.com/mario-nowak/matcha.git
+git clone --branch matcha-compiler-v0.4.0 https://github.com/mario-nowak/matcha.git
 cd matcha/matcha-compiler
 matcha run examples/learning-matcha.mt
 ```
@@ -119,16 +87,18 @@ For full setup, source builds, and compiler usage, see [`matcha-compiler/README.
 
 ## Current status
 
-Today, the compiler can already handle a meaningful core language, including:
+Today, the compiler on `main` supports:
 
 - `val` and `var`
-- `int`, `boolean`, and `string`
-- arrays with indexing, `append`, and `length`
+- `int`, `boolean`, and `unit`
+- fixed arrays such as `[4]int`, with indexing and `length`
 - structures with fields, methods, and type functions
 - tagged unions with payloads, methods, and type functions
+- structures, unions, and arrays as plain values: an assignment copies them, and `==` compares their contents
 - `if`, `while`, `for`, `loop`, and `match`, including exhaustive pattern matching on unions
 - short-circuiting `and` and `or`
-- built-ins such as `printInt`, `printString`, `readFile`, `readLine`, and `getArguments`
+- modules
+- the built-in `printInt`
 - LLVM IR emission and native binary generation
 
 The documented compiler setup is currently macOS-first.

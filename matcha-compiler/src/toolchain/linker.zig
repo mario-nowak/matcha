@@ -11,11 +11,10 @@ pub fn buildFile(
     environment: *const std.process.Environ.Map,
     input_path: []const u8,
     output_path: ?[]const u8,
-    compiler_path: compiler.pipeline.CompilerPath,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
-    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, compiler_path, diagnostic_store, source_registry);
+    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, diagnostic_store, source_registry);
     const binary_output_path = output_path orelse try compiler.pipeline.getDefaultBinaryOutputPath(arena, input_path);
 
     var temp_dir = try TemporaryDirectory.create(arena, io, environment);
@@ -24,7 +23,7 @@ pub fn buildFile(
     const llvm_ir_path = try std.fs.path.join(arena, &.{ temp_dir.path, "program.ll" });
     try compiler.pipeline.writeFile(io, llvm_ir_path, llvm_ir);
 
-    try linkNativeBinary(arena, io, compiler_path, llvm_ir_path, binary_output_path);
+    try linkNativeBinary(arena, io, llvm_ir_path, binary_output_path);
     var stdout_writer = std.Io.File.stdout().writerStreaming(io, &.{});
     try stdout_writer.interface.print("built {s}\n", .{binary_output_path});
     return binary_output_path;
@@ -36,11 +35,10 @@ pub fn runFile(
     environment: *const std.process.Environ.Map,
     input_path: []const u8,
     program_arguments: []const []const u8,
-    compiler_path: compiler.pipeline.CompilerPath,
     diagnostic_store: *diagnostics.DiagnosticStore,
     source_registry: *sources.SourceRegistry,
 ) !u8 {
-    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, compiler_path, diagnostic_store, source_registry);
+    const llvm_ir = try compiler.pipeline.generateLlvmIrFromFile(arena, io, input_path, diagnostic_store, source_registry);
 
     var temporary_directory = try TemporaryDirectory.create(arena, io, environment);
     defer temporary_directory.delete();
@@ -51,7 +49,7 @@ pub fn runFile(
         &.{ temporary_directory.path, executableFileName("matcha-run") },
     );
     try compiler.pipeline.writeFile(io, llvm_ir_path, llvm_ir);
-    try linkNativeBinary(arena, io, compiler_path, llvm_ir_path, binary_path);
+    try linkNativeBinary(arena, io, llvm_ir_path, binary_path);
 
     return runNativeBinary(arena, io, binary_path, program_arguments);
 }
@@ -59,14 +57,10 @@ pub fn runFile(
 fn linkNativeBinary(
     arena: std.mem.Allocator,
     io: std.Io,
-    compiler_path: compiler.pipeline.CompilerPath,
     llvm_ir_path: []const u8,
     binary_output_path: []const u8,
 ) !void {
-    const runtime_library_path = try resolveRuntimeLibraryPath(arena, io, switch (compiler_path) {
-        .current => "libmatcha_runtime.a",
-        .next => "libmatcha_plain_runtime.a",
-    });
+    const runtime_library_path = try resolveRuntimeLibraryPath(arena, io);
 
     if (std.fs.path.dirname(binary_output_path)) |directory| {
         try std.Io.Dir.cwd().createDirPath(io, directory);
@@ -90,29 +84,12 @@ fn linkNativeBinary(
         // explicitly so GNU ld does not infer an executable stack or warn.
         try argv.append(arena, "-Wl,-z,noexecstack");
     }
-    switch (compiler_path) {
-        .current => try appendGarbageCollectorLinkerFlags(arena, io, &argv),
-        .next => {},
-    }
     try argv.appendSlice(arena, &.{
         "-o",
         binary_output_path,
     });
 
     try runChildProcess(io, argv.items);
-}
-
-fn appendGarbageCollectorLinkerFlags(arena: std.mem.Allocator, io: std.Io, argv: *std.ArrayList([]const u8)) !void {
-    switch (builtin.os.tag) {
-        .macos => {
-            const gc_prefix = try brewPrefix(arena, io, "bdw-gc");
-            const gc_library_dir = try std.fs.path.join(arena, &.{ gc_prefix, "lib" });
-            try argv.append(arena, try std.fmt.allocPrint(arena, "-L{s}", .{gc_library_dir}));
-            try argv.append(arena, "-lgc");
-        },
-        .linux => try argv.append(arena, "-lgc"),
-        else => return error.UnsupportedHostPlatform,
-    }
 }
 
 fn runNativeBinary(arena: std.mem.Allocator, io: std.Io, binary_path: []const u8, program_arguments: []const []const u8) !u8 {
@@ -129,31 +106,11 @@ fn runNativeBinary(arena: std.mem.Allocator, io: std.Io, binary_path: []const u8
     };
 }
 
-fn brewPrefix(arena: std.mem.Allocator, io: std.Io, package_name: []const u8) ![]const u8 {
-    const result = std.process.run(arena, io, .{
-        .argv = &.{ "brew", "--prefix", package_name },
-        .stdout_limit = .limited(1024),
-        .stderr_limit = .limited(1024),
-    }) catch |spawn_error| {
-        var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
-        try stderr_writer.interface.print("error: cannot start 'brew': {s}\n", .{@errorName(spawn_error)});
-        return error.DependencyLookupFailed;
-    };
-
-    if (!result.term.success()) {
-        var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});
-        try stderr_writer.interface.print("error: failed to resolve Homebrew prefix for {s}\n", .{package_name});
-        return error.DependencyLookupFailed;
-    }
-
-    return arena.dupe(u8, std.mem.trimEnd(u8, result.stdout, "\r\n"));
-}
-
-fn resolveRuntimeLibraryPath(arena: std.mem.Allocator, io: std.Io, library_file_name: []const u8) ![]const u8 {
+fn resolveRuntimeLibraryPath(arena: std.mem.Allocator, io: std.Io) ![]const u8 {
     const self_exe_path = try std.process.executablePathAlloc(io, arena);
     const executable_directory = std.fs.path.dirname(self_exe_path) orelse return error.UnexpectedExecutablePath;
     const install_prefix = std.fs.path.dirname(executable_directory) orelse return error.UnexpectedExecutablePath;
-    return std.fs.path.join(arena, &.{ install_prefix, "lib", library_file_name });
+    return std.fs.path.join(arena, &.{ install_prefix, "lib", "libmatcha_runtime.a" });
 }
 
 fn runChildProcess(io: std.Io, argv: []const []const u8) !void {

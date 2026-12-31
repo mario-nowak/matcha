@@ -26,7 +26,6 @@ pub const ExhaustivenessClass = enum {
     boolean,
     @"union",
     integer_open,
-    string_open,
 };
 
 /// Facts about the surrounding program that every node inherits from its parent unless a node explicitly overrides

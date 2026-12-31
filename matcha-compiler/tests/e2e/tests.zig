@@ -8,10 +8,8 @@ comptime {
     _ = @import("control_flow.test.zig");
     _ = @import("match.test.zig");
     _ = @import("functions.test.zig");
-    referenceAllTestsRecursive(@import("strings.test.zig"));
     _ = @import("arrays.test.zig");
     _ = @import("structures.test.zig");
-    referenceAllTestsRecursive(@import("io.test.zig"));
     _ = @import("runtime.test.zig");
     _ = @import("smoke.test.zig");
     _ = @import("unit_type.test.zig");

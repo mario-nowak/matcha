@@ -215,7 +215,7 @@ pub const NodeTypeAnalyzer = struct {
             .@"union" => |union_type| for (union_type.cases) |case| {
                 try self.rejectTypeThatContainsItself(case.type_id, containment_states);
             },
-            .unit, .boolean, .integer, .string, .array, .function, .union_constructor => {},
+            .unit, .boolean, .integer, .array, .function, .union_constructor => {},
         }
         containment_states[type_id] = .finite;
     }
@@ -278,7 +278,10 @@ pub const NodeTypeAnalyzer = struct {
             .block => |block| try self.checkBlockNode(node.id, &block, parent_node_expectation, environment),
             .integer_literal => try self.checkIntegerLiteralNode(node.id),
             .boolean_literal => try self.checkBooleanLiteralNode(node.id),
-            .string_literal => try self.checkStringLiteralNode(node.id),
+            .string_literal => |token| {
+                try self.diagnostic_store.emitErrorFromToken(token, "string literals are not supported yet");
+                return error.DiagnosticsEmitted;
+            },
             .unit_literal => try self.checkUnitLiteralNode(node.id),
             .identifier => |identifier_token| try self.checkIdentifierNode(node.id, identifier_token),
             .if_statement => |if_statement| try self.checkIfStatementNode(node.id, &if_statement, environment),
@@ -659,19 +662,10 @@ pub const NodeTypeAnalyzer = struct {
                         try self.diagnostic_store.emitErrorFromToken(node.primaryToken(), "cannot assign to a union case");
                         return error.DiagnosticsEmitted;
                     },
-                    .string_instance_field_access => |string_field| switch (string_field) {
-                        .length => {
-                            try self.diagnostic_store.emitErrorFromToken(node.primaryToken(), "cannot assign to read-only string member 'length'");
-                            return error.DiagnosticsEmitted;
-                        },
-                    },
                     // A function member has a function type, and checking the target as a value already rejects
                     // function values. Revisit these when function values are supported.
                     .instance_method_access,
                     .type_function_access,
-                    .array_instance_method_access,
-                    .string_instance_method_access,
-                    .integer_instance_method_access,
                     => unreachable,
                 };
             },
@@ -1051,61 +1045,6 @@ pub const NodeTypeAnalyzer = struct {
                 );
                 return error.DiagnosticsEmitted;
             },
-            .string => {
-                if (std.mem.eql(u8, member_name, "length")) {
-                    try self.recordMemberAccess(node_id, .{ .string_instance_field_access = .length });
-                    return self.recordNodeType(node_id, self.type_store.integer_type_id);
-                }
-                if (std.mem.eql(u8, member_name, "trim")) {
-                    const trim_function_type_id = try self.getStringMethodFunctionTypeId(&.{}, self.type_store.string_type_id);
-                    try self.recordMemberAccess(node_id, .{ .string_instance_method_access = .trim });
-                    return self.recordNodeType(node_id, trim_function_type_id);
-                }
-                if (std.mem.eql(u8, member_name, "toInt")) {
-                    const to_int_function_type_id = try self.getStringMethodFunctionTypeId(&.{}, self.type_store.integer_type_id);
-                    try self.recordMemberAccess(node_id, .{ .string_instance_method_access = .to_int });
-                    return self.recordNodeType(node_id, to_int_function_type_id);
-                }
-                if (std.mem.eql(u8, member_name, "slice")) {
-                    const slice_function_type_id = try self.getStringMethodFunctionTypeId(
-                        &.{ self.type_store.integer_type_id, self.type_store.integer_type_id },
-                        self.type_store.string_type_id,
-                    );
-                    try self.recordMemberAccess(node_id, .{ .string_instance_method_access = .slice });
-                    return self.recordNodeType(node_id, slice_function_type_id);
-                }
-                if (std.mem.eql(u8, member_name, "getByteAt")) {
-                    const get_byte_at_function_type_id = try self.getStringMethodFunctionTypeId(
-                        &.{self.type_store.integer_type_id},
-                        self.type_store.integer_type_id,
-                    );
-                    try self.recordMemberAccess(node_id, .{ .string_instance_method_access = .get_byte_at });
-                    return self.recordNodeType(node_id, get_byte_at_function_type_id);
-                }
-
-                try self.diagnostic_store.emitFormattedErrorFromToken(
-                    self.arena,
-                    member_expression.member_name_token,
-                    "string has no member named '{s}'",
-                    .{member_name},
-                );
-                return error.DiagnosticsEmitted;
-            },
-            .integer => {
-                if (std.mem.eql(u8, member_name, "toString")) {
-                    const to_string_function_type_id = try self.getStringMethodFunctionTypeId(&.{}, self.type_store.string_type_id);
-                    try self.recordMemberAccess(node_id, .{ .integer_instance_method_access = .to_string });
-                    return self.recordNodeType(node_id, to_string_function_type_id);
-                }
-
-                try self.diagnostic_store.emitFormattedErrorFromToken(
-                    self.arena,
-                    member_expression.member_name_token,
-                    "int has no member named '{s}'",
-                    .{member_name},
-                );
-                return error.DiagnosticsEmitted;
-            },
             .@"union" => |union_type| {
                 const union_symbol = self.resolved_program.symbol_table.getSymbol(union_type.symbol_id);
                 const union_symbol_information = union_symbol.kind.@"union";
@@ -1141,20 +1080,6 @@ pub const NodeTypeAnalyzer = struct {
                 return error.DiagnosticsEmitted;
             },
         }
-    }
-
-    fn getStringMethodFunctionTypeId(
-        self: *@This(),
-        parameter_type_ids: []const typing.TypeId,
-        return_type_id: typing.TypeId,
-    ) !typing.TypeId {
-        const parameter_types = try self.arena.alloc(typing.TypeId, parameter_type_ids.len);
-        @memcpy(parameter_types, parameter_type_ids);
-
-        return self.type_store.addType(.{ .function = .{
-            .parameter_type_ids = parameter_types,
-            .return_type_id = return_type_id,
-        } });
     }
 
     fn bindInstanceMethodFunctionType(
@@ -1327,13 +1252,6 @@ pub const NodeTypeAnalyzer = struct {
         node_id: ast.NodeId,
     ) CompileError!typing.TypeId {
         return self.recordNodeType(node_id, self.type_store.boolean_type_id);
-    }
-
-    fn checkStringLiteralNode(
-        self: *@This(),
-        node_id: ast.NodeId,
-    ) CompileError!typing.TypeId {
-        return self.recordNodeType(node_id, self.type_store.string_type_id);
     }
 
     fn checkUnitLiteralNode(
@@ -1631,7 +1549,6 @@ pub const NodeTypeAnalyzer = struct {
                 .unit => self.type_store.unit_type_id,
                 .boolean => self.type_store.boolean_type_id,
                 .integer => self.type_store.integer_type_id,
-                .string => self.type_store.string_type_id,
             },
             .symbol => |symbol_id| self.type_id_by_symbol_id.get(symbol_id) orelse unreachable,
             .array => |array_type_reference| try self.type_store.getOrCreateArrayType(.{
@@ -1662,13 +1579,12 @@ pub const NodeTypeAnalyzer = struct {
         const exhaustiveness_class: ExhaustivenessClass = switch (subject_type) {
             .boolean => .boolean,
             .integer => .integer_open,
-            .string => .string_open,
             .@"union" => .@"union",
             else => {
                 try self.diagnostic_store.emitFormattedErrorFromToken(
                     self.arena,
                     match_expression.match_token,
-                    "match subject must be boolean, integer, string, or union, found {s}",
+                    "match subject must be boolean, integer, or union, found {s}",
                     .{try self.getTypeName(subject_type_id)},
                 );
                 return error.DiagnosticsEmitted;
@@ -1791,18 +1707,6 @@ pub const NodeTypeAnalyzer = struct {
                         },
                         else => {
                             try self.diagnostic_store.emitErrorFromToken(arm.pattern.primaryToken(), "integer match arms must use integer literals");
-                            return error.DiagnosticsEmitted;
-                        },
-                    }
-                    try self.joinMatchArmType(&arm_result_type, arm.body_expression, parent_node_expectation, environment);
-                }
-            },
-            .string_open => {
-                for (match_expression.arms) |arm| {
-                    switch (arm.pattern.kind) {
-                        .string_literal => {},
-                        else => {
-                            try self.diagnostic_store.emitErrorFromToken(arm.pattern.primaryToken(), "string match arms must use string literals");
                             return error.DiagnosticsEmitted;
                         },
                     }

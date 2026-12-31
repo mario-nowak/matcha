@@ -1,24 +1,23 @@
 const std = @import("std");
-const llvm_codegen = @import("llvm_codegen");
 const runtime_symbols = @import("runtime_symbols");
 const semantic_analysis = @import("semantic_analysis");
 const symbols = @import("symbols");
 const typing = @import("typing");
 
+const ModuleNameRenderer = @import("module_name_renderer.zig").ModuleNameRenderer;
 const TypeLayouts = @import("type_layouts.zig").TypeLayouts;
-const ModuleNameLowerer = llvm_codegen.lowering.ModuleNameLowerer;
 
 pub const FunctionSignatures = struct {
     arena: std.mem.Allocator,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
-    module_name_lowerer: *const ModuleNameLowerer,
+    module_name_renderer: *const ModuleNameRenderer,
     type_layouts: *TypeLayouts,
     owner_symbol_id_by_function_symbol_id: std.AutoHashMap(symbols.SymbolId, symbols.SymbolId),
 
     pub fn init(
         arena: std.mem.Allocator,
         analyzed_program: *const semantic_analysis.AnalyzedProgram,
-        module_name_lowerer: *const ModuleNameLowerer,
+        module_name_renderer: *const ModuleNameRenderer,
         type_layouts: *TypeLayouts,
     ) !@This() {
         var owner_symbol_id_by_function_symbol_id = std.AutoHashMap(symbols.SymbolId, symbols.SymbolId).init(arena);
@@ -35,7 +34,7 @@ pub const FunctionSignatures = struct {
         return .{
             .arena = arena,
             .analyzed_program = analyzed_program,
-            .module_name_lowerer = module_name_lowerer,
+            .module_name_renderer = module_name_renderer,
             .type_layouts = type_layouts,
             .owner_symbol_id_by_function_symbol_id = owner_symbol_id_by_function_symbol_id,
         };
@@ -59,11 +58,9 @@ pub const FunctionSignatures = struct {
         switch (function_symbol.kind.function.implementation_kind) {
             .user_defined => {},
             .builtin_print_int => return runtime_symbols.builtin_print_int_function_name,
-            // The program lowerer rejects strings, and all other builtins take or return them.
-            else => unreachable,
         }
 
-        const module_name = try self.module_name_lowerer.lower(function_symbol.declared_at.?.module_id);
+        const module_name = try self.module_name_renderer.render(function_symbol.declared_at.?.module_id);
         const owner_symbol_id = self.owner_symbol_id_by_function_symbol_id.get(function_symbol_id) orelse
             return std.fmt.allocPrint(self.arena, "{s}.function.{s}", .{ module_name, function_symbol.name });
         const owner_symbol = symbol_table.getSymbol(owner_symbol_id);

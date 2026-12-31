@@ -52,7 +52,7 @@ jobs:
 
       - name: Install system dependencies
         if: github.event_name == 'workflow_dispatch'
-        run: sudo apt-get update && sudo apt-get install -y clang libgc-dev
+        run: sudo apt-get update && sudo apt-get install -y clang
 
       - name: Set up mise toolchain
         if: github.event_name == 'workflow_dispatch'
