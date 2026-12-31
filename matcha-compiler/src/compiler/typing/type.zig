@@ -15,6 +15,7 @@ pub const TypeKind = enum {
     function,
     array,
     slice,
+    reference,
     @"union",
     // Internal type
     union_constructor,
@@ -30,6 +31,7 @@ pub const Type = union(TypeKind) {
     function: FunctionType,
     array: ArrayType,
     slice: SliceType,
+    reference: ReferenceType,
     @"union": UnionType,
 
     union_constructor: UnionConstructor,
@@ -43,6 +45,13 @@ pub const Type = union(TypeKind) {
             .structure => |structure_type| arena.dupe(u8, symbol_table.getSymbol(structure_type.symbol_id).name),
             .array => |array_type| std.fmt.allocPrint(arena, "[{d}]{s}", .{ array_type.length, try store.getType(array_type.element_type_id).name(store, symbol_table, arena) }),
             .slice => |slice_type| std.fmt.allocPrint(arena, "[]{s}", .{try store.getType(slice_type.element_type_id).name(store, symbol_table, arena)}),
+            .reference => |reference_type| std.fmt.allocPrint(arena, "{s}{s}", .{
+                switch (reference_type.access) {
+                    .read => "*",
+                    .write => "&",
+                },
+                try store.getType(reference_type.target_type_id).name(store, symbol_table, arena),
+            }),
             .function => |function_type| {
                 var parameter_text = std.ArrayList(u8).empty;
                 for (function_type.parameter_type_ids, 0..) |parameter_type_id, index| {
@@ -95,6 +104,11 @@ pub const ArrayType = struct {
     length: u64,
 };
 
+pub const ReferenceType = struct {
+    access: ast.ReferenceAccess,
+    target_type_id: TypeId,
+};
+
 pub const SliceType = struct {
     element_type_id: TypeId,
 };
@@ -129,6 +143,7 @@ pub const MemberAccess = union(enum) {
     instance_method_access: struct {
         owner_symbol_id: symbols.SymbolId,
         function_symbol_id: symbols.SymbolId,
+        borrowed_receiver_type_id: ?TypeId,
     },
     type_function_access: struct {
         owner_symbol_id: symbols.SymbolId,

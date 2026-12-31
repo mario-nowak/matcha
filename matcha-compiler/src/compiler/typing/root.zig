@@ -10,6 +10,7 @@ pub const UnionTypeCase = @import("type.zig").UnionTypeCase;
 pub const UnionConstructor = @import("type.zig").UnionConstructor;
 pub const FunctionType = @import("type.zig").FunctionType;
 pub const ArrayType = @import("type.zig").ArrayType;
+pub const ReferenceType = @import("type.zig").ReferenceType;
 pub const SliceType = @import("type.zig").SliceType;
 pub const MemberAccess = @import("type.zig").MemberAccess;
 pub const BinaryOperatorSignature = @import("operator_rules.zig").BinaryOperatorSignature;

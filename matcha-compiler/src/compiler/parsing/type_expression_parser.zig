@@ -26,6 +26,11 @@ pub const TypeExpressionParser = struct {
         switch (token.kind) {
             .identifier => return self.allocateTypeExpression(.{ .named = .{ .name_token = token } }),
             .left_bracket => return self.parseBracketedTypeExpression(token),
+            .asterisk, .ampersand => return self.allocateTypeExpression(.{ .reference = .{
+                .sign_token = token,
+                .access = if (token.kind == .asterisk) .read else .write,
+                .target_type = try self.parse(),
+            } }),
             else => {
                 try self.diagnostic_store.emitErrorFromToken(token, "expected type annotation");
                 return error.DiagnosticsEmitted;

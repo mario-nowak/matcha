@@ -62,7 +62,7 @@ item openLogs(days: int, scratch: *Arena, io: Io, allocator: Allocator): List<Fi
 
 item handle(connection: &Connection, io: Io, allocator: Allocator): unit ! RequestError || IoError || OutOfMemory = {
     var buffer: [4096]byte;
-    val count = try connection.*.readInto(buffer[..]);
+    val count = try connection.*.readInto(buffer[&..]);
     val request = try parseRequest(buffer[0..count]);
 
     var scratch = try Arena(allocator);

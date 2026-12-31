@@ -212,6 +212,42 @@ pub const ProgramLowerer = struct {
                 );
             }
 
+            test "borrows the receiver of a method that writes" {
+                const source =
+                    \\item Counter = structure {
+                    \\    count: i64;
+                    \\    item set(self: &Counter, count: i64): unit = { self.*.count = count; };
+                    \\};
+                    \\item main(): unit = {
+                    \\    var counter = Counter { count = 1 };
+                    \\    counter.set(2);
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramLowererFixture(&arena, source);
+
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
+
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
+                    \\function Counter.set(self: &Counter, count: i64): unit
+                    \\block0:
+                    \\  t0 = copy count
+                    \\  store self.*.count, t0
+                    \\  return unit
+                    \\
+                    \\function main(): unit
+                    \\  var counter: Counter
+                    \\block0:
+                    \\  t0 = Counter(1)
+                    \\  store counter, t0
+                    \\  t1 = reference counter
+                    \\  t2 = call Counter.set(t1, 2)
+                    \\  return unit
+                    \\
+                );
+            }
+
             test "gives a union case without a payload the payload unit" {
                 const source =
                     \\item Answer = union { None, Some: i64 };

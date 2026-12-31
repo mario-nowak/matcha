@@ -50,6 +50,8 @@ pub const TokenKind = union(enum) {
     comma,
     dot,
     dot_dot,
+    dot_asterisk,
+    ampersand,
     //
     identifier: []const u8,
     int_literal: u64,

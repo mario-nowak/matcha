@@ -198,6 +198,10 @@ pub const LoweredProgramPrinter = struct {
                 try self.write("slice_length ", .{});
                 try self.printPlace(control_flow_graph, local_names, place);
             },
+            .reference_to => |place| {
+                try self.write("reference ", .{});
+                try self.printPlace(control_flow_graph, local_names, place);
+            },
             .slice_part => |slice_part| {
                 try self.write("part ", .{});
                 try self.printPlace(control_flow_graph, local_names, slice_part.slice);
@@ -229,6 +233,7 @@ pub const LoweredProgramPrinter = struct {
                     try self.write(".{s}", .{structure_type.fields[field_index].name});
                 },
                 .payload_case_index => |case_index| try self.write(".{s}", .{self.getUnionCaseName(type_id, case_index)}),
+                .dereference => try self.write(".*", .{}),
                 .element_index => |index| {
                     try self.write("[", .{});
                     try self.printOperand(local_names, index);

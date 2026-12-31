@@ -5,7 +5,7 @@ comptime {
     referenceAllTestsRecursive(@import("testing/program_helpers.test.zig"));
     referenceAllTestsRecursive(@import("diagnostics/diagnostic_renderer.test.zig"));
     referenceAllTestsRecursive(@import("lexing/lexer.test.zig"));
-    _ = @import("parsing/type_expression_parser.test.zig");
+    referenceAllTestsRecursive(@import("parsing/type_expression_parser.test.zig"));
     referenceAllTestsRecursive(@import("parsing/parser.test.zig"));
     referenceAllTestsRecursive(@import("parsing/pattern_parser.test.zig"));
     referenceAllTestsRecursive(@import("loading/module_loader.test.zig"));

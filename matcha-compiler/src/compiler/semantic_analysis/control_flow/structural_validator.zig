@@ -55,6 +55,8 @@ pub const StructuralValidator = struct {
             .member_expression => |member_expression| try self.validateMemberExpression(member_expression, context),
             .array_literal => |array_literal| try self.validateArrayLiteral(array_literal, context),
             .index_expression => |index_expression| try self.validateIndexExpression(index_expression, context),
+            .reference_expression => |reference_expression| try self.validateNode(reference_expression.target, context),
+            .dereference_expression => |dereference_expression| try self.validateNode(dereference_expression.base, context),
             .slice_expression => |slice_expression| {
                 try self.validateNode(slice_expression.base, context);
                 if (slice_expression.start) |start| try self.validateNode(start, context);

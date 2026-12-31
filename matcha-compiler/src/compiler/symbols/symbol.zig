@@ -1,4 +1,5 @@
 const std = @import("std");
+const ast = @import("ast");
 const lexing = @import("lexing");
 const IntegerType = @import("integer_type.zig").IntegerType;
 
@@ -105,6 +106,12 @@ pub const ResolvedTypeReference = union(enum) {
     symbol: SymbolId,
     array: ResolvedArrayTypeReference,
     slice: ResolvedSliceTypeReference,
+    reference: ResolvedReferenceTypeReference,
+};
+
+pub const ResolvedReferenceTypeReference = struct {
+    access: ast.ReferenceAccess,
+    target_type_reference: *const ResolvedTypeReference,
 };
 
 pub const ResolvedSliceTypeReference = struct {

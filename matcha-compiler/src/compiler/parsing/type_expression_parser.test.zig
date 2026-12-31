@@ -85,20 +85,28 @@ test "type expression parser rejects missing right bracket" {
     try expectTypeExpressionDiagnostic(source);
 }
 
-test "type expression parser parses a slice type" {
-    const source = "[][3]u8";
+pub const TypeExpressionParser = struct {
+    pub const parse = struct {
+        pub const slices = struct {
+            test "parses the element type of a slice" {
+                const source = "[][3]u8";
 
-    var parsed = try parseTypeExpression(source);
-    defer parsed.deinit();
+                var parsed = try parseTypeExpression(source);
+                defer parsed.deinit();
 
-    switch (parsed.type_expression.*) {
-        .slice => |slice| try std.testing.expect(slice.element_type.* == .array),
-        else => return error.UnexpectedTypeExpressionKind,
-    }
-}
+                switch (parsed.type_expression.*) {
+                    .slice => |slice| try std.testing.expect(slice.element_type.* == .array),
+                    else => return error.UnexpectedTypeExpressionKind,
+                }
+            }
+        };
 
-test "type expression parser rejects a length that does not fit an i64" {
-    const source = "[9223372036854775808]i64";
+        pub const arrays = struct {
+            test "rejects a length that does not fit an i64" {
+                const source = "[9223372036854775808]i64";
 
-    try expectTypeExpressionDiagnostic(source);
-}
+                try expectTypeExpressionDiagnostic(source);
+            }
+        };
+    };
+};

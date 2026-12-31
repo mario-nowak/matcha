@@ -859,6 +859,7 @@ pub const Parser = struct {
                     }
                     _ = lookahead.next() catch return false;
                 },
+                .dot_asterisk => _ = lookahead.next() catch return false,
                 .left_bracket => {
                     _ = lookahead.next() catch return false;
                     var bracket_depth: usize = 1;
@@ -894,6 +895,7 @@ pub const Parser = struct {
             switch ((try self.lexer.peek()).kind) {
                 .dot => target = try self.parseMemberExpression(target),
                 .left_bracket => target = try self.parseBracketExpression(target),
+                .dot_asterisk => target = try self.parseDereferenceExpression(target),
                 else => break,
             }
         }
@@ -1230,6 +1232,11 @@ pub const Parser = struct {
                 continue;
             }
 
+            if (next_token.kind == .dot_asterisk) {
+                left_hand_side = try self.parseDereferenceExpression(left_hand_side);
+                continue;
+            }
+
             if (next_token.kind == .dot_dot and !state.can_start_range) try self.rejectRange(next_token);
 
             const operator = getInfixOperatorInfo(next_token.kind) orelse {
@@ -1320,7 +1327,7 @@ pub const Parser = struct {
 
     fn getPrefixOperatorBindingPower(kind: lexing.TokenKind) ?f64 {
         return switch (kind) {
-            .minus, .not => 7.0,
+            .minus, .not, .asterisk, .ampersand => 7.0,
             else => null,
         };
     }
@@ -1345,6 +1352,8 @@ pub const Parser = struct {
             },
             .minus => try self.parseUnaryExpression(token, .negate, state),
             .not => try self.parseUnaryExpression(token, .not, state),
+            .asterisk => try self.parseReferenceExpression(token, .read, state),
+            .ampersand => try self.parseReferenceExpression(token, .write, state),
             else => {
                 try self.diagnostic_store.emitErrorFromToken(token, "expected expression");
                 return error.DiagnosticsEmitted;
@@ -1639,6 +1648,23 @@ pub const Parser = struct {
     fn rejectRange(self: *@This(), range_token: lexing.Token) CompileError!noreturn {
         try self.diagnostic_store.emitErrorFromToken(range_token, "a range is only allowed in brackets, such as 'text[2..5]'");
         return error.DiagnosticsEmitted;
+    }
+
+    fn parseReferenceExpression(self: *@This(), sign_token: lexing.Token, access: ast.ReferenceAccess, state: ParseState) CompileError!ast.Node {
+        const target = try self.arena.create(ast.Node);
+        target.* = try self.parseExpression(.{
+            .current_binding_power = getPrefixOperatorBindingPower(sign_token.kind).?,
+            .allow_structure_literal = state.allow_structure_literal,
+            .can_start_range = state.can_start_range,
+        });
+        return self.createNode(.{ .reference_expression = .{ .sign_token = sign_token, .access = access, .target = target } });
+    }
+
+    fn parseDereferenceExpression(self: *@This(), left_hand_side: ast.Node) CompileError!ast.Node {
+        const dot_asterisk_token = try self.lexer.next();
+        const base = try self.arena.create(ast.Node);
+        base.* = left_hand_side;
+        return self.createNode(.{ .dereference_expression = .{ .base = base, .dot_asterisk_token = dot_asterisk_token } });
     }
 
     fn parseMemberExpression(self: *@This(), left_hand_side: ast.Node) CompileError!ast.Node {

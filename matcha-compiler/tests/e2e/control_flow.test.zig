@@ -180,29 +180,6 @@ test "continue outside loops reports a structural diagnostic" {
     try e2e.expectCompileDiagnostic(&result, "continue is only allowed inside loops");
 }
 
-test "match arms that leave or continue a loop leave the value to the other arms" {
-    const source =
-        \\item { printInt } = import "builtin";
-        \\item main(): unit = {
-        \\    var count = 0;
-        \\    loop {
-        \\        count += 1;
-        \\        val kept = match count {
-        \\            2 => { continue; },
-        \\            5 => { leave; },
-        \\            else => count * 10,
-        \\        };
-        \\        printInt(kept);
-        \\    }
-        \\};
-    ;
-
-    var result = try e2e.runSource("match_arms_leave_or_continue.mt", source);
-    defer result.deinit();
-
-    try e2e.expectSuccessOutput(&result, "10\n30\n40\n");
-}
-
 test "leave outside loops reports a structural diagnostic" {
     const source =
         \\item main(): unit = {
@@ -217,3 +194,30 @@ test "leave outside loops reports a structural diagnostic" {
 
     try e2e.expectCompileDiagnostic(&result, "leave is only allowed inside loops");
 }
+
+pub const never_type = struct {
+    pub const match_expressions = struct {
+        test "takes the value from the other arms when an arm leaves or continues the loop" {
+            const source =
+                \\item { printInt } = import "builtin";
+                \\item main(): unit = {
+                \\    var count = 0;
+                \\    loop {
+                \\        count += 1;
+                \\        val kept = match count {
+                \\            2 => { continue; },
+                \\            5 => { leave; },
+                \\            else => count * 10,
+                \\        };
+                \\        printInt(kept);
+                \\    }
+                \\};
+            ;
+
+            var result = try e2e.runSource("match_arms_leave_or_continue.mt", source);
+            defer result.deinit();
+
+            try e2e.expectSuccessOutput(&result, "10\n30\n40\n");
+        }
+    };
+};

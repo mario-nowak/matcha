@@ -26,6 +26,18 @@ pub const TypeCheckReason = union(enum) {
     },
 };
 
+const WritePurpose = enum {
+    assign,
+    take_write_reference,
+
+    fn describe(self: @This()) []const u8 {
+        return switch (self) {
+            .assign => "assign to",
+            .take_write_reference => "take a write reference to",
+        };
+    }
+};
+
 const TypeContainmentState = enum { unvisited, visiting, finite };
 
 pub const NodeTypeAnalyzer = struct {
@@ -209,7 +221,7 @@ pub const NodeTypeAnalyzer = struct {
             .@"union" => |union_type| for (union_type.cases) |case| {
                 try self.rejectTypeThatContainsItself(case.type_id, containment_states);
             },
-            .unit, .boolean, .integer, .never, .array, .slice, .function, .union_constructor => {},
+            .unit, .boolean, .integer, .never, .array, .slice, .reference, .function, .union_constructor => {},
         }
         containment_states[type_id] = .finite;
     }
@@ -287,6 +299,8 @@ pub const NodeTypeAnalyzer = struct {
             .array_literal => |array_literal| try self.checkArrayLiteralNode(node.id, &array_literal, parent_node_expectation, environment),
             .index_expression => |index_expression| try self.checkIndexExpressionNode(node.id, &index_expression, environment),
             .slice_expression => |slice_expression| try self.checkSliceExpressionNode(node.id, &slice_expression, environment),
+            .reference_expression => |reference_expression| try self.checkReferenceExpressionNode(node.id, &reference_expression, environment),
+            .dereference_expression => |dereference_expression| try self.checkDereferenceExpressionNode(node.id, &dereference_expression, environment),
         };
 
         try self.rejectNodeTypeOutsideCalleePosition(node, .function, "functions can only be called; function values are not supported yet", parent_node_expectation);
@@ -622,7 +636,7 @@ pub const NodeTypeAnalyzer = struct {
     ) CompileError!PlaceInfo {
         switch (node.kind) {
             .identifier => {
-                try self.requireWritableRoot(node);
+                try self.requireWritablePlace(node, .assign);
                 const type_id = try self.checkNode(node, .as_expression, environment);
                 return .{ .type_id = type_id };
             },
@@ -635,7 +649,7 @@ pub const NodeTypeAnalyzer = struct {
                 const member_expression = self.member_access_by_node_id.get(node.id) orelse unreachable;
                 return switch (member_expression) {
                     .structure_instance_field_access => {
-                        try self.requireWritableRoot(node);
+                        try self.requireWritablePlace(node, .assign);
                         return .{ .type_id = type_id };
                     },
                     .length_access => {
@@ -653,9 +667,9 @@ pub const NodeTypeAnalyzer = struct {
                     => unreachable,
                 };
             },
-            .index_expression => {
+            .index_expression, .dereference_expression => {
                 const type_id = try self.checkNode(node, .as_expression, environment);
-                try self.requireWritableRoot(node);
+                try self.requireWritablePlace(node, .assign);
                 return .{ .type_id = type_id };
             },
             else => {
@@ -666,24 +680,24 @@ pub const NodeTypeAnalyzer = struct {
     }
 
     // Values are stored inline, so a write to a field or element changes the binding that contains it.
-    fn requireWritableRoot(self: *@This(), place_node: *const ast.Node) CompileError!void {
+    fn requireWritablePlace(self: *@This(), place_node: *const ast.Node, purpose: WritePurpose) CompileError!void {
         switch (place_node.kind) {
             .identifier => |identifier| {
                 const symbol_id = self.resolved_program.symbol_id_by_node_id.get(place_node.id) orelse unreachable;
                 switch (self.resolved_program.symbol_table.getSymbol(symbol_id).kind) {
                     .binding => |binding| {
                         if (binding.binding_mutability == .immutable) {
-                            try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, identifier, "cannot assign to immutable binding '{s}'", .{identifier.kind.identifier});
+                            try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, identifier, "cannot {s} immutable binding '{s}'", .{ purpose.describe(), identifier.kind.identifier });
                             return error.DiagnosticsEmitted;
                         }
                     },
                     else => {
-                        try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, identifier, "cannot assign to non-binding symbol '{s}'", .{identifier.kind.identifier});
+                        try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, identifier, "cannot {s} non-binding symbol '{s}'", .{ purpose.describe(), identifier.kind.identifier });
                         return error.DiagnosticsEmitted;
                     },
                 }
             },
-            .member_expression => |member_expression| try self.requireWritableRoot(member_expression.base),
+            .member_expression => |member_expression| try self.requireWritablePlace(member_expression.base, purpose),
             .index_expression => |index_expression| {
                 const base_type_id = self.type_id_by_node_id.get(index_expression.base.id).?;
                 if (self.type_store.getType(base_type_id) == .slice) {
@@ -695,10 +709,77 @@ pub const NodeTypeAnalyzer = struct {
                     );
                     return error.DiagnosticsEmitted;
                 }
-                try self.requireWritableRoot(index_expression.base);
+                try self.requireWritablePlace(index_expression.base, purpose);
             },
-            // The parser only accepts places that start with an identifier.
-            else => unreachable,
+            .dereference_expression => |dereference_expression| {
+                const base_type_id = self.type_id_by_node_id.get(dereference_expression.base.id).?;
+                if (self.type_store.getType(base_type_id).reference.access == .read) {
+                    try self.diagnostic_store.emitFormattedErrorFromToken(
+                        self.arena,
+                        dereference_expression.dot_asterisk_token,
+                        "cannot write through a reference of type {s}, because it is read-only",
+                        .{try self.getTypeName(base_type_id)},
+                    );
+                    return error.DiagnosticsEmitted;
+                }
+            },
+            else => {
+                try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, place_node.primaryToken(), "cannot {s} a temporary value", .{purpose.describe()});
+                return error.DiagnosticsEmitted;
+            },
+        }
+    }
+
+    fn checkReferenceExpressionNode(
+        self: *@This(),
+        node_id: ast.NodeId,
+        reference_expression: *const ast.ReferenceExpression,
+        environment: TypeCheckEnvironment,
+    ) CompileError!typing.TypeId {
+        const target = reference_expression.target;
+        const target_type_id = try self.checkNode(target, .as_expression, environment);
+        if (self.type_store.getType(target_type_id) == .reference) {
+            try self.diagnostic_store.emitErrorFromToken(reference_expression.sign_token, "a reference to a reference is not supported yet");
+            return error.DiagnosticsEmitted;
+        }
+        if (!self.isPlace(target)) {
+            try self.diagnostic_store.emitErrorFromToken(reference_expression.sign_token, "a reference needs a place, such as a variable, a field or an element");
+            return error.DiagnosticsEmitted;
+        }
+        if (reference_expression.access == .write) try self.requireWritablePlace(target, .take_write_reference);
+
+        return self.recordNodeType(node_id, try self.type_store.getOrCreateReferenceType(.{
+            .access = reference_expression.access,
+            .target_type_id = target_type_id,
+        }));
+    }
+
+    fn isPlace(self: *const @This(), node: *const ast.Node) bool {
+        return switch (node.kind) {
+            .identifier, .dereference_expression => true,
+            .member_expression => |member_expression| switch (self.member_access_by_node_id.get(node.id).?) {
+                .structure_instance_field_access => self.isPlace(member_expression.base),
+                else => false,
+            },
+            .index_expression => |index_expression| self.isPlace(index_expression.base) or
+                self.type_store.getType(self.type_id_by_node_id.get(index_expression.base.id).?) == .slice,
+            else => false,
+        };
+    }
+
+    fn checkDereferenceExpressionNode(
+        self: *@This(),
+        node_id: ast.NodeId,
+        dereference_expression: *const ast.DereferenceExpression,
+        environment: TypeCheckEnvironment,
+    ) CompileError!typing.TypeId {
+        const base_type_id = try self.checkNode(dereference_expression.base, .as_expression, environment);
+        switch (self.type_store.getType(base_type_id)) {
+            .reference => |reference_type| return self.recordNodeType(node_id, reference_type.target_type_id),
+            else => {
+                try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, dereference_expression.dot_asterisk_token, "'.*' needs a reference, found {s}", .{try self.getTypeName(base_type_id)});
+                return error.DiagnosticsEmitted;
+            },
         }
     }
 
@@ -1017,11 +1098,13 @@ pub const NodeTypeAnalyzer = struct {
                     const bound_function_type_id = try self.bindInstanceMethodFunctionType(
                         member_expression.member_name_token,
                         structure_function_symbol_id,
+                        member_expression.base,
                         base_type_id,
                     );
                     try self.recordMemberAccess(node_id, .{ .instance_method_access = .{
                         .owner_symbol_id = structure_type.symbol_id,
                         .function_symbol_id = structure_function_symbol_id,
+                        .borrowed_receiver_type_id = self.getBorrowedReceiverTypeId(structure_function_symbol_id, base_type_id),
                     } });
                     return self.recordNodeType(node_id, bound_function_type_id);
                 }
@@ -1056,11 +1139,13 @@ pub const NodeTypeAnalyzer = struct {
                     const bound_function_type_id = try self.bindInstanceMethodFunctionType(
                         member_expression.member_name_token,
                         function_symbol_id,
+                        member_expression.base,
                         base_type_id,
                     );
                     try self.recordMemberAccess(node_id, .{ .instance_method_access = .{
                         .owner_symbol_id = union_type.symbol_id,
                         .function_symbol_id = function_symbol_id,
+                        .borrowed_receiver_type_id = self.getBorrowedReceiverTypeId(function_symbol_id, base_type_id),
                     } });
                     return self.recordNodeType(node_id, bound_function_type_id);
                 }
@@ -1070,6 +1155,15 @@ pub const NodeTypeAnalyzer = struct {
                     member_expression.member_name_token,
                     "type '{s}' has no member named '{s}'",
                     .{ union_symbol.name, member_name },
+                );
+                return error.DiagnosticsEmitted;
+            },
+            .reference => {
+                try self.diagnostic_store.emitFormattedErrorFromToken(
+                    self.arena,
+                    member_expression.member_name_token,
+                    "'{s}' is behind a reference of type {s}, write '.*.{s}'",
+                    .{ member_name, try self.getTypeName(base_type_id), member_name },
                 );
                 return error.DiagnosticsEmitted;
             },
@@ -1085,10 +1179,20 @@ pub const NodeTypeAnalyzer = struct {
         }
     }
 
+    fn getBorrowedReceiverTypeId(self: *const @This(), function_symbol_id: symbols.SymbolId, receiver_type_id: typing.TypeId) ?typing.TypeId {
+        const function_type = self.type_store.getType(self.type_id_by_symbol_id.get(function_symbol_id).?).function;
+        const receiver_parameter_type_id = function_type.parameter_type_ids[0];
+        return switch (self.type_store.getType(receiver_parameter_type_id)) {
+            .reference => |reference_type| if (reference_type.target_type_id == receiver_type_id) receiver_parameter_type_id else null,
+            else => null,
+        };
+    }
+
     fn bindInstanceMethodFunctionType(
         self: *@This(),
         member_name_token: lexing.Token,
         function_symbol_id: symbols.SymbolId,
+        receiver: *const ast.Node,
         receiver_type_id: typing.TypeId,
     ) CompileError!typing.TypeId {
         const function_type_id = self.type_id_by_symbol_id.get(function_symbol_id) orelse unreachable;
@@ -1102,7 +1206,10 @@ pub const NodeTypeAnalyzer = struct {
             return error.DiagnosticsEmitted;
         }
 
-        if (function_type.parameter_type_ids[0] != receiver_type_id) {
+        if (self.getBorrowedReceiverTypeId(function_symbol_id, receiver_type_id)) |borrowed_receiver_type_id| {
+            const access = self.type_store.getType(borrowed_receiver_type_id).reference.access;
+            if (access == .write) try self.requireWritablePlace(receiver, .take_write_reference);
+        } else if (function_type.parameter_type_ids[0] != receiver_type_id) {
             try self.diagnostic_store.emitFormattedErrorFromToken(
                 self.arena,
                 member_name_token,
@@ -1457,6 +1564,10 @@ pub const NodeTypeAnalyzer = struct {
         var known_element_type_id: ?typing.TypeId = null;
         for (array_literal.elements) |*element| {
             const element_type = try self.checkNode(element, .asExpressionWithType(expected_element_type_id orelse known_element_type_id), environment);
+            if (self.type_store.getType(element_type) == .reference) {
+                try self.diagnostic_store.emitErrorFromToken(element.primaryToken(), "an array cannot hold references yet");
+                return error.DiagnosticsEmitted;
+            }
             const required_element_type_id = known_element_type_id orelse {
                 known_element_type_id = self.getValueTypeId(element_type);
                 continue;
@@ -1614,6 +1725,10 @@ pub const NodeTypeAnalyzer = struct {
                 .never => self.type_store.never_type_id,
             },
             .symbol => |symbol_id| self.type_id_by_symbol_id.get(symbol_id) orelse unreachable,
+            .reference => |reference_type_reference| try self.type_store.getOrCreateReferenceType(.{
+                .access = reference_type_reference.access,
+                .target_type_id = try self.resolveTypeReference(reference_type_reference.target_type_reference.*),
+            }),
             .slice => |slice_type_reference| try self.type_store.getOrCreateSliceType(.{
                 .element_type_id = try self.resolveTypeReference(slice_type_reference.element_type_reference.*),
             }),

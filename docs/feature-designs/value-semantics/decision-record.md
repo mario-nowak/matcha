@@ -84,6 +84,8 @@ Alternatives considered:
 
 ## D8. Array and optional syntax
 
+Replaced by D21: arrays are `[4]T`, slices are `[]T`, and optionals are `?T`.
+
 - Decision: arrays stay postfix (`T[]`), as Matcha has them today. Optionals are planned as postfix `T?`. All type modifiers sit on the right.
 - Alternative: prefix `[]T`, from the first draft, chosen so that `[]*Task` was unambiguous.
 - Reasons:
@@ -186,6 +188,67 @@ Alternatives considered:
 - Decision: switch the semantics before the memory representation. Copy on assignment while values stay boxed, and move to an inline representation later.
 - Alternative: switch semantics and representation together.
 - Reasons: the inline representation touches most of the LLVM code generation and its tests, but users cannot observe it. The semantics switch is a series of medium changes, mostly in the checker plus one copy-insertion pass. Identity structures keep today's representation.
+
+## D21. Notation for references, slices and optionals
+
+Decided on 2026-12-31, except for one point: **how an expression makes a write slice `[&]T` is open.** None of the variants below was convincing. The rest is the best set found so far. It has not been in a reading test yet, so it can still change.
+
+- Decision: a sign in front makes a reference to one value. A range in brackets without a sign makes a read slice.
+
+| | Read | Write |
+|---|---|---|
+| One value | `*x` gives `*T` | `&x` gives `&T` |
+| Several values | `x[a..b]` gives `[]T` | open, for a `[&]T` |
+
+| Need | Notation |
+|---|---|
+| Follow a reference | `x.*` |
+| All elements, read | `x[..]` |
+| Fixed array | `[4]T` |
+| Optional | `?T` |
+| Ownership | no sign, the type decides (section 8 of `linearity-and-allocators.md`) |
+| Bit operations | the operators `&`, `\|`, `^`, `<<` and `>>`, with required parentheses next to a comparison |
+| Raw memory | the built-in types `RawAddress` and `RawPointer<T>` |
+| C | types with names, such as a C string and a C pointer that can be null. Not designed yet. |
+
+Three rules are behind the set:
+
+1. What is written every day gets a sign. What is rare gets a word.
+2. Everything that modifies a type stands in front of it. So `?*User` is an optional reference, `*?User` is a reference to an optional user, and nothing is ambiguous. D8 chose `User?` when arrays were written `User[]` and no type contained a reference. Since then, only `?` was left on the right.
+3. In an expression, what the code continues from stands on the right: `.field`, `[i]`, `[a..b]`, `.*` and a method call. What usually comes last stands on the left: `*x` and `&x`.
+
+Consequences:
+
+1. `&buffer` is always a reference to the whole array, never a slice. `&numbers[1]` is always a reference to one element.
+2. `readInto(buffer[..])` is a type error if the function writes, because a `[]u8` does not fit a `[&]u8`.
+3. `&[]T` and `[&]T` are different. A function with a `&[]u8` may replace the slice. A function with a `[&]u8` may change the elements.
+
+Variants for a write slice, and what speaks against each one:
+
+1. `buffer[&a..b]`. It matches the type `[&]T`. But with a name, `buffer[&start..end]` reads like a reference to `start`. No other known language has the sign there. The drafts use this variant for now, but that is no decision.
+2. `buffer[& a..b]`, with a space. It only hides the problem of variant 1.
+3. `buffer[&][a..b]`: `buffer[&]` is a write slice of the whole array, and a part keeps the access of its source. Each step has one meaning, but two pairs of brackets look bad.
+4. `&buffer[a..b]`, as in Rust and in the drafts before. If `buffer[a..b]` is a read slice, then `&` in front should give a reference to a slice, `&[]T`. It only adds up if the brackets select elements and `&` lends them. This was not convincing either.
+5. `buffer&[a..b]`. It looks like a calculation, and the matching type `&[]T` already means a write reference to a slice.
+6. `[a..b]buffer` and `[&a..b]buffer`. They mirror the types exactly. But code often continues from a slice, and `header[4..].trim()` becomes `([4..]header).trim()`.
+7. `buffer[a..b]` for both, and the variable or the expected type decides, as in Zig. Then a call does not show that `buffer` changes. If the variable decides, every slice of a `var` locks it for writing.
+8. `&buffer` also counts as a slice of the whole array, as in Zig. Then one expression has two meanings, and it needs a silent conversion.
+9. A method such as `buffer.mutableItems()`. For an array, the compiler has to provide it, so it is new notation as a word.
+10. `buffer.&`, which is too close to `.*`, and `buffer[var a..b]`, which does not match `&T`.
+
+This does not block the reference checker. It must be decided before slices of arrays can write.
+
+Alternatives for other parts:
+
+1. `&T` and `&var T` instead of `*T` and `&T`. Rejected: writing is the common case for `self`, and D6 already found a keyword too heavy.
+2. `[*]T` for a read slice. It is more regular, but every string is then a `[*]u8`, and in Zig this is a pointer without a length.
+3. Functions for bit operations. Rejected: `(high << 8) | low` is easier to read. Unlike `/`, these operators hide no decision.
+4. `RawPointer<T>` as library code on top of `RawAddress`. Rejected: a `RawAddress` field does not say that the type contains a `T`, so the compiler does not see that a `RawPointer<File>` holds a file. A marker for that was already dropped (section 10 of `linearity-and-allocators.md`).
+5. Arrays with a sentinel, `[4:0]T` in Zig. Not needed: a literal is a slice here, so only a C string type must promise the zero at the end.
+
+- Known costs:
+  1. In C, Zig and Rust, `&x` is any reference. Here it means "this can change". In Zig, `*T` can write. Here it only reads. A reading test found one such mix-up.
+  2. `numbers[0..2]` locks `numbers`, and no sign says so except the `..`.
 
 ## Evidence from the Pickware business platform
 

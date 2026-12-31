@@ -3011,6 +3011,211 @@ pub const NodeTypeAnalyzer = struct {
             }
         };
 
+        pub const references = struct {
+            test "gives a reference the access of its sign and the type of its target" {
+                const source =
+                    \\item main(): unit = {
+                    \\    var count: u8 = 1;
+                    \\    val writer = &count;
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const main_block = getMainBlock(&fixture.resolved_program.program.modules[0]);
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                const reference = main_block.statements[1].kind.binding_declaration.value;
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(reference.id).?)).toMatch(.{ .reference = .{
+                    .access = .write,
+                    .target_type_id = result.type_store.getIntegerTypeId(.u8),
+                } });
+            }
+
+            test "rejects a write reference to an immutable binding" {
+                const source =
+                    \\item main(): unit = { val count = 1; val writer = &count; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot take a write reference to immutable binding 'count'" },
+                });
+            }
+
+            test "rejects a write through a read reference" {
+                const source =
+                    \\item reset(count: *i64): unit = { count.* = 0; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot write through a reference of type *i64, because it is read-only" },
+                });
+            }
+
+            test "rejects a write reference through a read reference" {
+                const source =
+                    \\item Counter = structure { count: i64; item increase(self: &Counter): unit = { self.*.count += 1; }; };
+                    \\item reset(counter: *Counter): unit = { val writer = &counter.*.count; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot write through a reference of type *Counter, because it is read-only" },
+                });
+            }
+
+            test "rejects a reference to a value without a place" {
+                const source =
+                    \\item main(): unit = { val reader = *5; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "a reference needs a place, such as a variable, a field or an element" },
+                });
+            }
+
+            test "rejects a member behind a reference that is not followed" {
+                const source =
+                    \\item Counter = structure { count: i64; item increase(self: &Counter): unit = { self.*.count += 1; }; };
+                    \\item read(counter: *Counter): i64 = counter.count;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "'count' is behind a reference of type *Counter, write '.*.count'" },
+                });
+            }
+
+            test "rejects a read reference where a write reference is expected" {
+                const source =
+                    \\item reset(count: &i64): unit = { count.* = 0; };
+                    \\item main(): unit = { var count = 1; reset(*count); };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "function argument expects &i64, found *i64" },
+                });
+            }
+
+            test "rejects following a value that is no reference" {
+                const source =
+                    \\item main(): unit = { val count = 1; val copied = count.*; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "'.*' needs a reference, found i64" },
+                });
+            }
+
+            test "rejects a method that writes to an immutable receiver" {
+                const source =
+                    \\item Counter = structure { count: i64; item increase(self: &Counter): unit = { self.*.count += 1; }; };
+                    \\item main(): unit = { val counter = Counter { count = 1 }; counter.increase(); };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot take a write reference to immutable binding 'counter'" },
+                });
+            }
+
+            test "rejects a method that writes to a temporary receiver" {
+                const source =
+                    \\item Counter = structure { count: i64; item increase(self: &Counter): unit = { self.*.count += 1; }; };
+                    \\item create(): Counter = Counter { count = 1 };
+                    \\item main(): unit = { create().increase(); };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot take a write reference to a temporary value" },
+                });
+            }
+
+            test "rejects a reference to a local reference" {
+                const source =
+                    \\item main(): unit = { val count = 1; val reader = *count; val second = *reader; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "a reference to a reference is not supported yet" },
+                });
+            }
+
+            test "rejects an array of references" {
+                const source =
+                    \\item main(): unit = { val count = 1; val readers = [*count]; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "an array cannot hold references yet" },
+                });
+            }
+        };
+
         pub const slice_parts = struct {
             test "gives a part of a slice the type of the slice" {
                 const source =

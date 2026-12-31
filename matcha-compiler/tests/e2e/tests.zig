@@ -5,9 +5,9 @@ comptime {
     _ = @import("syntax.test.zig");
     _ = @import("binding.test.zig");
     referenceAllTestsRecursive(@import("operator.test.zig"));
-    _ = @import("control_flow.test.zig");
+    referenceAllTestsRecursive(@import("control_flow.test.zig"));
     _ = @import("match.test.zig");
-    _ = @import("functions.test.zig");
+    referenceAllTestsRecursive(@import("functions.test.zig"));
     _ = @import("arrays.test.zig");
     _ = @import("structures.test.zig");
     _ = @import("runtime.test.zig");
@@ -16,6 +16,7 @@ comptime {
     referenceAllTestsRecursive(@import("cli.test.zig"));
     referenceAllTestsRecursive(@import("integers.test.zig"));
     referenceAllTestsRecursive(@import("strings.test.zig"));
+    referenceAllTestsRecursive(@import("references.test.zig"));
     referenceAllTestsRecursive(@import("pattern_matching.test.zig"));
     referenceAllTestsRecursive(@import("modules.test.zig"));
     referenceAllTestsRecursive(@import("values.test.zig"));
