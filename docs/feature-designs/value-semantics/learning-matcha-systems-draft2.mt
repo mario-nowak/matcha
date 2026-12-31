@@ -178,7 +178,7 @@ path_end.*.x = 2;                  // The last use of `path_end`.
 var numbers: [4]int = [1, 2, 3, 4];
 val first_two = numbers[0..2];     // []int
 val first = first_two[0];          // Reads `numbers[0]`. The last use of `first_two`.
-val last_two = numbers[&2..4];     // [&]int, allowed because `numbers` is a var. The sign is in the brackets, as in the type.
+val last_two = numbers[&2..4];     // [&]int, allowed because `numbers` is a var. The place of the sign is open (D21).
 last_two[0] = 30;                  // Writes to `numbers[2]`.
 
 // The compiler does not tell indexes apart. Each index and each range counts as the place `numbers[_]`.

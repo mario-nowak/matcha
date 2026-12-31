@@ -2,7 +2,7 @@
 
 Date: 2026-12-23. The notation is decided, and the prototype checker uses it. This page lists what is still open.
 
-Updated on 2026-12-31: D21 in `decision-record.md` decides the notation for slices, optionals and bit operations. Point 5 below is solved, because `^` is gone from parameters and calls.
+Updated on 2026-12-31: D21 in `decision-record.md` decides the notation for optionals, read slices and bit operations. How an expression makes a write slice is open. Point 5 below is solved, because `^` is gone from parameters and calls.
 
 ## The decision
 

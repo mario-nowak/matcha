@@ -13,9 +13,9 @@ Each verdict is about reading and writing the code, not about what the checker c
 | Heavy or hard to read | 10: a slice of references with a named place. 12: a callback that may write. |
 | A problem | 1: `buffer[&start..end]` reads like a reference to `start` |
 
-No case is impossible to write. The four types and `?T` hold up well. The problem in case 1 is about one spelling, and there are two ways out:
+No case is impossible to write. The four types and `?T` hold up well. The problem in case 1 is about one spelling. Two ways out were found, but neither was convincing, so the write form of a slice is open again (D21):
 
-1. **A space after the sign:** `buffer[& start..end]`. Nothing else changes, and a formatter can enforce it. Suggested.
+1. **A space after the sign:** `buffer[& start..end]`. Nothing else changes, and a formatter can enforce it.
 2. **Two steps:** `buffer[&]` is a write slice of the whole array, and `buffer[&][start..end]` is a part of it. It looks exactly like the type `[&]T`. Then a part must keep the access of its source, and a `[&]T` must fit where a `[]T` is expected. So this changes two rules of D21.
 
 ## 1. Fill a part of a buffer, and read what was filled
