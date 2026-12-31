@@ -10,7 +10,7 @@ pub const ModuleLoader = struct {
             var directory = std.testing.tmpDir(.{});
             defer directory.cleanup();
             try directory.dir.writeFile(std.testing.io, .{ .sub_path = "main.mt", .data = "item { Point } = import \"geometry.mt\";" });
-            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "geometry.mt", .data = "export item Point = structure { x: int; };" });
+            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "geometry.mt", .data = "export item Point = structure { x: i64; };" });
             const fixture = try setupModuleLoaderFixture(&arena, &directory);
 
             const program = try fixture.load("main.mt");
@@ -28,7 +28,7 @@ pub const ModuleLoader = struct {
             var directory = std.testing.tmpDir(.{});
             defer directory.cleanup();
             try directory.dir.writeFile(std.testing.io, .{ .sub_path = "main.mt", .data = "item { Point } = import \"geometry.mt\";" });
-            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "geometry.mt", .data = "export item Point = structure { x: int; };" });
+            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "geometry.mt", .data = "export item Point = structure { x: i64; };" });
             const fixture = try setupModuleLoaderFixture(&arena, &directory);
 
             const program = try fixture.load("main.mt");
@@ -45,7 +45,7 @@ pub const ModuleLoader = struct {
             try directory.dir.createDirPath(std.testing.io, "lib");
             try directory.dir.writeFile(std.testing.io, .{ .sub_path = "main.mt", .data = "item { format } = import \"lib/text.mt\";" });
             try directory.dir.writeFile(std.testing.io, .{ .sub_path = "lib/text.mt", .data = "item { Buffer } = import \"buffer.mt\";" });
-            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "lib/buffer.mt", .data = "export item Buffer = structure { length: int; };" });
+            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "lib/buffer.mt", .data = "export item Buffer = structure { length: i64; };" });
             const fixture = try setupModuleLoaderFixture(&arena, &directory);
 
             _ = try fixture.load("main.mt");
@@ -61,7 +61,7 @@ pub const ModuleLoader = struct {
             try directory.dir.writeFile(std.testing.io, .{ .sub_path = "main.mt", .data = "item { A } = import \"a.mt\"; item { B } = import \"b.mt\";" });
             try directory.dir.writeFile(std.testing.io, .{ .sub_path = "a.mt", .data = "item { Shared } = import \"shared.mt\";" });
             try directory.dir.writeFile(std.testing.io, .{ .sub_path = "b.mt", .data = "item { Shared } = import \"shared.mt\";" });
-            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "shared.mt", .data = "export item Shared = structure { x: int; };" });
+            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "shared.mt", .data = "export item Shared = structure { x: i64; };" });
             const fixture = try setupModuleLoaderFixture(&arena, &directory);
 
             const program = try fixture.load("main.mt");
@@ -76,7 +76,7 @@ pub const ModuleLoader = struct {
             defer directory.cleanup();
             try directory.dir.createDirPath(std.testing.io, "lib");
             try directory.dir.writeFile(std.testing.io, .{ .sub_path = "main.mt", .data = "item { A } = import \"a.mt\"; item { B } = import \"./lib/../a.mt\";" });
-            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "a.mt", .data = "export item A = structure { x: int; };" });
+            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "a.mt", .data = "export item A = structure { x: i64; };" });
             const fixture = try setupModuleLoaderFixture(&arena, &directory);
 
             const program = try fixture.load("main.mt");
@@ -135,7 +135,7 @@ pub const ModuleLoader = struct {
             var directory = std.testing.tmpDir(.{});
             defer directory.cleanup();
             try directory.dir.writeFile(std.testing.io, .{ .sub_path = "main.mt", .data = "item { Point } = import \"geometry\";" });
-            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "geometry", .data = "export item Point = structure { x: int; };" });
+            try directory.dir.writeFile(std.testing.io, .{ .sub_path = "geometry", .data = "export item Point = structure { x: i64; };" });
             const fixture = try setupModuleLoaderFixture(&arena, &directory);
 
             const result = fixture.load("main.mt");

@@ -160,14 +160,15 @@ pub const FunctionRenderer = struct {
                 try self.renderStore(type_id, try self.renderPlaceAddress(store.place), store.value);
             },
             .check_index => |check_index| {
-                const index = try self.renderScalarOperand(check_index.index);
+                const index = try self.renderIndexOperand(check_index.index);
+                const is_signed = self.getOperandIntegerType(check_index.index).isSigned();
                 // A negative index is a very large unsigned number, so one comparison covers both ends.
                 const is_out_of_bounds = try self.writer.writeValue("icmp uge i64 {s}, {d}", .{ index, check_index.length });
                 try self.renderPanicWhen(
                     is_out_of_bounds,
                     runtime_symbols.runtime_panic_index_out_of_bounds_function_name,
                     instruction.source_node,
-                    try std.fmt.allocPrint(self.arena, ", i64 {s}, i64 {d}", .{ index, check_index.length }),
+                    try std.fmt.allocPrint(self.arena, ", i64 {s}, i1 zeroext {}, i64 {d}", .{ index, is_signed, check_index.length }),
                 );
             },
         }
@@ -179,7 +180,7 @@ pub const FunctionRenderer = struct {
             .unary => |unary| {
                 const operand = try self.renderScalarOperand(unary.operand);
                 try self.renderScalarStore(type_id, address, switch (unary.operator) {
-                    .negate => try self.writer.writeValue("sub i64 0, {s}", .{operand}),
+                    .negate => try self.renderOverflowingOperation(source_node, "sub", self.getOperandIntegerType(unary.operand), "0", operand),
                     .not => try self.writer.writeValue("xor i1 {s}, true", .{operand}),
                 });
             },
@@ -196,7 +197,7 @@ pub const FunctionRenderer = struct {
                 try self.renderPartStore(type_id, address, projection, field_value);
             },
             .array => |array| for (array.elements, 0..) |element, element_index| {
-                const projection = program_lowering.Projection{ .element_index = .{ .constant = .{ .integer = @intCast(element_index) } } };
+                const projection = program_lowering.Projection{ .element_index = .{ .constant = .{ .integer = .{ .value = @intCast(element_index), .integer_type = .i64 } } } };
                 try self.renderPartStore(type_id, address, projection, element);
             },
             .union_case => |union_case| {
@@ -220,37 +221,66 @@ pub const FunctionRenderer = struct {
     ) ![]const u8 {
         const left = try self.renderScalarOperand(left_operand);
         const right = try self.renderScalarOperand(right_operand);
-        const llvm_operation = switch (operation) {
-            .add => "add",
-            .subtract => "sub",
-            .multiply => "mul",
-            .less_than => "icmp slt",
-            .less_than_or_equal => "icmp sle",
-            .greater_than => "icmp sgt",
-            .greater_than_or_equal => "icmp sge",
+        const integer_type = self.getOperandIntegerType(left_operand);
+        const bit_count = integer_type.getBitCount();
+        const is_signed = integer_type.isSigned();
+        const comparison = switch (operation) {
+            .add => return self.renderOverflowingOperation(source_node, "add", integer_type, left, right),
+            .subtract => return self.renderOverflowingOperation(source_node, "sub", integer_type, left, right),
+            .multiply => return self.renderOverflowingOperation(source_node, "mul", integer_type, left, right),
             .divide => {
-                try self.renderZeroDivisorCheck(source_node, right);
-                // The quotient of these two does not fit into an `int`, and `sdiv` is undefined for them.
-                const is_minimum = try self.writer.writeValue("icmp eq i64 {s}, {d}", .{ left, std.math.minInt(i64) });
-                const is_negative_one = try self.writer.writeValue("icmp eq i64 {s}, -1", .{right});
+                try self.renderZeroDivisorCheck(source_node, bit_count, right);
+                if (!is_signed) return self.writer.writeValue("udiv i{d} {s}, {s}", .{ bit_count, left, right });
+                // The quotient of these two does not fit into the type, and `sdiv` is undefined for them.
+                const is_minimum = try self.writer.writeValue("icmp eq i{d} {s}, {d}", .{ bit_count, left, integer_type.getMinimum() });
+                const is_negative_one = try self.writer.writeValue("icmp eq i{d} {s}, -1", .{ bit_count, right });
                 const is_overflow = try self.writer.writeValue("and i1 {s}, {s}", .{ is_minimum, is_negative_one });
-                try self.renderPanicWhen(is_overflow, runtime_symbols.runtime_panic_division_overflow_function_name, source_node, "");
-                return self.writer.writeValue("sdiv i64 {s}, {s}", .{ left, right });
+                try self.renderPanicWhen(is_overflow, runtime_symbols.runtime_panic_integer_overflow_function_name, source_node, "");
+                return self.writer.writeValue("sdiv i{d} {s}, {s}", .{ bit_count, left, right });
             },
             .remainder => {
-                try self.renderZeroDivisorCheck(source_node, right);
-                // `srem` is undefined for the smallest `int` and -1. A divisor of 1 always gives the same remainder as -1.
-                const is_negative_one = try self.writer.writeValue("icmp eq i64 {s}, -1", .{right});
-                const divisor = try self.writer.writeValue("select i1 {s}, i64 1, i64 {s}", .{ is_negative_one, right });
-                return self.writer.writeValue("srem i64 {s}, {s}", .{ left, divisor });
+                try self.renderZeroDivisorCheck(source_node, bit_count, right);
+                if (!is_signed) return self.writer.writeValue("urem i{d} {s}, {s}", .{ bit_count, left, right });
+                // `srem` is undefined for the smallest value and -1. A divisor of 1 always gives the same remainder as -1.
+                const is_negative_one = try self.writer.writeValue("icmp eq i{d} {s}, -1", .{ bit_count, right });
+                const divisor = try self.writer.writeValue("select i1 {s}, i{d} 1, i{d} {s}", .{ is_negative_one, bit_count, bit_count, right });
+                return self.writer.writeValue("srem i{d} {s}, {s}", .{ bit_count, left, divisor });
             },
+            .less_than => if (is_signed) "slt" else "ult",
+            .less_than_or_equal => if (is_signed) "sle" else "ule",
+            .greater_than => if (is_signed) "sgt" else "ugt",
+            .greater_than_or_equal => if (is_signed) "sge" else "uge",
             .equal, .not_equal => unreachable,
         };
-        return self.writer.writeValue("{s} i64 {s}, {s}", .{ llvm_operation, left, right });
+        return self.writer.writeValue("icmp {s} i{d} {s}, {s}", .{ comparison, bit_count, left, right });
     }
 
-    fn renderZeroDivisorCheck(self: *@This(), source_node: *const ast.Node, divisor: []const u8) !void {
-        const is_zero = try self.writer.writeValue("icmp eq i64 {s}, 0", .{divisor});
+    fn renderOverflowingOperation(
+        self: *@This(),
+        source_node: *const ast.Node,
+        operation: []const u8,
+        integer_type: symbols.IntegerType,
+        left: []const u8,
+        right: []const u8,
+    ) ![]const u8 {
+        const bit_count = integer_type.getBitCount();
+        const result_and_overflow = try self.writer.writeValue("call {{ i{d}, i1 }} @llvm.{c}{s}.with.overflow.i{d}(i{d} {s}, i{d} {s})", .{
+            bit_count,
+            @as(u8, if (integer_type.isSigned()) 's' else 'u'),
+            operation,
+            bit_count,
+            bit_count,
+            left,
+            bit_count,
+            right,
+        });
+        const is_overflow = try self.writer.writeValue("extractvalue {{ i{d}, i1 }} {s}, 1", .{ bit_count, result_and_overflow });
+        try self.renderPanicWhen(is_overflow, runtime_symbols.runtime_panic_integer_overflow_function_name, source_node, "");
+        return self.writer.writeValue("extractvalue {{ i{d}, i1 }} {s}, 0", .{ bit_count, result_and_overflow });
+    }
+
+    fn renderZeroDivisorCheck(self: *@This(), source_node: *const ast.Node, bit_count: u7, divisor: []const u8) !void {
+        const is_zero = try self.writer.writeValue("icmp eq i{d} {s}, 0", .{ bit_count, divisor });
         try self.renderPanicWhen(is_zero, runtime_symbols.runtime_panic_division_by_zero_function_name, source_node, "");
     }
 
@@ -348,7 +378,7 @@ pub const FunctionRenderer = struct {
         return switch (projection) {
             .field_index => |field_index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, field_index }),
             .payload_case_index => self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, type_layouts_module.union_payload_field }),
-            .element_index => |index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i64 0, i64 {s}", .{ llvm_type, address, try self.renderScalarOperand(index) }),
+            .element_index => |index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i64 0, i64 {s}", .{ llvm_type, address, try self.renderIndexOperand(index) }),
         };
     }
 
@@ -392,11 +422,18 @@ pub const FunctionRenderer = struct {
                 self.local_addresses[@backingInt(local_id)],
             }),
             .constant => |constant| switch (constant) {
-                .integer => |integer| std.fmt.allocPrint(self.arena, "{d}", .{integer}),
+                .integer => |integer| std.fmt.allocPrint(self.arena, "{d}", .{getSignedValueWithSameBits(integer)}),
                 .boolean => |boolean| if (boolean) "true" else "false",
                 .unit => unreachable,
             },
         };
+    }
+
+    fn renderIndexOperand(self: *@This(), operand: program_lowering.Operand) ![]const u8 {
+        const index = try self.renderScalarOperand(operand);
+        const integer_type = self.getOperandIntegerType(operand);
+        if (integer_type.getBitCount() == 64 or operand == .constant) return index;
+        return self.writer.writeValue("{s} i{d} {s} to i64", .{ if (integer_type.isSigned()) "sext" else "zext", integer_type.getBitCount(), index });
     }
 
     fn getAggregateAddress(self: *const @This(), operand: program_lowering.Operand) []const u8 {
@@ -409,10 +446,14 @@ pub const FunctionRenderer = struct {
             .local => |local_id| self.lowered_program.getLocalTypeId(self.control_flow_graph, local_id),
             .constant => |constant| switch (constant) {
                 .unit => type_store.unit_type_id,
-                .integer => type_store.integer_type_id,
+                .integer => |integer| type_store.getIntegerTypeId(integer.integer_type),
                 .boolean => type_store.boolean_type_id,
             },
         };
+    }
+
+    fn getOperandIntegerType(self: *const @This(), operand: program_lowering.Operand) symbols.IntegerType {
+        return self.lowered_program.analyzed_program.type_store.getType(self.getOperandTypeId(operand)).integer;
     }
 
     fn getPlaceTypeId(self: *const @This(), place: program_lowering.Place) typing.TypeId {
@@ -423,3 +464,10 @@ pub const FunctionRenderer = struct {
         return type_id;
     }
 };
+
+// LLVM integers have no sign, and newer LLVM versions reject `i8 200`.
+fn getSignedValueWithSameBits(integer: program_lowering.IntegerConstant) i128 {
+    const value_count = @as(i128, 1) << integer.integer_type.getBitCount();
+    const signed_maximum = @divExact(value_count, 2) - 1;
+    return if (integer.value > signed_maximum) integer.value - value_count else integer.value;
+}

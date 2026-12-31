@@ -8,8 +8,8 @@ pub const setupProgramFixture = struct {
         defer arena.deinit();
 
         const fixture = try testing.setupProgramFixture(&arena, &.{
-            .{ .path = "main.mt", .source = "item first(): int = 1;" },
-            .{ .path = "other.mt", .source = "item second(): int = 2;" },
+            .{ .path = "main.mt", .source = "item first(): i64 = 1;" },
+            .{ .path = "other.mt", .source = "item second(): i64 = 2;" },
         });
 
         try expect(fixture.program.modules).toMatch(.{

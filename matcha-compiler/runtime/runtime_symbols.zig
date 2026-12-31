@@ -14,4 +14,4 @@ fn runtimeFunction(comptime name: []const u8) []const u8 {
 pub const builtin_print_int_function_name = builtinFunction("printInt");
 pub const runtime_panic_index_out_of_bounds_function_name = runtimeFunction("panicIndexOutOfBounds");
 pub const runtime_panic_division_by_zero_function_name = runtimeFunction("panicDivisionByZero");
-pub const runtime_panic_division_overflow_function_name = runtimeFunction("panicDivisionOverflow");
+pub const runtime_panic_integer_overflow_function_name = runtimeFunction("panicIntegerOverflow");

@@ -43,6 +43,21 @@ pub const Node = struct {
     id: NodeId,
     kind: NodeKind,
 
+    // A negated literal counts as one number, because -128 fits an `i8` and 128 does not.
+    pub fn getIntegerLiteralValue(self: *const @This()) ?i128 {
+        return switch (self.kind) {
+            .integer_literal => |token| token.kind.int_literal,
+            .unary_expression => |unary_expression| switch (unary_expression.operator) {
+                .negate => switch (unary_expression.operand.kind) {
+                    .integer_literal => |token| -@as(i128, token.kind.int_literal),
+                    else => null,
+                },
+                .not => null,
+            },
+            else => null,
+        };
+    }
+
     pub fn primaryToken(self: *const @This()) lexing.Token {
         return switch (self.kind) {
             .binding_declaration => |binding_declaration| binding_declaration.name,
@@ -287,6 +302,13 @@ pub const BinaryOperator = enum {
     greater_than_or_equal,
     @"and",
     @"or",
+
+    pub fn isArithmetic(self: @This()) bool {
+        return switch (self) {
+            .add, .subtract, .multiply, .divide, .remainder => true,
+            .equal, .not_equal, .less_than, .less_than_or_equal, .greater_than, .greater_than_or_equal, .@"and", .@"or" => false,
+        };
+    }
 
     pub fn name(self: @This()) []const u8 {
         return switch (self) {

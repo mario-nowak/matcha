@@ -8,6 +8,7 @@ pub const BlockId = @import("lowered_program.zig").BlockId;
 pub const Place = @import("lowered_program.zig").Place;
 pub const Projection = @import("lowered_program.zig").Projection;
 pub const Operand = @import("lowered_program.zig").Operand;
+pub const IntegerConstant = @import("lowered_program.zig").IntegerConstant;
 pub const Constant = @import("lowered_program.zig").Constant;
 pub const Instruction = @import("lowered_program.zig").Instruction;
 pub const InstructionKind = @import("lowered_program.zig").InstructionKind;

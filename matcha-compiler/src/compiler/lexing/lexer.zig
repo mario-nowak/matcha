@@ -154,12 +154,12 @@ pub const Lexer = struct {
 
         const numeric = self.source[self.offset_in_source .. self.offset_in_source + self.offset_in_token];
         // The lexer only accepts digits, so overflow is the only way parsing can fail.
-        const value = std.fmt.parseInt(i64, numeric, 10) catch return self.emitError(
+        const value = std.fmt.parseInt(u64, numeric, 10) catch return self.emitError(
             self.line,
             self.column,
             self.offset_in_source,
             self.offset_in_token,
-            "integer literal is too large for int, the maximum is 9223372036854775807",
+            "integer literal is too large, the maximum is 18446744073709551615",
         );
 
         const token = Token{

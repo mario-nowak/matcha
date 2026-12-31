@@ -4,7 +4,7 @@ test "arrays support indexing length and for-in iteration" {
     const source =
         \\item { printInt } = import "builtin";
         \\item main(): unit = {
-        \\    var numbers: [4]int = [1, 2, 3, 4];
+        \\    var numbers: [4]i64 = [1, 2, 3, 4];
         \\    numbers[0] = 10;
         \\    var sum = 0;
         \\    for number in numbers {
@@ -34,7 +34,7 @@ test "non-array for-in iterable reports a semantic diagnostic" {
     var result = try e2e.runSource("non_array_for_in_iterable.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "for-in iterable must be an array, found int");
+    try e2e.expectCompileDiagnostic(&result, "for-in iterable must be an array, found i64");
 }
 
 test "assignment to immutable for-in item reports a semantic diagnostic" {

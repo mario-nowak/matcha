@@ -86,7 +86,7 @@ Each stage ends with working programs and e2e tests. From stage 3 on, it also en
    4. **Clean-up.** The old backend, the `--next` flag and the tests of removed features go away. Steps 1 to 4 are done.
    5. **A `main` item** instead of top-level statements. Every module contains only items. This step is done. `main` has no parameters yet. It gets its `System` parameter when references exist. Still missing: constants as items, such as `item LIMIT = 10;`, that functions can read.
    6. **An explicit `never` type.** `return`, `leave` and `continue` have this type, and it fits every other type. A function can declare it as its return type. It replaces `ExitBehaviorAnalyzer`. This step is done.
-   7. **Sized integers:** `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32` and `u64`. There is no `int`. A literal without an expected type and every length is an `i64`. There are no silent conversions, and overflow stops the program.
+   7. **Sized integers:** `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32` and `u64`. There is no `int`. A literal without an expected type and every length is an `i64`. There are no silent conversions, and overflow stops the program. An index can have any integer type. This step is done. Still missing: conversions between the types, and operations that wrap around.
 2. **References and slices.**
    - Slices of fixed arrays: `[]T` and `[&]T`. They need no heap.
    - String literals are slices of bytes, `[]u8`, in the memory of the program. They do not promise UTF-8. That is the task of `String` in the library. From here on, programs can print text again.

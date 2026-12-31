@@ -12,7 +12,7 @@ const TypeLayouts = @import("type_layouts.zig").TypeLayouts;
 const runtime_declarations = std.fmt.comptimePrint(
     \\declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
     \\declare void @{s}(i64)
-    \\declare void @{s}(ptr, i64, i64, i64, i64, i64)
+    \\declare void @{s}(ptr, i64, i64, i64, i64, i1 zeroext, i64)
     \\declare void @{s}(ptr, i64, i64, i64)
     \\declare void @{s}(ptr, i64, i64, i64)
     \\
@@ -20,8 +20,27 @@ const runtime_declarations = std.fmt.comptimePrint(
     runtime_symbols.builtin_print_int_function_name,
     runtime_symbols.runtime_panic_index_out_of_bounds_function_name,
     runtime_symbols.runtime_panic_division_by_zero_function_name,
-    runtime_symbols.runtime_panic_division_overflow_function_name,
-});
+    runtime_symbols.runtime_panic_integer_overflow_function_name,
+}) ++ overflow_intrinsic_declarations;
+
+// Older LLVM versions need a declaration for every intrinsic.
+const overflow_intrinsic_declarations = block: {
+    var declarations: []const u8 = "";
+    for (std.enums.values(symbols.IntegerType)) |integer_type| {
+        for ([_][]const u8{ "add", "sub", "mul" }) |operation| {
+            const bit_count = integer_type.getBitCount();
+            declarations = declarations ++ std.fmt.comptimePrint("declare {{ i{d}, i1 }} @llvm.{s}{s}.with.overflow.i{d}(i{d}, i{d})\n", .{
+                bit_count,
+                if (integer_type.isSigned()) "s" else "u",
+                operation,
+                bit_count,
+                bit_count,
+                bit_count,
+            });
+        }
+    }
+    break :block declarations;
+};
 
 pub const LlvmIrRenderer = struct {
     arena: std.mem.Allocator,

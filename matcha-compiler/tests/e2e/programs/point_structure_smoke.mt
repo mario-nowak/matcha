@@ -1,8 +1,8 @@
 item { printInt } = import "builtin";
 
 item Point = structure {
-    x: int;
-    y: int;
+    x: i64;
+    y: i64;
 
     item origin(): Point = .{
         x = 0,
@@ -19,7 +19,7 @@ item Point = structure {
         y = self.y + other.y,
     };
 
-    item length(self: Point): int = self.x * self.x + self.y * self.y;
+    item length(self: Point): i64 = self.x * self.x + self.y * self.y;
 
     item print(self: Point): unit = {
         printInt(self.x);

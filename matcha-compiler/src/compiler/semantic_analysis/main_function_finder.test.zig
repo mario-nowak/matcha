@@ -7,7 +7,7 @@ pub const MainFunctionFinder = struct {
     pub const findMainFunction = struct {
         test "finds the main function after other items" {
             const source =
-                \\item helper(): int = 1;
+                \\item helper(): i64 = 1;
                 \\item main(): unit = unit;
             ;
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -22,7 +22,7 @@ pub const MainFunctionFinder = struct {
         }
 
         test "rejects a program without a main function" {
-            const source = "item helper(): int = 1;";
+            const source = "item helper(): i64 = 1;";
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
             const fixture = try setupNameResolverFixture(&arena, source);
@@ -39,9 +39,9 @@ pub const MainFunctionFinder = struct {
 
         test "rejects a main item with another signature or kind" {
             inline for (.{
-                "item main(count: int): unit = unit;",
-                "item main(): int = 1;",
-                "item main = structure { count: int; };",
+                "item main(count: i64): unit = unit;",
+                "item main(): i64 = 1;",
+                "item main = structure { count: i64; };",
             }) |source| {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();

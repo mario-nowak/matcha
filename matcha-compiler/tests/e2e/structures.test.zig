@@ -4,8 +4,8 @@ test "structure construction member access and type functions work together" {
     const source =
         \\item { printInt } = import "builtin";
         \\item Point = structure {
-        \\    x: int;
-        \\    y: int;
+        \\    x: i64;
+        \\    y: i64;
         \\
         \\    item origin(): Point = .{
         \\        x = 0,
@@ -34,8 +34,8 @@ test "anonymous structure literals contextual typing and instance methods work t
     const source =
         \\item { printInt } = import "builtin";
         \\item Point = structure {
-        \\    x: int;
-        \\    y: int;
+        \\    x: i64;
+        \\    y: i64;
         \\
         \\    item inverted(self: Point): Point = .{ x = -self.x, y = -self.y };
         \\};
@@ -55,7 +55,7 @@ test "anonymous structure literals contextual typing and instance methods work t
 
 test "invalid structure member access reports a semantic diagnostic" {
     const source =
-        \\item Point = structure { x: int; y: int; };
+        \\item Point = structure { x: i64; y: i64; };
         \\item main(): unit = {
         \\    val point = Point { x = 1, y = 2 };
         \\    val z = point.z;
@@ -70,7 +70,7 @@ test "invalid structure member access reports a semantic diagnostic" {
 
 test "anonymous structure literal without expected type reports a semantic diagnostic" {
     const source =
-        \\item Point = structure { x: int; y: int; };
+        \\item Point = structure { x: i64; y: i64; };
         \\item main(): unit = {
         \\    val point = .{ x = 1, y = 2 };
         \\};
@@ -97,7 +97,7 @@ test "undefined structure reports a semantic diagnostic" {
 
 test "missing structure field reports a semantic diagnostic" {
     const source =
-        \\item Point = structure { x: int; y: int; };
+        \\item Point = structure { x: i64; y: i64; };
         \\item main(): unit = {
         \\    val point = Point { x = 1 };
         \\};
@@ -111,7 +111,7 @@ test "missing structure field reports a semantic diagnostic" {
 
 test "duplicate structure field reports a semantic diagnostic" {
     const source =
-        \\item Point = structure { x: int; y: int; };
+        \\item Point = structure { x: i64; y: i64; };
         \\item main(): unit = {
         \\    val point = Point { x = 1, x = 2, y = 3 };
         \\};
@@ -125,7 +125,7 @@ test "duplicate structure field reports a semantic diagnostic" {
 
 test "unknown structure field reports a semantic diagnostic" {
     const source =
-        \\item Point = structure { x: int; y: int; };
+        \\item Point = structure { x: i64; y: i64; };
         \\item main(): unit = {
         \\    val point = Point { x = 1, z = 2, y = 3 };
         \\};
@@ -139,7 +139,7 @@ test "unknown structure field reports a semantic diagnostic" {
 
 test "wrong structure field type reports a semantic diagnostic" {
     const source =
-        \\item Point = structure { x: int; y: int; };
+        \\item Point = structure { x: i64; y: i64; };
         \\item main(): unit = {
         \\    val point = Point { x = true, y = 2 };
         \\};
@@ -148,14 +148,14 @@ test "wrong structure field type reports a semantic diagnostic" {
     var result = try e2e.runSource("wrong_structure_field_type.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "field 'x' on structure 'Point' expects int, found boolean");
+    try e2e.expectCompileDiagnostic(&result, "field 'x' on structure 'Point' expects i64, found boolean");
 }
 
 test "structure field and method name collision reports a semantic diagnostic" {
     const source =
         \\item User = structure {
-        \\    name: int;
-        \\    item name(): int = 1;
+        \\    name: i64;
+        \\    item name(): i64 = 1;
         \\};
     ;
 
@@ -168,9 +168,9 @@ test "structure field and method name collision reports a semantic diagnostic" {
 test "duplicate structure method names report a semantic diagnostic" {
     const source =
         \\item User = structure {
-        \\    id: int;
-        \\    item format(): int = 1;
-        \\    item format(): int = 2;
+        \\    id: i64;
+        \\    item format(): i64 = 1;
+        \\    item format(): i64 = 2;
         \\};
     ;
 
@@ -184,7 +184,7 @@ test "structures can be compared" {
     const source =
         \\item { printInt } = import "builtin";
         \\item User = structure {
-        \\    name: int;
+        \\    name: i64;
         \\};
         \\item main(): unit = {
         \\    val user1: User = .{ name = 1 };
@@ -241,8 +241,8 @@ test "structures with only unit fields are always equal" {
 test "different structure types cannot be compared" {
     inline for (.{ "==", "!=" }) |operator| {
         const source =
-            \\item First = structure { value: int; };
-            \\item Second = structure { value: int; };
+            \\item First = structure { value: i64; };
+            \\item Second = structure { value: i64; };
             \\item main(): unit = {
             \\    val first = First { value = 42 };
             \\    val second = Second { value = 42 };
@@ -310,8 +310,8 @@ test "structure literals assign fields by name regardless of initializer order" 
     const source =
         \\item { printInt } = import "builtin";
         \\item Point = structure {
-        \\    x: int;
-        \\    y: int;
+        \\    x: i64;
+        \\    y: i64;
         \\};
         \\item main(): unit = {
         \\    val named = Point { y = 2, x = 1 };

@@ -1,5 +1,6 @@
 const std = @import("std");
 const lexing = @import("lexing");
+const IntegerType = @import("integer_type.zig").IntegerType;
 
 pub const SymbolId = u32;
 
@@ -11,7 +12,7 @@ pub const SymbolId = u32;
 /// ```matcha
 /// item User = structure {
 ///     name: string;
-///     age: int;
+///     age: i64;
 /// };
 /// val mario: User = .{ name = "Mario", age = 27 }; // The name `User` here and in the definition above resolve to the same symbol
 /// {
@@ -109,9 +110,9 @@ pub const ResolvedArrayTypeReference = struct {
     length: u64,
 };
 
-pub const BuiltinType = enum {
+pub const BuiltinType = union(enum) {
     unit,
     boolean,
-    integer,
+    integer: IntegerType,
     never,
 };

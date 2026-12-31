@@ -250,7 +250,7 @@ pub const Parser = struct {
             }
 
             test "allows item as a structure field name" {
-                const source = "item Point = structure { item: int; };";
+                const source = "item Point = structure { item: i64; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -286,7 +286,7 @@ pub const Parser = struct {
             }
 
             test "recognizes item as a structure definition keyword" {
-                const source = "item Point = structure { x: int; };";
+                const source = "item Point = structure { x: i64; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -304,7 +304,7 @@ pub const Parser = struct {
             test "recognizes item as a function definition keyword inside a structure" {
                 const source =
                     \\item Point = structure {
-                    \\    item get(self: Point): int = 1;
+                    \\    item get(self: Point): i64 = 1;
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -330,7 +330,7 @@ pub const Parser = struct {
 
         pub const export_modifier = struct {
             test "records the export token of an exported item" {
-                const source = "export item Point = structure { x: int; };";
+                const source = "export item Point = structure { x: i64; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -346,7 +346,7 @@ pub const Parser = struct {
             }
 
             test "records no export token for an item without export" {
-                const source = "item Point = structure { x: int; };";
+                const source = "item Point = structure { x: i64; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -376,7 +376,7 @@ pub const Parser = struct {
             test "rejects export on a function inside a structure" {
                 const source =
                     \\item Point = structure {
-                    \\    export item get(self: Point): int = 1;
+                    \\    export item get(self: Point): i64 = 1;
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -475,7 +475,7 @@ pub const Parser = struct {
             }
 
             test "rejects destructuring without an import" {
-                const source = "item { Point } = structure { x: int; };";
+                const source = "item { Point } = structure { x: i64; };";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupParserFixture(&arena, source);
@@ -1153,8 +1153,8 @@ pub const Parser = struct {
         test "gives different node ids to modules parsed by one parser" {
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
-            const first_lexer_pipeline = try setupLexerPipeline(&arena, "item first(): int = 1;");
-            const second_lexer_pipeline = try setupLexerPipeline(&arena, "item second(): int = 2;");
+            const first_lexer_pipeline = try setupLexerPipeline(&arena, "item first(): i64 = 1;");
+            const second_lexer_pipeline = try setupLexerPipeline(&arena, "item second(): i64 = 2;");
             var parser = parsing.Parser.init(arena.allocator(), first_lexer_pipeline.diagnostic_store);
             const first_module = try parser.parse(first_lexer_pipeline.lexer.*);
 

@@ -1,1 +1,1 @@
-export item Point = structure { x: int }
+export item Point = structure { x: i64 }

@@ -6,7 +6,7 @@ const setupProgramFixture = @import("testing").setupProgramFixture;
 const name_resolution = @import("semantic_analysis").name_resolution;
 
 test "NameResolver > resolveProgram: records union cases with resolved payload types" {
-    const source = "item WebEvent = union { PageLoad, PageUnload: unit, KeyPress: boolean, Click: int, };";
+    const source = "item WebEvent = union { PageLoad, PageUnload: unit, KeyPress: boolean, Click: i64, };";
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
@@ -22,7 +22,7 @@ test "NameResolver > resolveProgram: records union cases with resolved payload t
                 .{ .name = "PageLoad", .type_reference = .{ .builtin = .unit } },
                 .{ .name = "PageUnload", .type_reference = .{ .builtin = .unit } },
                 .{ .name = "KeyPress", .type_reference = .{ .builtin = .boolean } },
-                .{ .name = "Click", .type_reference = .{ .builtin = .integer } },
+                .{ .name = "Click", .type_reference = .{ .builtin = .{ .integer = .i64 } } },
             },
             .function_symbol_ids = .{},
         } },
@@ -57,7 +57,7 @@ test "NameResolver > resolveProgram: resolves forward union and structure refere
 }
 
 test "NameResolver > resolveProgram: resolves self references and array payload types" {
-    const source = "item Tree = union { Leaf: int, Parent: Tree, Children: [2]Tree, };";
+    const source = "item Tree = union { Leaf: i64, Parent: Tree, Children: [2]Tree, };";
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
@@ -68,7 +68,7 @@ test "NameResolver > resolveProgram: resolves self references and array payload 
     try expect(result.symbol_table.getSymbol(tree_id)).toMatch(.{
         .kind = .{ .@"union" = .{
             .cases = .{
-                .{ .name = "Leaf", .type_reference = .{ .builtin = .integer } },
+                .{ .name = "Leaf", .type_reference = .{ .builtin = .{ .integer = .i64 } } },
                 .{ .name = "Parent", .type_reference = .{ .symbol = tree_id } },
                 .{ .name = "Children", .type_reference = .{ .array = .{ .element_type_reference = .{ .symbol = tree_id }, .length = 2 } } },
             },
@@ -243,8 +243,8 @@ test "NameResolver > resolveProgram: rejects duplicate union names in module sco
 
 test "NameResolver > resolveProgram: rejects union names that collide with other module items" {
     for ([_][]const u8{
-        "item Event = structure { id: int; }; item Event = union { Ready };",
-        "item Event(): int = 1; item Event = union { Ready };",
+        "item Event = structure { id: i64; }; item Event = union { Ready };",
+        "item Event(): i64 = 1; item Event = union { Ready };",
     }) |source| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
@@ -262,8 +262,8 @@ test "NameResolver > resolveProgram: rejects union names that collide with other
 test "NameResolver > resolveProgram: rejects duplicate union member names" {
     for ([_][]const u8{
         "item Event = union { Ready, Ready };",
-        "item Event = union { Ready, item Ready(): int = 1; };",
-        "item Event = union { Ready, item value(): int = 1; item value(): int = 2; };",
+        "item Event = union { Ready, item Ready(): i64 = 1; };",
+        "item Event = union { Ready, item value(): i64 = 1; item value(): i64 = 2; };",
     }, [_][]const u8{
         "union member 'Ready' is already declared in 'Event'",
         "union member 'Ready' is already declared in 'Event'",
@@ -297,7 +297,7 @@ test "NameResolver > resolveProgram: rejects unknown union payload types" {
 }
 
 test "NameResolver > resolveProgram: rejects function symbols used as union payload types" {
-    const source = "item value(): int = 1; item Event = union { Value: value };";
+    const source = "item value(): i64 = 1; item Event = union { Value: value };";
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
@@ -330,7 +330,7 @@ test "NameResolver > resolveProgram: keeps union cases out of module scope" {
 }
 
 test "NameResolver > resolveProgram: rejects undefined identifiers inside union functions" {
-    const source = "item Event = union { Ready, item value(): int = missing; };";
+    const source = "item Event = union { Ready, item value(): i64 = missing; };";
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
@@ -347,7 +347,7 @@ test "NameResolver > resolveProgram: rejects reserved names for unions and their
     for ([_][]const u8{
         "item unit = union { Ready };",
         "item Event = union { unit };",
-        "item Event = union { Ready, item unit(): int = 1; };",
+        "item Event = union { Ready, item unit(): i64 = 1; };",
     }, [_][]const u8{
         "union name 'unit' is reserved",
         "union member name 'unit' is reserved",
@@ -544,7 +544,7 @@ pub const NameResolver = struct {
             test "resolves a payload binding in its arm body" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result = .Some(1);
                     \\    match result {
@@ -571,7 +571,7 @@ pub const NameResolver = struct {
             test "keeps a payload binding out of the other arms" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result = .Some(1);
                     \\    match result {
@@ -595,7 +595,7 @@ pub const NameResolver = struct {
             test "keeps a payload binding out of the else arm" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result = .Some(1);
                     \\    match result {
@@ -619,7 +619,7 @@ pub const NameResolver = struct {
             test "keeps a payload binding out of statements after the match" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result = .Some(1);
                     \\    match result {
@@ -644,7 +644,7 @@ pub const NameResolver = struct {
             test "gives payload bindings with the same name in two arms separate symbols" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Pair = union { First: int, Second: int };
+                    \\item Pair = union { First: i64, Second: i64 };
                     \\item main(): unit = {
                     \\    val pair = .First(1);
                     \\    match pair {
@@ -670,7 +670,7 @@ pub const NameResolver = struct {
             test "records a payload binding as an immutable binding symbol" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result = .Some(1);
                     \\    match result {
@@ -697,7 +697,7 @@ pub const NameResolver = struct {
             test "records no symbol for a case pattern without a qualifier" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result = .Some(1);
                     \\    match result {
@@ -720,7 +720,7 @@ pub const NameResolver = struct {
             test "rejects unit as a payload binding name" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result = .Some(1);
                     \\    match result {
@@ -743,8 +743,8 @@ pub const NameResolver = struct {
 
             test "rejects a payload binding with the name of a parameter" {
                 const source =
-                    \\item Result = union { None, Some: int };
-                    \\item describe(result: Result, value: int): int = match result {
+                    \\item Result = union { None, Some: i64 };
+                    \\item describe(result: Result, value: i64): i64 = match result {
                     \\    .Some(value) => value,
                     \\    else => 0,
                     \\};
@@ -763,8 +763,8 @@ pub const NameResolver = struct {
 
             test "rejects a payload binding with the name of a binding in an enclosing block" {
                 const source =
-                    \\item Result = union { None, Some: int };
-                    \\item describe(result: Result): int = {
+                    \\item Result = union { None, Some: i64 };
+                    \\item describe(result: Result): i64 = {
                     \\    val value = 1;
                     \\    match result {
                     \\        .Some(value) => value,
@@ -786,8 +786,8 @@ pub const NameResolver = struct {
 
             test "rejects a payload binding with the name of a payload binding in an enclosing arm" {
                 const source =
-                    \\item Result = union { None, Some: int };
-                    \\item describe(outer: Result, inner: Result): int = match outer {
+                    \\item Result = union { None, Some: i64 };
+                    \\item describe(outer: Result, inner: Result): i64 = match outer {
                     \\    .Some(value) => match inner {
                     \\        .Some(value) => value,
                     \\        else => 0,
@@ -809,9 +809,9 @@ pub const NameResolver = struct {
 
             test "lets a payload binding shadow a module item inside a function" {
                 const source =
-                    \\item Result = union { None, Some: int };
-                    \\item value(): int = 1;
-                    \\item describe(result: Result): int = match result {
+                    \\item Result = union { None, Some: i64 };
+                    \\item value(): i64 = 1;
+                    \\item describe(result: Result): i64 = match result {
                     \\    .Some(value) => value,
                     \\    else => 0,
                     \\};
@@ -828,7 +828,7 @@ pub const NameResolver = struct {
             test "resolves the qualifier of a case pattern to the union" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result = .Some(1);
                     \\    match result {
@@ -853,7 +853,7 @@ pub const NameResolver = struct {
             test "rejects an undefined qualifier in a case pattern" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result = .Some(1);
                     \\    match result {
@@ -879,7 +879,7 @@ pub const NameResolver = struct {
             test "rejects a for-in binding with the name of a parameter" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item sum(numbers: [3]int, number: int): int = {
+                    \\item sum(numbers: [3]i64, number: i64): i64 = {
                     \\    for number in numbers {
                     \\        printInt(number);
                     \\    }
@@ -901,7 +901,7 @@ pub const NameResolver = struct {
             test "rejects a for-in binding with the name of a binding in an enclosing block" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item sum(numbers: [3]int): int = {
+                    \\item sum(numbers: [3]i64): i64 = {
                     \\    val number = 1;
                     \\    for number in numbers {
                     \\        printInt(number);
@@ -924,7 +924,7 @@ pub const NameResolver = struct {
             test "rejects a for-in binding with the name of a for-in binding in an enclosing loop" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item sum(numbers: [3]int): int = {
+                    \\item sum(numbers: [3]i64): i64 = {
                     \\    for number in numbers {
                     \\        for number in numbers {
                     \\            printInt(number);
@@ -948,8 +948,8 @@ pub const NameResolver = struct {
             test "lets a for-in binding shadow a module item inside a function" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item number(): int = 1;
-                    \\item sum(numbers: [3]int): int = {
+                    \\item number(): i64 = 1;
+                    \\item sum(numbers: [3]i64): i64 = {
                     \\    for number in numbers {
                     \\        printInt(number);
                     \\    }
@@ -987,7 +987,7 @@ pub const NameResolver = struct {
 
             test "allows an item with the name of a builtin function that is not imported" {
                 const source =
-                    \\item printInt(value: int): unit = unit;
+                    \\item printInt(value: i64): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -1001,7 +1001,7 @@ pub const NameResolver = struct {
             test "rejects an item with the name of an imported builtin function" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item printInt(value: int): unit = unit;
+                    \\item printInt(value: i64): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -1038,7 +1038,7 @@ pub const NameResolver = struct {
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
                     .{ .path = "main.mt", .source = "item { parse } = import \"geometry.mt\";" },
-                    .{ .path = "geometry.mt", .source = "export item parse(value: int): int = value;" },
+                    .{ .path = "geometry.mt", .source = "export item parse(value: i64): i64 = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);
 
@@ -1054,7 +1054,7 @@ pub const NameResolver = struct {
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
                     .{ .path = "main.mt", .source = "item { parse } = import \"geometry.mt\";\nitem main(): unit = { val result = parse(1); };" },
-                    .{ .path = "geometry.mt", .source = "export item parse(value: int): int = value;" },
+                    .{ .path = "geometry.mt", .source = "export item parse(value: i64): i64 = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);
 
@@ -1085,7 +1085,7 @@ pub const NameResolver = struct {
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
                     .{ .path = "main.mt", .source = "item { format } = import \"geometry.mt\";" },
-                    .{ .path = "geometry.mt", .source = "export item parse(value: int): int = value;" },
+                    .{ .path = "geometry.mt", .source = "export item parse(value: i64): i64 = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);
 
@@ -1102,7 +1102,7 @@ pub const NameResolver = struct {
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
                     .{ .path = "main.mt", .source = "item { parse } = import \"geometry.mt\";" },
-                    .{ .path = "geometry.mt", .source = "item parse(value: int): int = value;" },
+                    .{ .path = "geometry.mt", .source = "item parse(value: i64): i64 = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);
 
@@ -1119,7 +1119,7 @@ pub const NameResolver = struct {
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
                     .{ .path = "main.mt", .source = "item { printInt } = import \"geometry.mt\";" },
-                    .{ .path = "geometry.mt", .source = "export item parse(value: int): int = value;" },
+                    .{ .path = "geometry.mt", .source = "export item parse(value: i64): i64 = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);
 
@@ -1135,8 +1135,8 @@ pub const NameResolver = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
-                    .{ .path = "main.mt", .source = "item { parse } = import \"geometry.mt\";\nitem parse(value: int): int = value;" },
-                    .{ .path = "geometry.mt", .source = "export item parse(value: int): int = value;" },
+                    .{ .path = "main.mt", .source = "item { parse } = import \"geometry.mt\";\nitem parse(value: i64): i64 = value;" },
+                    .{ .path = "geometry.mt", .source = "export item parse(value: i64): i64 = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);
 
@@ -1154,8 +1154,8 @@ pub const NameResolver = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
-                    .{ .path = "main.mt", .source = "item parse(value: int): int = value;" },
-                    .{ .path = "other.mt", .source = "item parse(value: int): int = value;" },
+                    .{ .path = "main.mt", .source = "item parse(value: i64): i64 = value;" },
+                    .{ .path = "other.mt", .source = "item parse(value: i64): i64 = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);
 
@@ -1169,7 +1169,7 @@ pub const NameResolver = struct {
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
                     .{ .path = "main.mt", .source = "item main(): unit = { val result = helper(1); };" },
-                    .{ .path = "other.mt", .source = "item helper(value: int): int = value;" },
+                    .{ .path = "other.mt", .source = "item helper(value: i64): i64 = value;" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);
 
