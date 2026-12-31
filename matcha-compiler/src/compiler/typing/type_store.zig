@@ -16,6 +16,7 @@ pub const TypeStore = struct {
     unit_type_id: TypeId,
     boolean_type_id: TypeId,
     integer_type_id: TypeId,
+    never_type_id: TypeId,
 
     pub const Iterator = struct {
         inner: std.AutoHashMap(TypeId, Type).Iterator,
@@ -41,11 +42,13 @@ pub const TypeStore = struct {
             .unit_type_id = undefined,
             .boolean_type_id = undefined,
             .integer_type_id = undefined,
+            .never_type_id = undefined,
         };
 
         store.unit_type_id = try store.addType(.unit);
         store.boolean_type_id = try store.addType(.boolean);
         store.integer_type_id = try store.addType(.integer);
+        store.never_type_id = try store.addType(.never);
 
         return store;
     }

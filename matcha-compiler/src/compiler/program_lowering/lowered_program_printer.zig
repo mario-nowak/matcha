@@ -95,6 +95,7 @@ pub const LoweredProgramPrinter = struct {
                     try self.printOperand(local_names, branch.condition);
                     try self.write(", block{d}, block{d}", .{ @backingInt(branch.then_block), @backingInt(branch.else_block) });
                 },
+                .@"unreachable" => try self.write("unreachable", .{}),
                 .@"return" => |value| {
                     try self.write("return ", .{});
                     try self.printOperand(local_names, value);

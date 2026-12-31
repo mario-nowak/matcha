@@ -133,6 +133,7 @@ pub const FunctionRenderer = struct {
                 @backingInt(branch.then_block),
                 @backingInt(branch.else_block),
             }),
+            .@"unreachable" => try self.writer.writeLine("unreachable", .{}),
             .@"return" => |value| switch (self.type_layouts.getValueClass(return_type_id)) {
                 .empty => try self.writer.writeLine("ret void", .{}),
                 .scalar => try self.writer.writeLine("ret {s} {s}", .{

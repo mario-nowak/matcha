@@ -113,4 +113,5 @@ pub const BuiltinType = enum {
     unit,
     boolean,
     integer,
+    never,
 };

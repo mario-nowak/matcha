@@ -18,7 +18,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_definition_node = resolved_program.program.modules[0].items[0];
                     const union_symbol_id = resolved_program.symbol_id_by_node_id.get(union_definition_node.id) orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     try expect(result.type_store.getType(union_type_id)).toMatch(.{ .@"union" = .{ .cases = .{
@@ -36,7 +36,7 @@ pub const NodeTypeAnalyzer = struct {
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const union_type = result.type_store.getType(union_type_id).@"union";
@@ -60,7 +60,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[1].id) orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const structure_type_id = result.type_id_by_symbol_id.get(structure_symbol_id) orelse unreachable;
@@ -89,7 +89,7 @@ pub const NodeTypeAnalyzer = struct {
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
@@ -110,7 +110,7 @@ pub const NodeTypeAnalyzer = struct {
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const union_case_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result.member_access_by_node_id.get(union_case_node.id).?).toMatch(.{ .union_type_base_case_access = .{ .case_index = 1 } });
                 }
@@ -126,7 +126,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -152,7 +152,7 @@ pub const NodeTypeAnalyzer = struct {
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id) catch |err| switch (err) {
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program) catch |err| switch (err) {
                         error.DiagnosticsEmitted => {
                             std.debug.print("error: {s}\n", .{fixture.diagnostic_store.items()[0].message});
                             return err;
@@ -185,7 +185,7 @@ pub const NodeTypeAnalyzer = struct {
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
@@ -205,7 +205,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -224,7 +224,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -243,7 +243,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -262,7 +262,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -281,7 +281,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -300,7 +300,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -322,7 +322,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const callee_node = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const union_type = result.type_store.getType(union_type_id).@"union";
@@ -341,7 +341,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -360,7 +360,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -388,7 +388,7 @@ pub const NodeTypeAnalyzer = struct {
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id) catch |err| switch (err) {
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program) catch |err| switch (err) {
                         error.DiagnosticsEmitted => {
                             std.debug.print("error: {s}\n", .{fixture.diagnostic_store.items()[0].message});
                             return err;
@@ -421,7 +421,7 @@ pub const NodeTypeAnalyzer = struct {
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
@@ -442,7 +442,7 @@ pub const NodeTypeAnalyzer = struct {
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const union_case_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result.member_access_by_node_id.get(union_case_node.id).?).toMatch(.{ .union_type_base_case_access = .{ .case_index = 1 } });
                 }
@@ -465,7 +465,7 @@ pub const NodeTypeAnalyzer = struct {
                     const result_symbol_id = resolved_program.symbol_id_by_node_id.get(result_binding_node.id) orelse unreachable;
                     const union_case_node = result_binding_node.kind.binding_declaration.value;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
@@ -485,7 +485,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -504,7 +504,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -523,7 +523,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -542,7 +542,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -561,7 +561,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -580,7 +580,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -605,7 +605,7 @@ pub const NodeTypeAnalyzer = struct {
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
                     try expect(result_type_id).toMatch(result.type_store.integer_type_id);
@@ -623,7 +623,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const body_node = module.items[1].kind.item_definition.definition.function.body_expression;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const body_type_id = result.type_id_by_node_id.get(body_node.id) orelse unreachable;
@@ -643,7 +643,7 @@ pub const NodeTypeAnalyzer = struct {
                     const body_node = module.items[1].kind.item_definition.definition.function.body_expression;
                     const return_value_node = body_node.kind.block.statements[0].kind.return_statement.value orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const return_value_type_id = result.type_id_by_node_id.get(return_value_node.id) orelse unreachable;
@@ -664,7 +664,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const if_node = getMainBlock(&module).statements[0].kind.binding_declaration.value;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const if_type_id = result.type_id_by_node_id.get(if_node.id) orelse unreachable;
@@ -685,7 +685,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const block_node = getMainBlock(&module).statements[0].kind.binding_declaration.value;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const block_type_id = result.type_id_by_node_id.get(block_node.id) orelse unreachable;
@@ -707,7 +707,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const assigned_value_node = getMainBlock(&module).statements[1].kind.assignment_statement.value;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const assigned_value_type_id = result.type_id_by_node_id.get(assigned_value_node.id) orelse unreachable;
@@ -731,7 +731,7 @@ pub const NodeTypeAnalyzer = struct {
                     const outer_binding_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&module).statements[0].id) orelse unreachable;
                     const argument_node = &getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.call_expression.arguments[0];
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const inner_type_id = result.type_id_by_symbol_id.get(inner_symbol_id) orelse unreachable;
                     const outer_type_id = result.type_id_by_symbol_id.get(outer_symbol_id) orelse unreachable;
@@ -754,7 +754,7 @@ pub const NodeTypeAnalyzer = struct {
                     const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const argument_node = &getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.call_expression.arguments[0];
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const structure_type_id = result.type_id_by_symbol_id.get(structure_symbol_id) orelse unreachable;
                     try expect(result.type_id_by_node_id.get(argument_node.id) orelse unreachable).toMatch(structure_type_id);
@@ -774,7 +774,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const element_nodes = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.array_literal.elements;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     try expect(.{
@@ -797,7 +797,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const implicit_case_node = &getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.array_literal.elements[1];
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     try expect(result.type_id_by_node_id.get(implicit_case_node.id) orelse unreachable).toMatch(union_type_id);
@@ -821,7 +821,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const implicit_case_node = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.match_expression.arms[1].body_expression;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     try expect(result.type_id_by_node_id.get(implicit_case_node.id) orelse unreachable).toMatch(union_type_id);
@@ -844,7 +844,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const else_arm_node = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.match_expression.else_arm_expression orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     try expect(result.type_id_by_node_id.get(else_arm_node.id) orelse unreachable).toMatch(union_type_id);
@@ -864,7 +864,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                     const else_block_node = getMainBlock(&module).statements[0].kind.binding_declaration.value.kind.if_expression.else_block;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     try expect(result.type_id_by_node_id.get(else_block_node.id) orelse unreachable).toMatch(union_type_id);
@@ -881,7 +881,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -901,7 +901,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -920,7 +920,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -948,7 +948,7 @@ pub const NodeTypeAnalyzer = struct {
                     const from_number_symbol_id = fixture.resolved_program.symbol_table.getSymbol(union_symbol_id).kind.@"union".function_symbol_ids[0];
                     const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result.member_access_by_node_id.get(callee.id) orelse unreachable).toMatch(.{ .type_function_access = .{ .owner_symbol_id = union_symbol_id, .function_symbol_id = from_number_symbol_id } });
                 }
@@ -971,7 +971,7 @@ pub const NodeTypeAnalyzer = struct {
                     const from_number_symbol_id = fixture.resolved_program.symbol_table.getSymbol(union_symbol_id).kind.@"union".function_symbol_ids[0];
                     const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result.member_access_by_node_id.get(callee.id) orelse unreachable).toMatch(.{ .type_function_access = .{ .owner_symbol_id = union_symbol_id, .function_symbol_id = from_number_symbol_id } });
                 }
@@ -993,7 +993,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
                     const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
@@ -1017,7 +1017,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
                     const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
@@ -1040,7 +1040,7 @@ pub const NodeTypeAnalyzer = struct {
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                     const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
                     try expect(result_type_id).toMatch(result.type_store.integer_type_id);
@@ -1061,7 +1061,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1084,7 +1084,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1113,7 +1113,7 @@ pub const NodeTypeAnalyzer = struct {
                     const get_self_symbol_id = fixture.resolved_program.symbol_table.getSymbol(union_symbol_id).kind.@"union".function_symbol_ids[0];
                     const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result.member_access_by_node_id.get(callee.id) orelse unreachable).toMatch(.{ .instance_method_access = .{ .owner_symbol_id = union_symbol_id, .function_symbol_id = get_self_symbol_id } });
                 }
@@ -1136,7 +1136,7 @@ pub const NodeTypeAnalyzer = struct {
                     const union_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id) orelse unreachable;
                     const result_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].id) orelse unreachable;
 
-                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
@@ -1159,7 +1159,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1183,7 +1183,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1205,7 +1205,7 @@ pub const NodeTypeAnalyzer = struct {
                     defer arena.deinit();
                     const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                    const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1227,7 +1227,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const unit_literal = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(unit_literal.id).?)).toMatch(.unit);
             }
@@ -1245,7 +1245,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const binary_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(binary_expression.id).?)).toMatch(.boolean);
             }
@@ -1261,7 +1261,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const binary_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(binary_expression.id).?)).toMatch(.boolean);
             }
@@ -1276,7 +1276,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1299,7 +1299,7 @@ pub const NodeTypeAnalyzer = struct {
                 const structure_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(module.items[0].id) orelse unreachable;
                 const right_operand = getMainBlock(&module).statements[1].kind.binding_declaration.value.kind.binary_expression.right;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 const structure_type_id = result.type_id_by_symbol_id.get(structure_symbol_id) orelse unreachable;
                 try expect(result.type_id_by_node_id.get(right_operand.id) orelse unreachable).toMatch(structure_type_id);
@@ -1316,7 +1316,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const body_expression = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(body_expression.id).?)).toMatch(.integer);
             }
@@ -1330,7 +1330,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const function_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(fixture.resolved_program.program.modules[0].items[0].id).?;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 const array_type_id = result.type_store.getArrayType(.{ .element_type_id = result.type_store.integer_type_id, .length = 3 }).?;
                 try expect(result.type_store.getType(result.type_id_by_symbol_id.get(function_symbol_id).?)).toMatch(.{ .function = .{ .parameter_type_ids = .{array_type_id}, .return_type_id = array_type_id } });
@@ -1354,7 +1354,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const if_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(if_node.id).?)).toMatch(.integer);
             }
@@ -1375,7 +1375,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const if_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(if_node.id).?)).toMatch(.integer);
             }
@@ -1396,7 +1396,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1417,7 +1417,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1437,7 +1437,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1458,7 +1458,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1480,7 +1480,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1501,7 +1501,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1526,7 +1526,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const match_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
             }
@@ -1548,7 +1548,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const match_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
             }
@@ -1570,7 +1570,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1590,7 +1590,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1610,7 +1610,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1632,7 +1632,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1658,7 +1658,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const match_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
             }
@@ -1681,7 +1681,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const match_node = fixture.resolved_program.program.modules[0].items[1].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
             }
@@ -1702,7 +1702,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const match_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
             }
@@ -1723,7 +1723,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const match_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
             }
@@ -1744,7 +1744,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const match_arms = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value.kind.match_expression.arms;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.union_case_index_by_pattern_id.get(match_arms[0].pattern.id).?).toMatch(1);
                 try expect(result.union_case_index_by_pattern_id.get(match_arms[1].pattern.id).?).toMatch(0);
@@ -1766,7 +1766,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const match_arms = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value.kind.match_expression.arms;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.union_case_index_by_pattern_id.get(match_arms[0].pattern.id).?).toMatch(1);
             }
@@ -1789,7 +1789,7 @@ pub const NodeTypeAnalyzer = struct {
                 const payload_binding = match_node.kind.match_expression.arms[1].pattern.kind.case.binding.?;
                 const payload_binding_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(payload_binding.id).?;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_symbol_id.get(payload_binding_symbol_id).?)).toMatch(.integer);
             }
@@ -1812,7 +1812,7 @@ pub const NodeTypeAnalyzer = struct {
                 const payload_binding = match_node.kind.match_expression.arms[0].pattern.kind.case.binding.?;
                 const payload_binding_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(payload_binding.id).?;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_symbol_id.get(payload_binding_symbol_id).?)).toMatch(.unit);
             }
@@ -1831,7 +1831,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1855,7 +1855,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1878,7 +1878,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1902,7 +1902,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1925,7 +1925,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1947,7 +1947,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1971,7 +1971,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -1994,7 +1994,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2016,7 +2016,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2037,7 +2037,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2062,7 +2062,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const match_node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
             }
@@ -2080,7 +2080,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2103,7 +2103,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const member_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.member_access_by_node_id.get(member_expression.id).?).toMatch(.{ .structure_instance_field_access = .{ .field_index = 1 } });
             }
@@ -2121,7 +2121,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const member_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(member_expression.id).?)).toMatch(.boolean);
             }
@@ -2144,7 +2144,7 @@ pub const NodeTypeAnalyzer = struct {
                 const origin_symbol_id = fixture.resolved_program.symbol_table.getSymbol(point_symbol_id).kind.structure.function_symbol_ids[0];
                 const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.call_expression.callee;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.member_access_by_node_id.get(callee.id).?).toMatch(.{ .type_function_access = .{ .owner_symbol_id = point_symbol_id, .function_symbol_id = origin_symbol_id } });
             }
@@ -2168,7 +2168,7 @@ pub const NodeTypeAnalyzer = struct {
                 const moved_symbol_id = fixture.resolved_program.symbol_table.getSymbol(point_symbol_id).kind.structure.function_symbol_ids[0];
                 const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value.kind.call_expression.callee;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.member_access_by_node_id.get(callee.id).?).toMatch(.{ .instance_method_access = .{ .owner_symbol_id = point_symbol_id, .function_symbol_id = moved_symbol_id } });
             }
@@ -2190,7 +2190,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const callee = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value.kind.call_expression.callee;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(callee.id).?)).toMatch(.{ .function = .{ .parameter_type_ids = .{result.type_store.integer_type_id} } });
             }
@@ -2206,7 +2206,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try std.testing.expectError(error.DiagnosticsEmitted, result);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2225,7 +2225,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try std.testing.expectError(error.DiagnosticsEmitted, result);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2243,7 +2243,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try std.testing.expectError(error.DiagnosticsEmitted, result);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2265,7 +2265,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const member_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.member_access_by_node_id.get(member_expression.id).?).toMatch(.{ .array_instance_field_access = .length });
             }
@@ -2282,7 +2282,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const member_expression = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[1].kind.binding_declaration.value;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(member_expression.id).?)).toMatch(.integer);
             }
@@ -2297,7 +2297,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2320,7 +2320,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const else_arm_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.match_expression.else_arm_expression orelse unreachable;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(else_arm_node.id) orelse unreachable)).toMatch(.{ .array = .{ .element_type_id = result.type_store.integer_type_id, .length = 0 } });
             }
@@ -2337,7 +2337,7 @@ pub const NodeTypeAnalyzer = struct {
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
                 const else_block_node = getMainBlock(&fixture.resolved_program.program.modules[0]).statements[0].kind.binding_declaration.value.kind.if_expression.else_block;
 
-                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result.type_store.getType(result.type_id_by_node_id.get(else_block_node.id) orelse unreachable)).toMatch(.{ .array = .{ .element_type_id = result.type_store.integer_type_id, .length = 0 } });
             }
@@ -2352,7 +2352,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2374,7 +2374,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2393,7 +2393,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2413,7 +2413,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2429,7 +2429,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2447,7 +2447,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -2464,11 +2464,263 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
                     .{ .message = "type 'Tree' contains itself, so its size would be infinite" },
+                });
+            }
+        };
+
+        pub const never_type = struct {
+            test "gives a loop the type never when no leave targets it" {
+                const source =
+                    \\item spin(): unit = {
+                    \\    loop {
+                    \\        val value = 1;
+                    \\    }
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const loop = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0];
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(loop.id).?).toMatch(result.type_store.never_type_id);
+            }
+
+            test "gives a loop the type unit when a leave targets it" {
+                const source =
+                    \\item stop(): unit = {
+                    \\    loop {
+                    \\        leave;
+                    \\    }
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const loop = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0];
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(loop.id).?).toMatch(result.type_store.unit_type_id);
+            }
+
+            test "gives a loop the type never when only a nested loop has a leave" {
+                const source =
+                    \\item spin(): unit = {
+                    \\    loop {
+                    \\        while true {
+                    \\            leave;
+                    \\        }
+                    \\    }
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const loop = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0];
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(loop.id).?).toMatch(result.type_store.never_type_id);
+            }
+
+            test "gives a match the type of the other arms when one arm leaves the loop" {
+                const source =
+                    \\item search(): unit = {
+                    \\    loop {
+                    \\        val found = match 1 {
+                    \\            1 => { leave; },
+                    \\            else => 2,
+                    \\        };
+                    \\    }
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const match_expression = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.loop.body_block.kind.block.statements[0].kind.binding_declaration.value;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(match_expression.id).?).toMatch(result.type_store.integer_type_id);
+            }
+
+            test "gives a match without a subject the type of the other arms when one arm continues the loop" {
+                const source =
+                    \\item search(): unit = {
+                    \\    loop {
+                    \\        val found = match {
+                    \\            true => { continue; },
+                    \\            else => 2,
+                    \\        };
+                    \\    }
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const match_expression = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.loop.body_block.kind.block.statements[0].kind.binding_declaration.value;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(match_expression.id).?).toMatch(result.type_store.integer_type_id);
+            }
+
+            test "gives an if expression the type never when both branches return" {
+                const source =
+                    \\item pick(first: boolean): int = if first { return 1; } else { return 2; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const if_expression = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(if_expression.id).?).toMatch(result.type_store.never_type_id);
+            }
+
+            test "gives an and expression the type boolean when its right side returns" {
+                const source =
+                    \\item check(first: boolean): boolean = first and { return true; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const and_expression = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(and_expression.id).?).toMatch(result.type_store.boolean_type_id);
+            }
+
+            test "gives a call the type of the function when an argument returns" {
+                const source =
+                    \\item same(value: int): int = same({ return value; });
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const call = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(call.id).?).toMatch(result.type_store.integer_type_id);
+            }
+
+            test "gives a call of a function that returns never the type never" {
+                const source =
+                    \\item spin(): never = spin();
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const call = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_id_by_node_id.get(call.id).?).toMatch(result.type_store.never_type_id);
+            }
+
+            test "gives a binding its declared type when the value returns" {
+                const source =
+                    \\item f(): int = {
+                    \\    val count: int = { return 1; };
+                    \\    count + 1
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                const binding = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0];
+                const binding_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(binding.id).?;
+                try expect(result.type_id_by_symbol_id.get(binding_symbol_id).?).toMatch(result.type_store.integer_type_id);
+            }
+
+            test "takes the element type from the first element that has a value" {
+                const source =
+                    \\item f(): int = {
+                    \\    val counts = [{ return 1; }, 2];
+                    \\    counts[1]
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                const array_literal = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
+                const array_type_id = result.type_id_by_node_id.get(array_literal.id).?;
+                try expect(result.type_store.getType(array_type_id).array).toMatch(.{
+                    .element_type_id = result.type_store.integer_type_id,
+                    .length = 2,
+                });
+            }
+
+            test "rejects a function with a path that returns no value" {
+                const source =
+                    \\item pick(first: boolean): int = {
+                    \\    if first { return 1; }
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "not all control-flow paths in this function return a value", .span = .{ .line = 1, .column = 6 } },
+                });
+            }
+
+            test "rejects a function when a leave exits a loop whose body returns" {
+                const source =
+                    \\item pick(stop: boolean): int = {
+                    \\    loop {
+                    \\        if stop { leave; }
+                    \\        return 1;
+                    \\    }
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "not all control-flow paths in this function return a value", .span = .{ .line = 1, .column = 6 } },
+                });
+            }
+
+            test "rejects a function that returns never but can reach its end" {
+                const source =
+                    \\item stop(): never = {
+                    \\    val value = 1;
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "function declared to return never can reach its end", .span = .{ .line = 1, .column = 6 } },
                 });
             }
         };
@@ -2484,7 +2736,7 @@ pub const NodeTypeAnalyzer = struct {
                 defer arena.deinit();
                 const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
 
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{

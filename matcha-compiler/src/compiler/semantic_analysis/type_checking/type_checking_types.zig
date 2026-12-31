@@ -1,6 +1,5 @@
 const typing = @import("typing");
 const symbols = @import("symbols");
-const control_flow_validation = @import("control_flow_validation");
 
 pub const NodeRoleExpressionKind = enum {
     value,
@@ -33,6 +32,8 @@ pub const ExhaustivenessClass = enum {
 pub const TypeCheckEnvironment = struct {
     // The declared return type of the innermost enclosing function. Return statements check their value against it.
     function_return_type_id: typing.TypeId,
+    // A `loop` that no `leave` targets never ends, so it has the type `never`.
+    innermost_loop_has_leave: ?*bool,
 };
 
 /// What a parent node expects from one direct child: the role the child plays and, optionally, the type the parent

@@ -32,7 +32,7 @@ const Callee = struct {
     receiver: ?*const ast.Node,
 };
 
-// Code after a `return`, `leave` or `continue` goes into a block that nothing jumps to, and `createReachableGraph` drops it.
+// Code after a node of type `never` goes into a block that nothing jumps to, and `createReachableGraph` drops it.
 // So no method in between has to ask whether the current code can run.
 pub const FunctionControlFlowGraphBuilder = struct {
     arena: std.mem.Allocator,
@@ -413,7 +413,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         const else_block = try self.reserveBlock();
         const end_block = try self.reserveBlock();
         const condition = try self.buildExpression(if_expression.condition);
-        const result_local_id = try self.addBranchResultUnlessUnit(node);
+        const result_local_id = try self.addBranchResultUnlessEmpty(node);
         self.terminateBlock(.{ .branch = .{ .condition = condition, .then_block = then_block, .else_block = else_block } });
 
         try self.startBlock(then_block);
@@ -428,7 +428,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
     fn buildMatch(self: *@This(), node: *const ast.Node, match_expression: *const ast.MatchExpression) AllocationError!Operand {
         const subject_type_id = self.getNodeTypeId(match_expression.subject);
         const subject = try self.buildExpression(match_expression.subject);
-        const result_local_id = try self.addBranchResultUnlessUnit(node);
+        const result_local_id = try self.addBranchResultUnlessEmpty(node);
         const end_block = try self.reserveBlock();
 
         const is_union = self.analyzed_program.type_store.getType(subject_type_id) == .@"union";
@@ -476,7 +476,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         node: *const ast.Node,
         match_expression: *const ast.SubjectlessMatchExpression,
     ) AllocationError!Operand {
-        const result_local_id = try self.addBranchResultUnlessUnit(node);
+        const result_local_id = try self.addBranchResultUnlessEmpty(node);
         const end_block = try self.reserveBlock();
 
         for (match_expression.arms) |arm| {
@@ -542,9 +542,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
         };
     }
 
-    fn addBranchResultUnlessUnit(self: *@This(), node: *const ast.Node) AllocationError!?LocalId {
+    fn addBranchResultUnlessEmpty(self: *@This(), node: *const ast.Node) AllocationError!?LocalId {
         const type_id = self.getNodeTypeId(node);
-        if (type_id == self.analyzed_program.type_store.unit_type_id) return null;
+        const type_store = &self.analyzed_program.type_store;
+        if (type_id == type_store.unit_type_id or type_id == type_store.never_type_id) return null;
         return try self.addLocal(.{ .temporary = type_id });
     }
 
@@ -593,6 +594,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
     fn evaluateIntoTemporary(self: *@This(), node: *const ast.Node, type_id: typing.TypeId, value: Value) AllocationError!Operand {
         const local_id = try self.addLocal(.{ .temporary = type_id });
         try self.appendInstruction(node, .{ .evaluate = .{ .into_temporary = local_id, .value = value } });
+        if (type_id == self.analyzed_program.type_store.never_type_id) {
+            self.terminateBlock(.@"unreachable");
+            try self.startUnreachableBlock();
+        }
         return .{ .local = local_id };
     }
 
@@ -661,6 +666,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
                         .else_block = new_block_id_by_old_index[@backingInt(branch.else_block)],
                     } },
                     .@"return" => |value| .{ .@"return" = value },
+                    .@"unreachable" => .@"unreachable",
                 },
             });
         }
@@ -680,7 +686,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
             switch (self.blocks.items[@backingInt(block_id)].terminator.?) {
                 .jump => |target| try pending_block_ids.append(self.arena, target),
                 .branch => |branch| try pending_block_ids.appendSlice(self.arena, &.{ branch.then_block, branch.else_block }),
-                .@"return" => {},
+                .@"return", .@"unreachable" => {},
             }
         }
     }

@@ -15,10 +15,7 @@ pub fn setupAnalyzedProgramFixture(
     source_files: []const sources.SourceFile,
 ) !AnalyzedProgramFixture {
     const node_type_analyzer_fixture = try setupNodeTypeAnalyzerFixtureFromSourceFiles(arena_state, source_files);
-    const type_check_result = try node_type_analyzer_fixture.node_type_analyzer.analyzeProgram(
-        &node_type_analyzer_fixture.resolved_program,
-        node_type_analyzer_fixture.exit_behavior_by_node_id,
-    );
+    const type_check_result = try node_type_analyzer_fixture.node_type_analyzer.analyzeProgram(&node_type_analyzer_fixture.resolved_program);
 
     var main_function_finder = semantic_analysis.MainFunctionFinder.init(node_type_analyzer_fixture.diagnostic_store);
     const main_function_symbol_id = try main_function_finder.findMainFunction(&node_type_analyzer_fixture.resolved_program);

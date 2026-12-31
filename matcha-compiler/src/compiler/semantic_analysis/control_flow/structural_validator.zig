@@ -2,7 +2,6 @@ const std = @import("std");
 const ast = @import("ast");
 const diagnostics = @import("diagnostics");
 const CompileError = diagnostics.CompileError;
-const control_flow_types = @import("control_flow_types.zig");
 
 const ControlFlowValidationContext = struct {
     loop_depth: u32 = 0,
