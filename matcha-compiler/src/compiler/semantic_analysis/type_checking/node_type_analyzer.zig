@@ -209,7 +209,7 @@ pub const NodeTypeAnalyzer = struct {
             .@"union" => |union_type| for (union_type.cases) |case| {
                 try self.rejectTypeThatContainsItself(case.type_id, containment_states);
             },
-            .unit, .boolean, .integer, .never, .array, .function, .union_constructor => {},
+            .unit, .boolean, .integer, .never, .array, .slice, .function, .union_constructor => {},
         }
         containment_states[type_id] = .finite;
     }
@@ -275,10 +275,7 @@ pub const NodeTypeAnalyzer = struct {
             .block => |block| try self.checkBlockNode(node.id, &block, parent_node_expectation, environment),
             .integer_literal => try self.checkIntegerLiteralNode(node, node.getIntegerLiteralValue().?, parent_node_expectation),
             .boolean_literal => try self.checkBooleanLiteralNode(node.id),
-            .string_literal => |token| {
-                try self.diagnostic_store.emitErrorFromToken(token, "string literals are not supported yet");
-                return error.DiagnosticsEmitted;
-            },
+            .string_literal => try self.checkStringLiteralNode(node.id),
             .unit_literal => try self.checkUnitLiteralNode(node.id),
             .identifier => |identifier_token| try self.checkIdentifierNode(node.id, identifier_token),
             .if_statement => |if_statement| try self.checkIfStatementNode(node.id, &if_statement, environment),
@@ -639,11 +636,9 @@ pub const NodeTypeAnalyzer = struct {
                         try self.requireWritableRoot(node);
                         return .{ .type_id = type_id };
                     },
-                    .array_instance_field_access => |array_field| switch (array_field) {
-                        .length => {
-                            try self.diagnostic_store.emitErrorFromToken(node.primaryToken(), "cannot assign to read-only array member 'length'");
-                            return error.DiagnosticsEmitted;
-                        },
+                    .length_access => {
+                        try self.diagnostic_store.emitErrorFromToken(node.primaryToken(), "cannot assign to read-only member 'length'");
+                        return error.DiagnosticsEmitted;
                     },
                     .union_type_base_case_access => {
                         try self.diagnostic_store.emitErrorFromToken(node.primaryToken(), "cannot assign to a union case");
@@ -687,7 +682,19 @@ pub const NodeTypeAnalyzer = struct {
                 }
             },
             .member_expression => |member_expression| try self.requireWritableRoot(member_expression.base),
-            .index_expression => |index_expression| try self.requireWritableRoot(index_expression.base),
+            .index_expression => |index_expression| {
+                const base_type_id = self.type_id_by_node_id.get(index_expression.base.id).?;
+                if (self.type_store.getType(base_type_id) == .slice) {
+                    try self.diagnostic_store.emitFormattedErrorFromToken(
+                        self.arena,
+                        index_expression.left_bracket,
+                        "cannot write through a slice of type {s}, because it is read-only",
+                        .{try self.getTypeName(base_type_id)},
+                    );
+                    return error.DiagnosticsEmitted;
+                }
+                try self.requireWritableRoot(index_expression.base);
+            },
             // The parser only accepts places that start with an identifier.
             else => unreachable,
         }
@@ -743,17 +750,14 @@ pub const NodeTypeAnalyzer = struct {
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
         const iterable_type_id = try self.checkNode(for_in.iterable, .as_expression, environment);
-        const item_type_id = switch (self.type_store.getType(iterable_type_id)) {
-            .array => |array_type| array_type.element_type_id,
-            else => {
-                try self.diagnostic_store.emitFormattedErrorFromToken(
-                    self.arena,
-                    for_in.in_token,
-                    "for-in iterable must be an array, found {s}",
-                    .{try self.getTypeName(iterable_type_id)},
-                );
-                return error.DiagnosticsEmitted;
-            },
+        const item_type_id = self.type_store.getElementTypeId(iterable_type_id) orelse {
+            try self.diagnostic_store.emitFormattedErrorFromToken(
+                self.arena,
+                for_in.in_token,
+                "for-in iterable must be an array or a slice, found {s}",
+                .{try self.getTypeName(iterable_type_id)},
+            );
+            return error.DiagnosticsEmitted;
         };
 
         const item_symbol_id = self.resolved_program.symbol_id_by_node_id.get(node_id).?;
@@ -1028,17 +1032,17 @@ pub const NodeTypeAnalyzer = struct {
                 );
                 return error.DiagnosticsEmitted;
             },
-            .array => {
+            .array, .slice => {
                 if (std.mem.eql(u8, member_name, "length")) {
-                    try self.recordMemberAccess(node_id, .{ .array_instance_field_access = .length });
+                    try self.recordMemberAccess(node_id, .length_access);
                     return self.recordNodeType(node_id, self.type_store.getIntegerTypeId(.i64));
                 }
 
                 try self.diagnostic_store.emitFormattedErrorFromToken(
                     self.arena,
                     member_expression.member_name_token,
-                    "array has no member named '{s}'",
-                    .{member_name},
+                    "type '{s}' has no member named '{s}'",
+                    .{ try self.getTypeName(base_type_id), member_name },
                 );
                 return error.DiagnosticsEmitted;
             },
@@ -1286,6 +1290,14 @@ pub const NodeTypeAnalyzer = struct {
         return error.DiagnosticsEmitted;
     }
 
+    fn checkStringLiteralNode(
+        self: *@This(),
+        node_id: ast.NodeId,
+    ) CompileError!typing.TypeId {
+        const byte_type_id = self.type_store.getIntegerTypeId(.u8);
+        return self.recordNodeType(node_id, try self.type_store.getOrCreateSliceType(.{ .element_type_id = byte_type_id }));
+    }
+
     fn checkBooleanLiteralNode(
         self: *@This(),
         node_id: ast.NodeId,
@@ -1472,12 +1484,9 @@ pub const NodeTypeAnalyzer = struct {
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
         const base_type_id = try self.checkNode(index_expression.base, .as_expression, environment);
-        const element_type_id = switch (self.type_store.getType(base_type_id)) {
-            .array => |array_type| array_type.element_type_id,
-            else => {
-                try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, index_expression.left_bracket, "cannot index into non-array type {s}", .{try self.getTypeName(base_type_id)});
-                return error.DiagnosticsEmitted;
-            },
+        const element_type_id = self.type_store.getElementTypeId(base_type_id) orelse {
+            try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, index_expression.left_bracket, "cannot index into a value of type {s}", .{try self.getTypeName(base_type_id)});
+            return error.DiagnosticsEmitted;
         };
 
         const index_type_id = try self.checkNode(index_expression.index, .as_expression, environment);
@@ -1486,7 +1495,7 @@ pub const NodeTypeAnalyzer = struct {
             else => false,
         };
         if (!is_integer_or_never) {
-            try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, index_expression.index.primaryToken(), "array index must be an integer, found {s}", .{try self.getTypeName(index_type_id)});
+            try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, index_expression.index.primaryToken(), "index must be an integer, found {s}", .{try self.getTypeName(index_type_id)});
             return error.DiagnosticsEmitted;
         }
 
@@ -1577,6 +1586,9 @@ pub const NodeTypeAnalyzer = struct {
                 .never => self.type_store.never_type_id,
             },
             .symbol => |symbol_id| self.type_id_by_symbol_id.get(symbol_id) orelse unreachable,
+            .slice => |slice_type_reference| try self.type_store.getOrCreateSliceType(.{
+                .element_type_id = try self.resolveTypeReference(slice_type_reference.element_type_reference.*),
+            }),
             .array => |array_type_reference| try self.type_store.getOrCreateArrayType(.{
                 .element_type_id = try self.resolveTypeReference(array_type_reference.element_type_reference.*),
                 .length = array_type_reference.length,

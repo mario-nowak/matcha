@@ -9,6 +9,7 @@ const EqualityFunctionRenderer = @import("equality_function_renderer.zig").Equal
 const FunctionSignatures = @import("function_signatures.zig").FunctionSignatures;
 const FunctionWriter = @import("function_writer.zig").FunctionWriter;
 const SourcePathRenderer = @import("source_path_renderer.zig").SourcePathRenderer;
+const StringLiteralRenderer = @import("string_literal_renderer.zig").StringLiteralRenderer;
 const type_layouts_module = @import("type_layouts.zig");
 const TypeLayouts = type_layouts_module.TypeLayouts;
 const FunctionControlFlowGraph = program_lowering.FunctionControlFlowGraph;
@@ -19,6 +20,7 @@ pub const FunctionRenderer = struct {
     type_layouts: *TypeLayouts,
     function_signatures: *const FunctionSignatures,
     source_path_renderer: *const SourcePathRenderer,
+    string_literal_renderer: *StringLiteralRenderer,
     equality_function_renderer: *EqualityFunctionRenderer,
     lowered_program: *const LoweredProgram,
     control_flow_graph: *const FunctionControlFlowGraph,
@@ -30,6 +32,7 @@ pub const FunctionRenderer = struct {
         type_layouts: *TypeLayouts,
         function_signatures: *const FunctionSignatures,
         source_path_renderer: *const SourcePathRenderer,
+        string_literal_renderer: *StringLiteralRenderer,
         equality_function_renderer: *EqualityFunctionRenderer,
     ) @This() {
         return .{
@@ -37,6 +40,7 @@ pub const FunctionRenderer = struct {
             .type_layouts = type_layouts,
             .function_signatures = function_signatures,
             .source_path_renderer = source_path_renderer,
+            .string_literal_renderer = string_literal_renderer,
             .equality_function_renderer = equality_function_renderer,
             .lowered_program = undefined,
             .control_flow_graph = undefined,
@@ -162,13 +166,14 @@ pub const FunctionRenderer = struct {
             .check_index => |check_index| {
                 const index = try self.renderIndexOperand(check_index.index);
                 const is_signed = self.getOperandIntegerType(check_index.index).isSigned();
+                const length = try self.renderScalarOperand(check_index.length);
                 // A negative index is a very large unsigned number, so one comparison covers both ends.
-                const is_out_of_bounds = try self.writer.writeValue("icmp uge i64 {s}, {d}", .{ index, check_index.length });
+                const is_out_of_bounds = try self.writer.writeValue("icmp uge i64 {s}, {s}", .{ index, length });
                 try self.renderPanicWhen(
                     is_out_of_bounds,
                     runtime_symbols.runtime_panic_index_out_of_bounds_function_name,
                     instruction.source_node,
-                    try std.fmt.allocPrint(self.arena, ", i64 {s}, i1 zeroext {}, i64 {d}", .{ index, is_signed, check_index.length }),
+                    try std.fmt.allocPrint(self.arena, ", i64 {s}, i1 zeroext {}, i64 {s}", .{ index, is_signed, length }),
                 );
             },
         }
@@ -203,6 +208,16 @@ pub const FunctionRenderer = struct {
             .union_case => |union_case| {
                 try self.writer.writeLine("store i64 {d}, ptr {s}", .{ union_case.case_index, address });
                 try self.renderPartStore(type_id, address, .{ .payload_case_index = union_case.case_index }, union_case.payload);
+            },
+            .string_literal => |content| {
+                const constant_name = try self.string_literal_renderer.getConstantName(content);
+                try self.writer.writeLine("store ptr @{s}, ptr {s}", .{ constant_name, address });
+                const length_address = try self.renderSliceLengthAddress(address);
+                try self.writer.writeLine("store i64 {d}, ptr {s}", .{ content.len, length_address });
+            },
+            .slice_length_of => |place| {
+                const length_address = try self.renderSliceLengthAddress(try self.renderPlaceAddress(place));
+                try self.renderScalarStore(type_id, address, try self.writer.writeValue("load i64, ptr {s}", .{length_address}));
             },
             .active_union_case_index_of => |place| {
                 const union_address = try self.renderPlaceAddress(place);
@@ -378,8 +393,24 @@ pub const FunctionRenderer = struct {
         return switch (projection) {
             .field_index => |field_index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, field_index }),
             .payload_case_index => self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, type_layouts_module.union_payload_field }),
-            .element_index => |index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i64 0, i64 {s}", .{ llvm_type, address, try self.renderIndexOperand(index) }),
+            .element_index => |index| block: {
+                const element_type_id = self.lowered_program.getProjectedTypeId(type_id, projection);
+                const first_element_address = switch (self.lowered_program.analyzed_program.type_store.getType(type_id)) {
+                    .array => address,
+                    .slice => try self.writer.writeValue("load ptr, ptr {s}", .{address}),
+                    else => unreachable,
+                };
+                break :block self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i64 {s}", .{
+                    try self.type_layouts.getLlvmType(element_type_id),
+                    first_element_address,
+                    try self.renderIndexOperand(index),
+                });
+            },
         };
+    }
+
+    fn renderSliceLengthAddress(self: *@This(), slice_address: []const u8) ![]const u8 {
+        return self.writer.writeValue("getelementptr inbounds {{ ptr, i64 }}, ptr {s}, i32 0, i32 1", .{slice_address});
     }
 
     fn renderPartStore(self: *@This(), type_id: typing.TypeId, address: []const u8, projection: program_lowering.Projection, value: program_lowering.Operand) !void {

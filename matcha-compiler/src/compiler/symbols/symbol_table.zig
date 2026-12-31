@@ -15,11 +15,17 @@ pub const SymbolTable = struct {
     next_symbol_id: SymbolId,
 
     pub const Iterator = struct {
-        inner: std.AutoHashMap(SymbolId, Symbol).ValueIterator,
+        symbol_table: *const SymbolTable,
+        next_symbol_id: SymbolId,
 
+        // The order of the declarations keeps diagnostics the same when a new built-in function changes the hash map.
         pub fn next(self: *@This()) ?Symbol {
-            const symbol = self.inner.next() orelse return null;
-            return symbol.*;
+            while (self.next_symbol_id < self.symbol_table.next_symbol_id) {
+                const symbol_id = self.next_symbol_id;
+                self.next_symbol_id += 1;
+                if (self.symbol_table.entries.get(symbol_id)) |symbol| return symbol;
+            }
+            return null;
         }
     };
 
@@ -106,6 +112,6 @@ pub const SymbolTable = struct {
     }
 
     pub fn iterator(self: *const @This()) Iterator {
-        return .{ .inner = self.entries.valueIterator() };
+        return .{ .symbol_table = self, .next_symbol_id = 0 };
     }
 };

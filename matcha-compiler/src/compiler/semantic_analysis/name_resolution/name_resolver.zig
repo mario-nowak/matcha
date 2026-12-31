@@ -85,30 +85,39 @@ pub const NameResolver = struct {
 
     fn createBuiltinItemTable(self: *@This()) !ImportableItemByName {
         var builtin_item_table = ImportableItemByName.init(self.arena);
-        try self.addPrintIntBuiltinDebuggingFunction(&builtin_item_table);
+        const byte_type_reference = try self.arena.create(symbols.ResolvedTypeReference);
+        byte_type_reference.* = .{ .builtin = .{ .integer = .u8 } };
+        try self.addBuiltinPrintFunction(&builtin_item_table, "printInt", .{ .builtin = .{ .integer = .i64 } }, .builtin_print_int);
+        try self.addBuiltinPrintFunction(&builtin_item_table, "printString", .{ .slice = .{ .element_type_reference = byte_type_reference } }, .builtin_print_string);
 
         return builtin_item_table;
     }
 
-    fn addPrintIntBuiltinDebuggingFunction(self: *@This(), builtin_item_table: *ImportableItemByName) !void {
+    fn addBuiltinPrintFunction(
+        self: *@This(),
+        builtin_item_table: *ImportableItemByName,
+        name: []const u8,
+        parameter_type_reference: symbols.ResolvedTypeReference,
+        implementation_kind: symbols.FunctionImplementationKind,
+    ) !void {
         const parameter_id = try self.symbol_table.insertSymbol(.{
             .name = "value",
             .declared_at = null,
             .kind = .{ .binding = .{
                 .binding_mutability = .immutable,
-                .declared_type_reference = .{ .builtin = .{ .integer = .i64 } },
+                .declared_type_reference = parameter_type_reference,
             } },
         });
         const function_id = try self.symbol_table.insertSymbol(.{
-            .name = "printInt",
+            .name = name,
             .declared_at = null,
             .kind = .{ .function = .{
                 .parameter_symbol_ids = try self.arena.dupe(symbols.SymbolId, &.{parameter_id}),
                 .return_type_reference = .{ .builtin = .unit },
-                .implementation_kind = .builtin_print_int,
+                .implementation_kind = implementation_kind,
             } },
         });
-        try builtin_item_table.put("printInt", .{ .symbol_id = function_id, .is_exported = true });
+        try builtin_item_table.put(name, .{ .symbol_id = function_id, .is_exported = true });
     }
 
     fn buildModuleScope(self: *@This(), module: *const ast.Module) CompileError!scope.ModuleScope {
@@ -830,6 +839,12 @@ pub const NameResolver = struct {
                         },
                     }
                 };
+            },
+            .slice => |slice_type_expression| block: {
+                const element_type_reference = try self.arena.create(symbols.ResolvedTypeReference);
+                element_type_reference.* = try self.resolveTypeExpression(slice_type_expression.element_type, module_scope);
+
+                break :block .{ .slice = .{ .element_type_reference = element_type_reference } };
             },
             .array => |array_type_expression| block: {
                 const element_type_reference = try self.arena.create(symbols.ResolvedTypeReference);

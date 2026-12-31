@@ -3,6 +3,7 @@ const runtime_symbols = @import("runtime_symbols");
 
 comptime {
     @export(&printInt, .{ .name = runtime_symbols.builtin_print_int_function_name });
+    @export(&printString, .{ .name = runtime_symbols.builtin_print_string_function_name });
     @export(&panicIndexOutOfBounds, .{ .name = runtime_symbols.runtime_panic_index_out_of_bounds_function_name });
     @export(&panicDivisionByZero, .{ .name = runtime_symbols.runtime_panic_division_by_zero_function_name });
     @export(&panicIntegerOverflow, .{ .name = runtime_symbols.runtime_panic_integer_overflow_function_name });
@@ -37,6 +38,16 @@ fn printInt(value: i64) callconv(.c) void {
     writeStdout(formatted);
 }
 
+const ByteSlice = extern struct {
+    pointer: [*]const u8,
+    length: usize,
+};
+
+fn printString(string: *const ByteSlice) callconv(.c) void {
+    writeStdout(string.pointer[0..string.length]);
+    writeStdout("\n");
+}
+
 // The path has no length limit, so it is written directly instead of through a fixed buffer.
 fn writeSourceLocation(path_pointer: [*]const u8, path_length: usize, line: usize, column: usize) void {
     var buffer: [64]u8 = undefined;
@@ -54,7 +65,7 @@ fn panicIndexOutOfBounds(
     is_index_signed: bool,
     length: usize,
 ) callconv(.c) noreturn {
-    writeTo(stderr_file_descriptor, "runtime error: array index out of bounds");
+    writeTo(stderr_file_descriptor, "runtime error: index out of bounds");
     writeSourceLocation(path_pointer, path_length, line, column);
     const index: i128 = if (is_index_signed) @as(i64, @bitCast(index_bits)) else index_bits;
     var buffer: [128]u8 = undefined;

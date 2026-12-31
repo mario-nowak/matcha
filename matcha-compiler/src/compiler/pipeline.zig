@@ -72,12 +72,14 @@ fn renderLlvmIr(
         &type_layouts,
     );
     const source_path_renderer = llvm_ir_rendering.SourcePathRenderer.init(arena, source_registry);
+    var string_literal_renderer = llvm_ir_rendering.StringLiteralRenderer.init(arena);
     var equality_function_renderer = llvm_ir_rendering.EqualityFunctionRenderer.init(arena, &type_layouts);
     var function_renderer = llvm_ir_rendering.FunctionRenderer.init(
         arena,
         &type_layouts,
         &function_signatures,
         &source_path_renderer,
+        &string_literal_renderer,
         &equality_function_renderer,
     );
     var llvm_ir_renderer = llvm_ir_rendering.LlvmIrRenderer.init(
@@ -86,6 +88,7 @@ fn renderLlvmIr(
         &type_layouts,
         &function_signatures,
         &source_path_renderer,
+        &string_literal_renderer,
         &equality_function_renderer,
         &function_renderer,
     );

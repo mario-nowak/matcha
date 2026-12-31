@@ -47,17 +47,17 @@ test "malformed declaration array type reports a parser diagnostic" {
     try e2e.expectCompileDiagnostic(&result, "expected ']' after the length of the array type");
 }
 
-test "missing array type length reports a parser diagnostic" {
+test "an unfinished array type reports a parser diagnostic" {
     const source =
         \\item main(): unit = {
-        \\    val xs: [] = [];
+        \\    val xs: [u8] = [];
         \\};
     ;
 
-    var result = try e2e.runSource("missing_array_type_length.mt", source);
+    var result = try e2e.runSource("unfinished_array_type.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "expected the length of the array type");
+    try e2e.expectCompileDiagnostic(&result, "expected the length of an array type or ']' for a slice type");
 }
 
 test "malformed function parameter array type reports a parser diagnostic" {

@@ -58,6 +58,7 @@ pub const FunctionSignatures = struct {
         switch (function_symbol.kind.function.implementation_kind) {
             .user_defined => {},
             .builtin_print_int => return runtime_symbols.builtin_print_int_function_name,
+            .builtin_print_string => return runtime_symbols.builtin_print_string_function_name,
         }
 
         const module_name = try self.module_name_renderer.render(function_symbol.declared_at.?.module_id);

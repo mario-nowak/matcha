@@ -34,7 +34,7 @@ test "non-array for-in iterable reports a semantic diagnostic" {
     var result = try e2e.runSource("non_array_for_in_iterable.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "for-in iterable must be an array, found i64");
+    try e2e.expectCompileDiagnostic(&result, "for-in iterable must be an array or a slice, found i64");
 }
 
 test "assignment to immutable for-in item reports a semantic diagnostic" {
@@ -64,5 +64,5 @@ test "assigning to array length reports a semantic diagnostic" {
     var result = try e2e.runSource("assigning_to_array_length.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "cannot assign to read-only array member 'length'");
+    try e2e.expectCompileDiagnostic(&result, "cannot assign to read-only member 'length'");
 }

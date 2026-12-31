@@ -181,7 +181,7 @@ test "accessing an array of unit element out of bounds results in a panic" {
     var result = try e2e.runSource("unit_literal_array.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "runtime error: array index out of bounds\n  --> ");
+    try e2e.expectCompileDiagnostic(&result, "runtime error: index out of bounds\n  --> ");
     try e2e.expectContains(result.stderr, "/unit_literal_array.mt:3:41\n  index 3 is out of bounds for length 3\n");
 }
 
@@ -247,7 +247,7 @@ test "assigning to an element of an array of unit elements out of bounds results
     var result = try e2e.runSource("unit_literal_array.mt", source);
     defer result.deinit();
 
-    try e2e.expectRuntimeError(&result, "runtime error: array index out of bounds");
+    try e2e.expectRuntimeError(&result, "runtime error: index out of bounds");
 }
 
 test "the elements of an array of unit elements can be used in a for-in loop" {

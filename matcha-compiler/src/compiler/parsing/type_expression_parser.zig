@@ -25,7 +25,7 @@ pub const TypeExpressionParser = struct {
         const token = try self.lexer.next();
         switch (token.kind) {
             .identifier => return self.allocateTypeExpression(.{ .named = .{ .name_token = token } }),
-            .left_bracket => return self.parseArrayTypeExpression(token),
+            .left_bracket => return self.parseBracketedTypeExpression(token),
             else => {
                 try self.diagnostic_store.emitErrorFromToken(token, "expected type annotation");
                 return error.DiagnosticsEmitted;
@@ -33,10 +33,17 @@ pub const TypeExpressionParser = struct {
         }
     }
 
-    fn parseArrayTypeExpression(self: *@This(), left_bracket_token: lexing.Token) CompileError!*type_expressions.TypeExpression {
+    fn parseBracketedTypeExpression(self: *@This(), left_bracket_token: lexing.Token) CompileError!*type_expressions.TypeExpression {
         const length_token = try self.lexer.next();
+        if (length_token.kind == .right_bracket) {
+            return self.allocateTypeExpression(.{ .slice = .{
+                .left_bracket_token = left_bracket_token,
+                .right_bracket_token = length_token,
+                .element_type = try self.parse(),
+            } });
+        }
         if (length_token.kind != .int_literal) {
-            try self.diagnostic_store.emitErrorFromToken(length_token, "expected the length of the array type");
+            try self.diagnostic_store.emitErrorFromToken(length_token, "expected the length of an array type or ']' for a slice type");
             return error.DiagnosticsEmitted;
         }
         // The length of an array is an `i64` in Matcha code.

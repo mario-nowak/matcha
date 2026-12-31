@@ -16,11 +16,11 @@ pub const LoweredProgram = struct {
     }
 
     pub fn getProjectedTypeId(self: *const @This(), type_id: typing.TypeId, projection: Projection) typing.TypeId {
-        const projected_type = self.analyzed_program.type_store.getType(type_id);
+        const type_store = &self.analyzed_program.type_store;
         return switch (projection) {
-            .field_index => |field_index| projected_type.structure.fields[field_index].type_id,
-            .payload_case_index => |case_index| projected_type.@"union".cases[case_index].type_id,
-            .element_index => projected_type.array.element_type_id,
+            .field_index => |field_index| type_store.getType(type_id).structure.fields[field_index].type_id,
+            .payload_case_index => |case_index| type_store.getType(type_id).@"union".cases[case_index].type_id,
+            .element_index => type_store.getElementTypeId(type_id).?,
         };
     }
 };
@@ -97,12 +97,13 @@ pub const InstructionKind = union(enum) {
     },
     check_index: struct {
         index: Operand,
-        length: u64,
+        length: Operand,
     },
 };
 
 pub const Value = union(enum) {
     copy: Place,
+    string_literal: []const u8,
     unary: struct {
         operator: ast.UnaryOperator,
         operand: Operand,
@@ -123,6 +124,7 @@ pub const Value = union(enum) {
         payload: Operand,
     },
     active_union_case_index_of: Place,
+    slice_length_of: Place,
     call: struct {
         function_symbol_id: symbols.SymbolId,
         arguments: []const Operand,

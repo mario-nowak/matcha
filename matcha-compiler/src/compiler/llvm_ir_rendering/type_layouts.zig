@@ -44,7 +44,7 @@ pub const TypeLayouts = struct {
         return switch (self.analyzed_program.type_store.getType(type_id)) {
             .unit, .never => .empty,
             .boolean, .integer => .scalar,
-            .structure, .@"union", .array => .aggregate,
+            .structure, .@"union", .array, .slice => .aggregate,
             .function, .union_constructor => unreachable,
         };
     }
@@ -56,6 +56,7 @@ pub const TypeLayouts = struct {
             .unit, .never => "{}",
             .boolean => "i1",
             .integer => |integer_type| try std.fmt.allocPrint(self.arena, "i{d}", .{integer_type.getBitCount()}),
+            .slice => "{ ptr, i64 }",
             .array => |array_type| try std.fmt.allocPrint(self.arena, "[{d} x {s}]", .{
                 array_type.length,
                 try self.getLlvmType(array_type.element_type_id),
@@ -92,6 +93,7 @@ pub const TypeLayouts = struct {
             .unit, .never => .{ .size = 0, .alignment = 1 },
             .boolean => .{ .size = 1, .alignment = 1 },
             .integer => |integer_type| .{ .size = integer_type.getBitCount() / 8, .alignment = integer_type.getBitCount() / 8 },
+            .slice => .{ .size = 16, .alignment = 8 },
             .array => |array_type| block: {
                 const element_layout = self.getLayout(array_type.element_type_id);
                 break :block .{ .size = element_layout.size * array_type.length, .alignment = element_layout.alignment };
