@@ -18,8 +18,8 @@ test "built-in printInt prints integers" {
 test "expression-bodied functions can call each other" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item identity(value: int): int = value;
-        \\item double(value: int): int = identity(value) * 2;
+        \\item identity(value: i64): i64 = value;
+        \\item double(value: i64): i64 = identity(value) * 2;
         \\item main(): unit = {
         \\    printInt(double(21));
         \\};
@@ -34,7 +34,7 @@ test "expression-bodied functions can call each other" {
 test "block-bodied functions can return computed values" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item sumTo(limit: int): int = {
+        \\item sumTo(limit: i64): i64 = {
         \\    var i = 0;
         \\    var sum = 0;
         \\    while i <= limit : i += 1 {
@@ -56,7 +56,7 @@ test "block-bodied functions can return computed values" {
 test "block result that returns on every path terminates the function" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item classify(value: int): int = {
+        \\item classify(value: i64): i64 = {
         \\    val offset = 10;
         \\    if value > 0 { return offset + 1; } else { return offset - 1; }
         \\};
@@ -74,7 +74,7 @@ test "block result that returns on every path terminates the function" {
 
 test "a function with a path that returns no value reports a diagnostic" {
     const source =
-        \\item f(first: boolean): int = {
+        \\item f(first: boolean): i64 = {
         \\    if first { return 1; }
         \\};
     ;
@@ -87,7 +87,7 @@ test "a function with a path that returns no value reports a diagnostic" {
 
 test "function used as a value reports a diagnostic" {
     const source =
-        \\item f(): int = 1;
+        \\item f(): i64 = 1;
         \\item main(): unit = {
         \\    val x = f;
         \\};
@@ -102,8 +102,8 @@ test "function used as a value reports a diagnostic" {
 test "function selected by an if-expression cannot be called" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item f(): int = 1;
-        \\item g(): int = 2;
+        \\item f(): i64 = 1;
+        \\item g(): i64 = 2;
         \\item main(): unit = {
         \\    printInt((if true { f } else { g })());
         \\};
@@ -118,7 +118,7 @@ test "function selected by an if-expression cannot be called" {
 test "type name used as a value reports a diagnostic" {
     const source =
         \\item SomeStructure = structure {
-        \\    field: int;
+        \\    field: i64;
         \\};
         \\item main(): unit = {
         \\    val x = SomeStructure;
@@ -134,10 +134,10 @@ test "type name used as a value reports a diagnostic" {
 test "a call of a function that returns never fits every type" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item stop(code: int): never = {
+        \\item stop(code: i64): never = {
         \\    loop { printInt(code / 0); }
         \\};
-        \\item pick(value: int): int = if value > 0 { value } else { stop(value) };
+        \\item pick(value: i64): i64 = if value > 0 { value } else { stop(value) };
         \\item main(): unit = {
         \\    printInt(pick(5));
         \\    printInt(pick(-5));

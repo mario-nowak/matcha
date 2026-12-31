@@ -8,7 +8,7 @@ pub const ProgramLowerer = struct {
         pub const values = struct {
             test "copies a whole structure into the new binding" {
                 const source =
-                    \\item Point = structure { x: int; y: int; };
+                    \\item Point = structure { x: i64; y: i64; };
                     \\item main(): unit = {
                     \\    val point = Point { x = 1, y = 2 };
                     \\    val copied = point;
@@ -36,9 +36,9 @@ pub const ProgramLowerer = struct {
 
             test "lists structure fields in the order of the type but computes them in the order of the source" {
                 const source =
-                    \\item one(): int = 1;
-                    \\item two(): int = 2;
-                    \\item Point = structure { x: int; y: int; };
+                    \\item one(): i64 = 1;
+                    \\item two(): i64 = 2;
+                    \\item Point = structure { x: i64; y: i64; };
                     \\item main(): unit = {
                     \\    val point = Point { y = two(), x = one() };
                     \\};
@@ -50,11 +50,11 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function one(): int
+                    \\function one(): i64
                     \\block0:
                     \\  return 1
                     \\
-                    \\function two(): int
+                    \\function two(): i64
                     \\block0:
                     \\  return 2
                     \\
@@ -72,8 +72,8 @@ pub const ProgramLowerer = struct {
 
             test "computes the operands of a binary expression from left to right" {
                 const source =
-                    \\item one(): int = 1;
-                    \\item two(): int = 2;
+                    \\item one(): i64 = 1;
+                    \\item two(): i64 = 2;
                     \\item main(): unit = {
                     \\    val sum = one() + two() * 3;
                     \\};
@@ -85,16 +85,16 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function one(): int
+                    \\function one(): i64
                     \\block0:
                     \\  return 1
                     \\
-                    \\function two(): int
+                    \\function two(): i64
                     \\block0:
                     \\  return 2
                     \\
                     \\function main(): unit
-                    \\  val sum: int
+                    \\  val sum: i64
                     \\block0:
                     \\  t0 = call one()
                     \\  t1 = call two()
@@ -121,8 +121,8 @@ pub const ProgramLowerer = struct {
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\function main(): unit
-                    \\  val numbers: [3]int
-                    \\  val length: int
+                    \\  val numbers: [3]i64
+                    \\  val length: i64
                     \\block0:
                     \\  t0 = [1, 2, 3]
                     \\  store numbers, t0
@@ -132,9 +132,31 @@ pub const ProgramLowerer = struct {
                 );
             }
 
+            test "uses one constant for a negated literal" {
+                const source =
+                    \\item main(): unit = {
+                    \\    val smallest: i8 = -128;
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupProgramLowererFixture(&arena, source);
+
+                const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
+
+                try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
+                    \\function main(): unit
+                    \\  val smallest: i8
+                    \\block0:
+                    \\  store smallest, -128
+                    \\  return unit
+                    \\
+                );
+            }
+
             test "gives a union case without a payload the payload unit" {
                 const source =
-                    \\item Answer = union { None, Some: int };
+                    \\item Answer = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val none = Answer.None;
                     \\    val some = Answer.Some(4);
@@ -164,7 +186,7 @@ pub const ProgramLowerer = struct {
         pub const places = struct {
             test "writes to a nested part of a binding" {
                 const source =
-                    \\item Line = structure { ends: [2]int; };
+                    \\item Line = structure { ends: [2]i64; };
                     \\item main(): unit = {
                     \\    var line = Line { ends = [1, 2] };
                     \\    line.ends[0] = 3;
@@ -192,7 +214,7 @@ pub const ProgramLowerer = struct {
 
             test "checks the index before it computes the assigned value" {
                 const source =
-                    \\item one(): int = 1;
+                    \\item one(): i64 = 1;
                     \\item main(): unit = {
                     \\    var numbers = [1, 2];
                     \\    numbers[one()] = one();
@@ -205,12 +227,12 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function one(): int
+                    \\function one(): i64
                     \\block0:
                     \\  return 1
                     \\
                     \\function main(): unit
-                    \\  var numbers: [2]int
+                    \\  var numbers: [2]i64
                     \\block0:
                     \\  t0 = [1, 2]
                     \\  store numbers, t0
@@ -225,7 +247,7 @@ pub const ProgramLowerer = struct {
 
             test "reads the current value after it computes the right side of a compound assignment" {
                 const source =
-                    \\item one(): int = 1;
+                    \\item one(): i64 = 1;
                     \\item main(): unit = {
                     \\    var number = 5;
                     \\    number += one();
@@ -238,12 +260,12 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function one(): int
+                    \\function one(): i64
                     \\block0:
                     \\  return 1
                     \\
                     \\function main(): unit
-                    \\  var number: int
+                    \\  var number: i64
                     \\block0:
                     \\  store number, 5
                     \\  t0 = call one()
@@ -259,7 +281,7 @@ pub const ProgramLowerer = struct {
         pub const calls = struct {
             test "passes the receiver of a method as the first argument" {
                 const source =
-                    \\item Counter = structure { count: int; item plus(self: Counter, amount: int): int = self.count + amount; };
+                    \\item Counter = structure { count: i64; item plus(self: Counter, amount: i64): i64 = self.count + amount; };
                     \\item main(): unit = {
                     \\    val counter = Counter { count = 1 };
                     \\    val sum = counter.plus(2);
@@ -272,7 +294,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function Counter.plus(self: Counter, amount: int): int
+                    \\function Counter.plus(self: Counter, amount: i64): i64
                     \\block0:
                     \\  t0 = copy self.count
                     \\  t1 = copy amount
@@ -281,7 +303,7 @@ pub const ProgramLowerer = struct {
                     \\
                     \\function main(): unit
                     \\  val counter: Counter
-                    \\  val sum: int
+                    \\  val sum: i64
                     \\block0:
                     \\  t0 = Counter(1)
                     \\  store counter, t0
@@ -332,7 +354,7 @@ pub const ProgramLowerer = struct {
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\function main(): unit
-                    \\  val number: int
+                    \\  val number: i64
                     \\block0:
                     \\  branch true, block1, block2
                     \\block1:
@@ -441,8 +463,8 @@ pub const ProgramLowerer = struct {
                     \\  jump block1
                     \\
                     \\function main(): unit
-                    \\  val value: int
-                    \\  val other: int
+                    \\  val value: i64
+                    \\  val other: i64
                     \\block0:
                     \\  store value, 1
                     \\  t0 = call spin()
@@ -453,7 +475,7 @@ pub const ProgramLowerer = struct {
 
             test "drops the code after a return" {
                 const source =
-                    \\item getFirst(): int = { return 1; return 2; };
+                    \\item getFirst(): i64 = { return 1; return 2; };
                     \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -463,7 +485,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function getFirst(): int
+                    \\function getFirst(): i64
                     \\block0:
                     \\  return 1
                     \\
@@ -476,7 +498,7 @@ pub const ProgramLowerer = struct {
 
             test "has no block after an if expression when both branches return" {
                 const source =
-                    \\item choose(flag: boolean): int = { if flag { return 1; } else { return 2; } };
+                    \\item choose(flag: boolean): i64 = { if flag { return 1; } else { return 2; } };
                     \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -486,7 +508,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function choose(flag: boolean): int
+                    \\function choose(flag: boolean): i64
                     \\block0:
                     \\  t0 = copy flag
                     \\  branch t0, block1, block2
@@ -506,8 +528,8 @@ pub const ProgramLowerer = struct {
         pub const matches = struct {
             test "binds the payload of a case and needs no test for the last case" {
                 const source =
-                    \\item Shape = union { Empty, Square: int };
-                    \\item measure(shape: Shape): int = match shape {
+                    \\item Shape = union { Empty, Square: i64 };
+                    \\item measure(shape: Shape): i64 = match shape {
                     \\    .Empty => 0,
                     \\    .Square(side) => side,
                     \\};
@@ -520,8 +542,8 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function measure(shape: Shape): int
-                    \\  val side: int
+                    \\function measure(shape: Shape): i64
+                    \\  val side: i64
                     \\block0:
                     \\  t0 = copy shape
                     \\  t2 = union_case_index t0
@@ -548,7 +570,7 @@ pub const ProgramLowerer = struct {
 
             test "falls through to the else arm when no pattern matches" {
                 const source =
-                    \\item name(number: int): int = match number {
+                    \\item name(number: i64): i64 = match number {
                     \\    1 => 10,
                     \\    -2 => 20,
                     \\    else => 30,
@@ -562,7 +584,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function name(number: int): int
+                    \\function name(number: i64): i64
                     \\block0:
                     \\  t0 = copy number
                     \\  t2 = equal t0, 1
@@ -591,7 +613,7 @@ pub const ProgramLowerer = struct {
 
             test "tests the conditions of a match without a subject in order" {
                 const source =
-                    \\item sign(number: int): int = match {
+                    \\item sign(number: i64): i64 = match {
                     \\    number < 0 => -1,
                     \\    number > 0 => 1,
                     \\    else => 0,
@@ -605,19 +627,18 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function sign(number: int): int
+                    \\function sign(number: i64): i64
                     \\block0:
                     \\  t1 = copy number
                     \\  t2 = less_than t1, 0
                     \\  branch t2, block1, block2
                     \\block1:
-                    \\  t3 = negate 1
-                    \\  store t0, t3
+                    \\  store t0, -1
                     \\  jump block5
                     \\block2:
-                    \\  t4 = copy number
-                    \\  t5 = greater_than t4, 0
-                    \\  branch t5, block3, block4
+                    \\  t3 = copy number
+                    \\  t4 = greater_than t3, 0
+                    \\  branch t4, block3, block4
                     \\block3:
                     \\  store t0, 1
                     \\  jump block5
@@ -653,7 +674,7 @@ pub const ProgramLowerer = struct {
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\function main(): unit
-                    \\  var index: int
+                    \\  var index: i64
                     \\block0:
                     \\  store index, 0
                     \\  jump block1
@@ -695,7 +716,7 @@ pub const ProgramLowerer = struct {
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\function main(): unit
-                    \\  val after: int
+                    \\  val after: i64
                     \\block0:
                     \\  jump block1
                     \\block1:
@@ -709,7 +730,7 @@ pub const ProgramLowerer = struct {
 
             test "has no block after a loop that never leaves" {
                 const source =
-                    \\item wait(): int = { loop { continue; } };
+                    \\item wait(): i64 = { loop { continue; } };
                     \\item main(): unit = unit;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -719,7 +740,7 @@ pub const ProgramLowerer = struct {
                 const lowered_program = try fixture.program_lowerer.lowerProgram(fixture.analyzed_program);
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
-                    \\function wait(): int
+                    \\function wait(): i64
                     \\block0:
                     \\  jump block1
                     \\block1:
@@ -747,8 +768,8 @@ pub const ProgramLowerer = struct {
 
                 try expect(try printLoweredProgram(&arena, &lowered_program)).toMatch(
                     \\function main(): unit
-                    \\  var numbers: [2]int
-                    \\  val number: int
+                    \\  var numbers: [2]i64
+                    \\  val number: i64
                     \\block0:
                     \\  t0 = [1, 2]
                     \\  store numbers, t0

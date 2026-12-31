@@ -14,6 +14,7 @@ comptime {
     _ = @import("smoke.test.zig");
     _ = @import("unit_type.test.zig");
     referenceAllTestsRecursive(@import("cli.test.zig"));
+    referenceAllTestsRecursive(@import("integers.test.zig"));
     referenceAllTestsRecursive(@import("pattern_matching.test.zig"));
     referenceAllTestsRecursive(@import("modules.test.zig"));
     referenceAllTestsRecursive(@import("values.test.zig"));

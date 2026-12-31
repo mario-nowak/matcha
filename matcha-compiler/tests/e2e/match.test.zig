@@ -70,7 +70,7 @@ test "negative integer arms match negative subjects" {
 test "match expressions can be used directly as function bodies" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item describe(flag: boolean): int = match flag {
+        \\item describe(flag: boolean): i64 = match flag {
         \\    true => 1,
         \\    false => 2,
         \\};
@@ -169,8 +169,8 @@ test "statement-position match with non-unit arms reports a semantic diagnostic"
 test "match arms that return from the function leave the value to the other arms" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item Result = union { Ok: int, Error: int };
-        \\item describe(result: Result): int = {
+        \\item Result = union { Ok: i64, Error: i64 };
+        \\item describe(result: Result): i64 = {
         \\    val value = match result {
         \\        .Error(message) => {
         \\            return 100 + message;

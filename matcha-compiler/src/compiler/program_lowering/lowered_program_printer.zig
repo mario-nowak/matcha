@@ -236,7 +236,7 @@ pub const LoweredProgramPrinter = struct {
             .local => |local_id| try self.write("{s}", .{local_names[@backingInt(local_id)]}),
             .constant => |constant| switch (constant) {
                 .unit => try self.write("unit", .{}),
-                .integer => |integer| try self.write("{d}", .{integer}),
+                .integer => |integer| try self.write("{d}", .{integer.value}),
                 .boolean => |boolean| try self.write("{}", .{boolean}),
             },
         }

@@ -62,7 +62,7 @@ test "missing array type length reports a parser diagnostic" {
 
 test "malformed function parameter array type reports a parser diagnostic" {
     const source =
-        \\item f(xs: [1): int = 0;
+        \\item f(xs: [1): i64 = 0;
     ;
 
     var result = try e2e.runSource("malformed_function_parameter_array_type.mt", source);

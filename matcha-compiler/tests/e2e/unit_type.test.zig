@@ -274,7 +274,7 @@ test "an array of unit elements can be passed to and returned from functions" {
         \\item makeArray(): [2]unit = {
         \\    return [unit, unit];
         \\};
-        \\item countOf(array: [2]unit): int = {
+        \\item countOf(array: [2]unit): i64 = {
         \\    return array.length;
         \\};
         \\item main(): unit = {
@@ -325,7 +325,7 @@ test "structures with only unit type fields can have functions" {
         \\item UnitStruct = structure {
         \\    field: unit;
         \\
-        \\    item printSomething(self: UnitStruct, something: int): unit = {
+        \\    item printSomething(self: UnitStruct, something: i64): unit = {
         \\        printInt(something);
         \\    };
         \\};
@@ -347,7 +347,7 @@ test "structures with only unit type fields can have type functions" {
         \\item UnitStruct = structure {
         \\    field: unit;
         \\
-        \\    item printSomething(something: int): unit = {
+        \\    item printSomething(something: i64): unit = {
         \\        printInt(something);
         \\    };
         \\};
@@ -368,11 +368,11 @@ test "functions can have parameters with types that don't have any runtime repre
         \\item UnitStruct = structure {
         \\    field: unit;
         \\
-        \\    item printSomething(self: UnitStruct, something: int): unit = {
+        \\    item printSomething(self: UnitStruct, something: i64): unit = {
         \\        printInt(something);
         \\    };
         \\};
-        \\item functionAcceptingUnitStruct(message: int, unit_struct: UnitStruct, additional_message: int): unit = {
+        \\item functionAcceptingUnitStruct(message: i64, unit_struct: UnitStruct, additional_message: i64): unit = {
         \\    unit_struct.printSomething(message);
         \\    printInt(additional_message);
         \\};
@@ -392,7 +392,7 @@ test "structures can have fields with unit type and fields of other types" {
     const source =
         \\item MixedUnitStruct = structure {
         \\    field: unit;
-        \\    other_field: int;
+        \\    other_field: i64;
         \\};
         \\item main(): unit = {
         \\    val instance: MixedUnitStruct = .{ field = unit, other_field = 42 };
@@ -410,7 +410,7 @@ test "represented structure fields after erased fields can be read" {
         \\item { printInt } = import "builtin";
         \\item MixedUnitStruct = structure {
         \\    erased: unit;
-        \\    value: int;
+        \\    value: i64;
         \\};
         \\item main(): unit = {
         \\    val instance: MixedUnitStruct = .{ erased = unit, value = 42 };
@@ -429,7 +429,7 @@ test "represented structure fields after erased fields can be assigned" {
         \\item { printInt } = import "builtin";
         \\item MixedUnitStruct = structure {
         \\    erased: unit;
-        \\    value: int;
+        \\    value: i64;
         \\};
         \\item main(): unit = {
         \\    var instance: MixedUnitStruct = .{ erased = unit, value = 42 };
@@ -448,7 +448,7 @@ test "erased structure fields can be read" {
     const source =
         \\item MixedUnitStruct = structure {
         \\    erased: unit;
-        \\    value: int;
+        \\    value: i64;
         \\};
         \\item main(): unit = {
         \\    val instance: MixedUnitStruct = .{ erased = unit, value = 42 };
@@ -467,7 +467,7 @@ test "erased structure fields can be assigned and values are evaluated" {
         \\item { printInt } = import "builtin";
         \\item MixedUnitStruct = structure {
         \\    erased: unit;
-        \\    value: int;
+        \\    value: i64;
         \\};
         \\item main(): unit = {
         \\    var instance: MixedUnitStruct = .{ erased = unit, value = 42 };
@@ -486,9 +486,9 @@ test "represented fields separated by an erased field use compact runtime indice
     const source =
         \\item { printInt } = import "builtin";
         \\item MixedUnitStruct = structure {
-        \\    first: int;
+        \\    first: i64;
         \\    erased: unit;
-        \\    second: int;
+        \\    second: i64;
         \\};
         \\item main(): unit = {
         \\    val instance: MixedUnitStruct = .{ first = 41, erased = unit, second = 42 };
@@ -545,7 +545,7 @@ test "arrays can contain structures without runtime representation" {
 test "multiple erased function arguments are evaluated in order" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item selectValue(first: unit, value: int, second: unit): int = {
+        \\item selectValue(first: unit, value: i64, second: unit): i64 = {
         \\    return value;
         \\};
         \\item main(): unit = {
@@ -567,9 +567,9 @@ test "structure fields can be constructed out of definition order when fields ar
     const source =
         \\item { printInt } = import "builtin";
         \\item MixedUnitStruct = structure {
-        \\    first: int;
+        \\    first: i64;
         \\    erased: unit;
-        \\    second: int;
+        \\    second: i64;
         \\};
         \\item main(): unit = {
         \\    val instance: MixedUnitStruct = .{
@@ -594,7 +594,7 @@ test "if expressions can return structures without runtime representation" {
         \\item UnitStruct = structure {
         \\    field: unit;
         \\};
-        \\item makeUnitStruct(message: int): UnitStruct = .{
+        \\item makeUnitStruct(message: i64): UnitStruct = .{
         \\    field = printInt(message),
         \\};
         \\item main(): unit = {
@@ -623,7 +623,7 @@ test "match expressions can return structures without runtime representation" {
         \\item UnitStruct = structure {
         \\    field: unit;
         \\};
-        \\item makeUnitStruct(message: int): UnitStruct = .{
+        \\item makeUnitStruct(message: i64): UnitStruct = .{
         \\    field = printInt(message),
         \\};
         \\item main(): unit = {
@@ -650,7 +650,7 @@ test "functions can have only erased parameters" {
         \\item UnitStruct = structure {
         \\    field: unit;
         \\};
-        \\item getValue(first: unit, second: UnitStruct): int = {
+        \\item getValue(first: unit, second: UnitStruct): i64 = {
         \\    return 42;
         \\};
         \\item main(): unit = {
@@ -675,7 +675,7 @@ test "structures can contain nested structures without runtime representation" {
         \\};
         \\item Outer = structure {
         \\    nested: UnitStruct;
-        \\    value: int;
+        \\    value: i64;
         \\};
         \\item main(): unit = {
         \\    val outer: Outer = .{

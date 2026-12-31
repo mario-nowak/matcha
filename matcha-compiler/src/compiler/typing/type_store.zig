@@ -1,4 +1,5 @@
 const std = @import("std");
+const symbols = @import("symbols");
 
 const TypeId = @import("type.zig").TypeId;
 const TypeKind = @import("type.zig").TypeKind;
@@ -15,7 +16,7 @@ pub const TypeStore = struct {
     type_id_by_array_type: std.AutoHashMap(ArrayType, TypeId),
     unit_type_id: TypeId,
     boolean_type_id: TypeId,
-    integer_type_id: TypeId,
+    type_id_by_integer_type: std.EnumArray(symbols.IntegerType, TypeId),
     never_type_id: TypeId,
 
     pub const Iterator = struct {
@@ -41,13 +42,15 @@ pub const TypeStore = struct {
             .type_id_by_array_type = std.AutoHashMap(ArrayType, TypeId).init(arena),
             .unit_type_id = undefined,
             .boolean_type_id = undefined,
-            .integer_type_id = undefined,
+            .type_id_by_integer_type = .initUndefined(),
             .never_type_id = undefined,
         };
 
         store.unit_type_id = try store.addType(.unit);
         store.boolean_type_id = try store.addType(.boolean);
-        store.integer_type_id = try store.addType(.integer);
+        for (std.enums.values(symbols.IntegerType)) |integer_type| {
+            store.type_id_by_integer_type.set(integer_type, try store.addType(.{ .integer = integer_type }));
+        }
         store.never_type_id = try store.addType(.never);
 
         return store;
@@ -89,6 +92,10 @@ pub const TypeStore = struct {
             }
             std.debug.panic("Internal Compiler Error: Invalid type ID: {d}", .{type_id});
         };
+    }
+
+    pub fn getIntegerTypeId(self: *const @This(), integer_type: symbols.IntegerType) TypeId {
+        return self.type_id_by_integer_type.get(integer_type);
     }
 
     pub fn getArrayType(self: *const @This(), array_type: ArrayType) ?TypeId {

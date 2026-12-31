@@ -39,6 +39,11 @@ pub const TypeExpressionParser = struct {
             try self.diagnostic_store.emitErrorFromToken(length_token, "expected the length of the array type");
             return error.DiagnosticsEmitted;
         }
+        // The length of an array is an `i64` in Matcha code.
+        if (length_token.kind.int_literal > std.math.maxInt(i64)) {
+            try self.diagnostic_store.emitErrorFromToken(length_token, "the length of an array type is too large, the maximum is 9223372036854775807");
+            return error.DiagnosticsEmitted;
+        }
         const right_bracket_token = try self.lexer.next();
         if (right_bracket_token.kind != .right_bracket) {
             try self.diagnostic_store.emitErrorFromToken(right_bracket_token, "expected ']' after the length of the array type");

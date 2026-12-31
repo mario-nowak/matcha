@@ -386,8 +386,8 @@ test "Lexer > next: skips consecutive line comments" {
 pub const Lexer = struct {
     pub const next = struct {
         pub const integer_literals = struct {
-            test "captures the largest integer literal that fits into an int" {
-                const source = "9223372036854775807";
+            test "captures the largest integer literal that fits into a `u64`" {
+                const source = "18446744073709551615";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const lexer_pipeline = try setupLexerPipeline(&arena, source);
@@ -395,13 +395,13 @@ pub const Lexer = struct {
                 const tokens = try collectTokens(lexer_pipeline.lexer);
 
                 try expect(tokens).toMatch(.{
-                    .{ .kind = .{ .int_literal = 9223372036854775807 } },
+                    .{ .kind = .{ .int_literal = 18446744073709551615 } },
                     .{ .kind = .end_of_file },
                 });
             }
 
-            test "emits a diagnostic when an integer literal does not fit into an int" {
-                const source = "9223372036854775808";
+            test "emits a diagnostic when an integer literal does not fit into a `u64`" {
+                const source = "18446744073709551616";
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const lexer_pipeline = try setupLexerPipeline(&arena, source);
@@ -410,7 +410,7 @@ pub const Lexer = struct {
 
                 try std.testing.expectError(error.DiagnosticsEmitted, result);
                 try expect(lexer_pipeline.diagnostic_store.items()).toMatch(.{
-                    .{ .severity = .@"error", .message = "integer literal is too large for int, the maximum is 9223372036854775807" },
+                    .{ .severity = .@"error", .message = "integer literal is too large, the maximum is 18446744073709551615" },
                 });
             }
         };

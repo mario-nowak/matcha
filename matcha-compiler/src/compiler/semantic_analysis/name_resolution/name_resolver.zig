@@ -96,7 +96,7 @@ pub const NameResolver = struct {
             .declared_at = null,
             .kind = .{ .binding = .{
                 .binding_mutability = .immutable,
-                .declared_type_reference = .{ .builtin = .integer },
+                .declared_type_reference = .{ .builtin = .{ .integer = .i64 } },
             } },
         });
         const function_id = try self.symbol_table.insertSymbol(.{
@@ -858,7 +858,7 @@ pub const NameResolver = struct {
     fn builtinTypeFromName(name: []const u8) ?symbols.BuiltinType {
         if (std.mem.eql(u8, name, "unit")) return .unit;
         if (std.mem.eql(u8, name, "boolean")) return .boolean;
-        if (std.mem.eql(u8, name, "int")) return .integer;
+        if (std.meta.stringToEnum(symbols.IntegerType, name)) |integer_type| return .{ .integer = integer_type };
         if (std.mem.eql(u8, name, "never")) return .never;
         return null;
     }

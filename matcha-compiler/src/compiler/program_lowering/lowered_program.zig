@@ -70,9 +70,14 @@ pub const Operand = union(enum) {
     constant: Constant,
 };
 
+pub const IntegerConstant = struct {
+    value: i128,
+    integer_type: symbols.IntegerType,
+};
+
 pub const Constant = union(enum) {
     unit,
-    integer: i64,
+    integer: IntegerConstant,
     boolean: bool,
 };
 

@@ -50,13 +50,13 @@ fn expectTypeExpressionDiagnostic(source: []const u8) !void {
 }
 
 test "type expression parser parses named types" {
-    const source = "int";
+    const source = "i64";
 
     var parsed = try parseTypeExpression(source);
     defer parsed.deinit();
 
     switch (parsed.type_expression.*) {
-        .named => |named_type_expression| try std.testing.expectEqualStrings("int", named_type_expression.name_token.kind.identifier),
+        .named => |named_type_expression| try std.testing.expectEqualStrings("i64", named_type_expression.name_token.kind.identifier),
         else => return error.UnexpectedTypeExpressionKind,
     }
 }
@@ -80,13 +80,19 @@ test "type expression parser parses nested array types" {
 }
 
 test "type expression parser rejects missing right bracket" {
-    const source = "[3int";
+    const source = "[3i64";
 
     try expectTypeExpressionDiagnostic(source);
 }
 
 test "type expression parser rejects an array type without a length" {
-    const source = "[]int";
+    const source = "[]i64";
+
+    try expectTypeExpressionDiagnostic(source);
+}
+
+test "type expression parser rejects a length that does not fit an i64" {
+    const source = "[9223372036854775808]i64";
 
     try expectTypeExpressionDiagnostic(source);
 }

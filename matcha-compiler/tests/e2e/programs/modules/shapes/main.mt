@@ -1,10 +1,10 @@
 item { printInt } = import "builtin";
 item { Point, Shape, scaled, measure } = import "geometry.mt";
 
-item measureTwice(shape: Shape): int = measure(shape) + measure(shape);
+item measureTwice(shape: Shape): i64 = measure(shape) + measure(shape);
 
 // geometry.mt also defines a function named `double`, without exporting it.
-item double(value: int): int = value * 100;
+item double(value: i64): i64 = value * 100;
 
 item main(): unit = {
     val point: Point = .{

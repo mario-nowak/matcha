@@ -6,7 +6,7 @@ pub const Matcha = struct {
             test "changes only the copy when a structure is assigned" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Point = structure { x: int; y: int; };
+                    \\item Point = structure { x: i64; y: i64; };
                     \\item main(): unit = {
                     \\    val original = Point { x = 1, y = 2 };
                     \\    var copied = original;
@@ -44,7 +44,7 @@ pub const Matcha = struct {
             test "changes only one element when an array holds structures" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Point = structure { x: int; y: int; };
+                    \\item Point = structure { x: i64; y: i64; };
                     \\item main(): unit = {
                     \\    val point = Point { x = 1, y = 2 };
                     \\    var points = [point, point];
@@ -83,7 +83,7 @@ pub const Matcha = struct {
             test "keeps the payload of a match when the subject is assigned" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Maybe = union { None, Some: int };
+                    \\item Maybe = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    var maybe = Maybe.Some(4);
                     \\    match maybe {
@@ -104,7 +104,7 @@ pub const Matcha = struct {
             test "returns a structure that is independent of the arguments" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Point = structure { x: int; y: int; };
+                    \\item Point = structure { x: i64; y: i64; };
                     \\item moveRight(point: Point): Point = { var moved = point; moved.x += 1; return moved; };
                     \\item main(): unit = {
                     \\    val start = Point { x = 1, y = 2 };
@@ -124,7 +124,7 @@ pub const Matcha = struct {
             test "passes and returns arrays and unions" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Pair = union { None, Both: [2]int };
+                    \\item Pair = union { None, Both: [2]i64 };
                     \\item swap(pair: Pair): Pair = match pair {
                     \\    .None => .None,
                     \\    .Both(values) => .Both([values[1], values[0]]),
@@ -144,8 +144,8 @@ pub const Matcha = struct {
             test "keeps the values of each call when a function calls itself" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Point = structure { x: int; y: int; };
-                    \\item sum(point: Point): int = match point.x {
+                    \\item Point = structure { x: i64; y: i64; };
+                    \\item sum(point: Point): i64 = match point.x {
                     \\    0 => point.y,
                     \\    else => sum(.{ x = point.x - 1, y = point.y + point.x }) + point.x - point.x,
                     \\};
@@ -165,7 +165,7 @@ pub const Matcha = struct {
             test "compares structures by their contents" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Point = structure { x: int; y: int; };
+                    \\item Point = structure { x: i64; y: i64; };
                     \\item main(): unit = {
                     \\    val point = Point { x = 1, y = 2 };
                     \\    val same = Point { x = 1, y = 2 };
@@ -185,7 +185,7 @@ pub const Matcha = struct {
             test "compares arrays by their contents" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Point = structure { x: int; y: int; };
+                    \\item Point = structure { x: i64; y: i64; };
                     \\item main(): unit = {
                     \\    val points = [Point { x = 1, y = 2 }, Point { x = 3, y = 4 }];
                     \\    var others = points;
@@ -204,7 +204,7 @@ pub const Matcha = struct {
             test "compares only the payload of the active case" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Value = union { Nothing, Number: int, Pair: [2]int };
+                    \\item Value = union { Nothing, Number: i64, Pair: [2]i64 };
                     \\item Holder = structure { value: Value; };
                     \\item make(value: Value): Holder = .{ value = value };
                     \\item main(): unit = {
@@ -229,10 +229,10 @@ pub const Matcha = struct {
             test "keeps neighboring values apart when their sizes differ" {
                 const source =
                     \\item { printInt } = import "builtin";
-                    \\item Mixed = structure { first: boolean; number: int; nothing: unit; last: boolean; };
+                    \\item Mixed = structure { first: boolean; number: i64; nothing: unit; last: boolean; };
                     \\item Slot = union { Flag: boolean, Whole: Mixed, Row: [3]boolean };
-                    \\item count(flag: boolean): int = if flag { 1 } else { 0 };
-                    \\item read(slot: Slot): int = match slot {
+                    \\item count(flag: boolean): i64 = if flag { 1 } else { 0 };
+                    \\item read(slot: Slot): i64 = match slot {
                     \\    .Flag(flag) => count(flag),
                     \\    .Whole(mixed) => count(mixed.first) + mixed.number * 10 + count(mixed.last) * 100,
                     \\    .Row(row) => count(row[0]) + count(row[1]) * 10 + count(row[2]) * 100,

@@ -54,7 +54,7 @@ test "while loops and headless loops update values until leave" {
 test "a function can end with a loop that only exits through return" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item firstAbove(numbers: [3]int, limit: int): int = {
+        \\item firstAbove(numbers: [3]i64, limit: i64): i64 = {
         \\    var index = 0;
         \\    loop {
         \\        if numbers[index] > limit {
@@ -98,7 +98,7 @@ test "non-boolean if condition reports a semantic diagnostic" {
     var result = try e2e.runSource("non_boolean_if_condition.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "if condition must be boolean, found int");
+    try e2e.expectCompileDiagnostic(&result, "if condition must be boolean, found i64");
 }
 
 test "non-boolean while condition reports a semantic diagnostic" {
@@ -113,13 +113,13 @@ test "non-boolean while condition reports a semantic diagnostic" {
     var result = try e2e.runSource("non_boolean_while_condition.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "while condition must be boolean, found int");
+    try e2e.expectCompileDiagnostic(&result, "while condition must be boolean, found i64");
 }
 
 test "an if-expression branch that returns from the function leaves the value to the other branch" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item clamp(number: int): int = {
+        \\item clamp(number: i64): i64 = {
         \\    val doubled = if number > 100 {
         \\        return 100;
         \\    } else {
@@ -149,7 +149,7 @@ test "mismatched if-expression branches report a semantic diagnostic" {
     var result = try e2e.runSource("mismatched_if_expression_branches.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "if-expression branches must have the same type, found then: int, else: boolean");
+    try e2e.expectCompileDiagnostic(&result, "if-expression branches must have the same type, found then: i64, else: boolean");
 }
 
 test "non-unit if-expression statement reports a semantic diagnostic" {

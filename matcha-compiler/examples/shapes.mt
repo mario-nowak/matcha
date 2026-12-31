@@ -1,16 +1,16 @@
 item { printInt } = import "builtin";
 
 item Size = structure {
-    width: int;
-    height: int;
+    width: i64;
+    height: i64;
 };
 
 item Shape = union {
     Empty,
-    Square: int,
+    Square: i64,
     Rectangle: Size,
 
-    item area(self: Shape): int = match self {
+    item area(self: Shape): i64 = match self {
         .Empty => 0,
         .Square(side) => side * side,
         .Rectangle(size) => size.width * size.height,

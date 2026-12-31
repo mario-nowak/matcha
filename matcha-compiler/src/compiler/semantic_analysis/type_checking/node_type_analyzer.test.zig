@@ -9,7 +9,7 @@ pub const NodeTypeAnalyzer = struct {
             pub const definitions = struct {
                 test "creates a union type with one payload type per case" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -23,13 +23,13 @@ pub const NodeTypeAnalyzer = struct {
                     const union_type_id = result.type_id_by_symbol_id.get(union_symbol_id) orelse unreachable;
                     try expect(result.type_store.getType(union_type_id)).toMatch(.{ .@"union" = .{ .cases = .{
                         .{ .type_id = result.type_store.unit_type_id },
-                        .{ .type_id = result.type_store.integer_type_id },
+                        .{ .type_id = result.type_store.getIntegerTypeId(.i64) },
                     } } });
                 }
 
                 test "creates a constructor type per case that points back to its union and case index" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -51,7 +51,7 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves a case payload that references a structure defined later" {
                     const source =
                         \\item Event = union { Click: Point };
-                        \\item Point = structure { x: int; y: int; };
+                        \\item Point = structure { x: i64; y: i64; };
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -73,7 +73,7 @@ pub const NodeTypeAnalyzer = struct {
             pub const qualified_cases = struct {
                 test "types a unit case as the union when it is not called" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.None;
                         \\};
@@ -100,7 +100,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "records a base case access with the case index when a unit case is not called" {
                     const source =
-                        \\item Result = union { Some: int, None };
+                        \\item Result = union { Some: i64, None };
                         \\item main(): unit = {
                         \\    val result = Result.None;
                         \\};
@@ -117,7 +117,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects an assignment to a unit case" {
                     const source =
-                        \\item Result = union { Some: int, None };
+                        \\item Result = union { Some: i64, None };
                         \\item main(): unit = {
                         \\    Result.None = Result.None;
                         \\};
@@ -136,7 +136,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "types a unit case construction as the union" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.None(unit);
                         \\};
@@ -169,7 +169,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "types a payload case construction as the union" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.Some(3);
                         \\};
@@ -196,7 +196,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a union type when it is used as a value" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result;
                         \\};
@@ -215,7 +215,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a payload case when it is not called" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.Some;
                         \\};
@@ -234,7 +234,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a payload case construction when it has no argument" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.Some();
                         \\};
@@ -253,7 +253,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a unit case construction when it has no argument" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.None();
                         \\};
@@ -272,7 +272,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a payload case construction when the argument does not match the payload type" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.Some(true);
                         \\};
@@ -285,13 +285,13 @@ pub const NodeTypeAnalyzer = struct {
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
-                        .{ .message = "union construction expects int, found boolean" },
+                        .{ .message = "union construction expects i64, found boolean" },
                     });
                 }
 
                 test "rejects a unit case construction when the argument is not unit" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.None(true);
                         \\};
@@ -310,7 +310,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "types the callee of a payload case construction as the case constructor" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.Some(3);
                         \\};
@@ -332,7 +332,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a member when the union has no case or function with that name" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = Result.Nope;
                         \\};
@@ -351,7 +351,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a payload case when it reaches the callee through an if branch" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = (if true { Result.Some } else { Result.Some })(1);
                         \\};
@@ -372,7 +372,7 @@ pub const NodeTypeAnalyzer = struct {
             pub const implicit_cases = struct {
                 test "types a unit case construction as the union" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = .None(unit);
                         \\};
@@ -405,7 +405,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "types a unit case as the union when it is not called" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = .None;
                         \\};
@@ -432,7 +432,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "records a base case access with the case index when a unit case is not called" {
                     const source =
-                        \\item Result = union { Some: int, None };
+                        \\item Result = union { Some: i64, None };
                         \\item main(): unit = {
                         \\    val result: Result = .None;
                         \\};
@@ -449,7 +449,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "types a payload case construction as the union" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = .Some(3);
                         \\};
@@ -476,7 +476,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a payload case when it is not called" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = .Some;
                         \\};
@@ -495,7 +495,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a payload case construction when it has no argument" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = .Some();
                         \\};
@@ -514,7 +514,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a unit case construction when it has no argument" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = .None();
                         \\};
@@ -533,7 +533,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a payload case construction when the argument does not match the payload type" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = .Some(true);
                         \\};
@@ -546,13 +546,13 @@ pub const NodeTypeAnalyzer = struct {
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
-                        .{ .message = "union construction expects int, found boolean" },
+                        .{ .message = "union construction expects i64, found boolean" },
                     });
                 }
 
                 test "rejects a unit case construction when the argument is not unit" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = .None(true);
                         \\};
@@ -571,7 +571,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a member when the union has no case or function with that name" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = .Nope;
                         \\};
@@ -593,9 +593,9 @@ pub const NodeTypeAnalyzer = struct {
                 test "resolves an implicit case against the parameter type when it is an argument" {
                     const source =
                         \\item Result = union {
-                        \\    Some: int,
+                        \\    Some: i64,
                         \\};
-                        \\item asValue(result: Result): int = 1;
+                        \\item asValue(result: Result): i64 = 1;
                         \\item main(): unit = {
                         \\    var result = asValue(.Some(1));
                         \\};
@@ -608,12 +608,12 @@ pub const NodeTypeAnalyzer = struct {
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
-                    try expect(result_type_id).toMatch(result.type_store.integer_type_id);
+                    try expect(result_type_id).toMatch(result.type_store.getIntegerTypeId(.i64));
                 }
 
                 test "resolves an implicit case against the return type when it is a function body" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item make(): Result = .Some(1);
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -632,7 +632,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves an implicit case against the return type when it is a return value" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item make(): Result = { return .None; };
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -652,7 +652,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves implicit cases against the expected type when they are if branches" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = if true { .Some(1) } else { .None };
                         \\};
@@ -673,7 +673,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves an implicit case against the expected type when it is a block result" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result: Result = { .None };
                         \\};
@@ -694,7 +694,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves an implicit case against the binding type when it is assigned" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    var result: Result = .None;
                         \\    result = .Some(2);
@@ -716,7 +716,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves an implicit case against the payload type when it is a construction argument" {
                     const source =
-                        \\item Inner = union { None, Some: int };
+                        \\item Inner = union { None, Some: i64 };
                         \\item Outer = union { Wrap: Inner };
                         \\item main(): unit = {
                         \\    val outer = Outer.Wrap(.Some(1));
@@ -741,7 +741,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves an anonymous structure literal against the payload type when it is a construction argument" {
                     const source =
-                        \\item Point = structure { x: int; y: int; };
+                        \\item Point = structure { x: i64; y: i64; };
                         \\item Event = union { Click: Point };
                         \\item main(): unit = {
                         \\    val event: Event = .Click(.{ x = 1, y = 2 });
@@ -762,7 +762,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves implicit cases against the element type when they are array elements" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val results: [2]Result = [.Some(1), .None];
                         \\};
@@ -785,7 +785,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves an implicit case against the first element type when the array has no expected type" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val results = [Result.Some(1), .None];
                         \\};
@@ -805,7 +805,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves an implicit case against the first arm type when the match has no expected type" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = match 1 {
                         \\        1 => Result.None,
@@ -829,7 +829,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves an implicit case against the first arm type when it is the else arm" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = match 1 {
                         \\        1 => Result.None,
@@ -852,7 +852,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "resolves an implicit case against the then branch type when it is the else branch" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val result = if true { Result.None } else { .Some(1) };
                         \\};
@@ -872,7 +872,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects an implicit case when it is the first element of an array without an expected type" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    val results = [.None, Result.Some(1)];
                         \\};
@@ -891,7 +891,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects a compound assignment when the target is a union and the value is an implicit case" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
                         \\    var result = Result.None;
                         \\    result += .Some(1);
@@ -911,9 +911,9 @@ pub const NodeTypeAnalyzer = struct {
 
                 test "rejects an implicit case when the expected type is not a union" {
                     const source =
-                        \\item Result = union { None, Some: int };
+                        \\item Result = union { None, Some: i64 };
                         \\item main(): unit = {
-                        \\    val result: int = .Some(1);
+                        \\    val result: i64 = .Some(1);
                         \\};
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -924,7 +924,7 @@ pub const NodeTypeAnalyzer = struct {
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
-                        .{ .message = "implicit member expressions can only be used when the expected type is a union, found 'int'" },
+                        .{ .message = "implicit member expressions can only be used when the expected type is a union, found 'i64'" },
                     });
                 }
             };
@@ -934,8 +934,8 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
-                        \\    item fromNumber(number: int): Result = .Some(number);
+                        \\    Some: i64,
+                        \\    item fromNumber(number: i64): Result = .Some(number);
                         \\};
                         \\item main(): unit = {
                         \\    val result = Result.fromNumber(1);
@@ -957,8 +957,8 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
-                        \\    item fromNumber(number: int): Result = .Some(number);
+                        \\    Some: i64,
+                        \\    item fromNumber(number: i64): Result = .Some(number);
                         \\};
                         \\item main(): unit = {
                         \\    val result: Result = .fromNumber(1);
@@ -980,7 +980,7 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
+                        \\    Some: i64,
                         \\    item fromFlag(value: boolean): Result = .Some(if value { 1 } else { 0 });
                         \\};
                         \\item main(): unit = {
@@ -1004,7 +1004,7 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
+                        \\    Some: i64,
                         \\    item fromFlag(value: boolean): Result = .Some(if value { 1 } else { 0 });
                         \\};
                         \\item main(): unit = {
@@ -1028,8 +1028,8 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
-                        \\    item getValue(): int = 1;
+                        \\    Some: i64,
+                        \\    item getValue(): i64 = 1;
                         \\};
                         \\item main(): unit = {
                         \\    val result = Result.getValue();
@@ -1043,15 +1043,15 @@ pub const NodeTypeAnalyzer = struct {
                     const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
                     const result_type_id = result.type_id_by_symbol_id.get(result_symbol_id) orelse unreachable;
-                    try expect(result_type_id).toMatch(result.type_store.integer_type_id);
+                    try expect(result_type_id).toMatch(result.type_store.getIntegerTypeId(.i64));
                 }
 
                 test "reports a mismatch at the declaration when an implicit static function does not return the expected union" {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
-                        \\    item getValue(): int = 1;
+                        \\    Some: i64,
+                        \\    item getValue(): i64 = 1;
                         \\};
                         \\item main(): unit = {
                         \\    val result: Result = .getValue();
@@ -1065,7 +1065,7 @@ pub const NodeTypeAnalyzer = struct {
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
-                        .{ .severity = .@"error", .message = "declaration 'result' expects Result, found int" },
+                        .{ .severity = .@"error", .message = "declaration 'result' expects Result, found i64" },
                     });
                 }
 
@@ -1073,7 +1073,7 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
+                        \\    Some: i64,
                         \\    item fromFlag(value: boolean): Result = .Some(if value { 1 } else { 0 });
                         \\};
                         \\item main(): unit = {
@@ -1098,7 +1098,7 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
+                        \\    Some: i64,
                         \\
                         \\    item getSelf(self: Result): Result = self;
                         \\};
@@ -1122,7 +1122,7 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
+                        \\    Some: i64,
                         \\
                         \\    item getSelf(self: Result): Result = self;
                         \\};
@@ -1147,7 +1147,7 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
+                        \\    Some: i64,
                         \\
                         \\    item getSelf(self: Result): Result = self;
                         \\};
@@ -1171,9 +1171,9 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
+                        \\    Some: i64,
                         \\
-                        \\    item getSelf(self: int): int = self;
+                        \\    item getSelf(self: i64): i64 = self;
                         \\};
                         \\item main(): unit = {
                         \\    val result = Result.Some(3).getSelf();
@@ -1187,7 +1187,7 @@ pub const NodeTypeAnalyzer = struct {
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
-                        .{ .severity = .@"error", .message = "instance method receiver expects int, found Result" },
+                        .{ .severity = .@"error", .message = "instance method receiver expects i64, found Result" },
                     });
                 }
 
@@ -1195,7 +1195,7 @@ pub const NodeTypeAnalyzer = struct {
                     const source =
                         \\item Result = union {
                         \\    None,
-                        \\    Some: int,
+                        \\    Some: i64,
                         \\};
                         \\item main(): unit = {
                         \\    val result = Result.Some(3).nonExistentFunction();
@@ -1280,13 +1280,13 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "binary operator '==' expects right operand of type [1]int, found [1]boolean" },
+                    .{ .message = "binary operator '==' expects right operand of type [1]i64, found [1]boolean" },
                 });
             }
 
             test "resolves an anonymous structure literal against the left operand type when it is the right operand of an equality" {
                 const source =
-                    \\item Point = structure { x: int; };
+                    \\item Point = structure { x: i64; };
                     \\item main(): unit = {
                     \\    val point = Point { x = 1 };
                     \\    val same = point == .{ x = 1 };
@@ -1309,7 +1309,7 @@ pub const NodeTypeAnalyzer = struct {
         pub const functions = struct {
             test "types a parameter reference in a function body as the parameter type" {
                 const source =
-                    \\item identity(value: int): int = value;
+                    \\item identity(value: i64): i64 = value;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -1318,12 +1318,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(body_expression.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(body_expression.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "types array parameters and returns in a function signature as arrays" {
                 const source =
-                    \\item identity(values: [3]int): [3]int = values;
+                    \\item identity(values: [3]i64): [3]i64 = values;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -1332,7 +1332,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                const array_type_id = result.type_store.getArrayType(.{ .element_type_id = result.type_store.integer_type_id, .length = 3 }).?;
+                const array_type_id = result.type_store.getArrayType(.{ .element_type_id = result.type_store.getIntegerTypeId(.i64), .length = 3 }).?;
                 try expect(result.type_store.getType(result.type_id_by_symbol_id.get(function_symbol_id).?)).toMatch(.{ .function = .{ .parameter_type_ids = .{array_type_id}, .return_type_id = array_type_id } });
             }
         };
@@ -1340,7 +1340,7 @@ pub const NodeTypeAnalyzer = struct {
         pub const if_expressions = struct {
             test "takes the else branch type when the then branch returns from the function" {
                 const source =
-                    \\item clamp(number: int): int = {
+                    \\item clamp(number: i64): i64 = {
                     \\    val clamped = if number > 9 {
                     \\        return 9;
                     \\    } else {
@@ -1356,12 +1356,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(if_node.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(if_node.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "takes the then branch type when the else branch returns from the function" {
                 const source =
-                    \\item clamp(number: int): int = {
+                    \\item clamp(number: i64): i64 = {
                     \\    val clamped = if number <= 9 {
                     \\        number
                     \\    } else {
@@ -1377,7 +1377,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(if_node.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(if_node.id).?)).toMatch(.{ .integer = .i64 });
             }
         };
 
@@ -1484,7 +1484,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match arms must all produce the same type, expected boolean, found int" },
+                    .{ .message = "match arms must all produce the same type, expected boolean, found i64" },
                 });
             }
 
@@ -1505,13 +1505,13 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match else arm must produce the same type as other arms, expected boolean, found int" },
+                    .{ .message = "match else arm must produce the same type as other arms, expected boolean, found i64" },
                 });
             }
 
             test "takes the type of the other arms when an arm returns from the function" {
                 const source =
-                    \\item parse(text: boolean): int = {
+                    \\item parse(text: boolean): i64 = {
                     \\    val number = match text {
                     \\        true => {
                     \\            return -1;
@@ -1528,12 +1528,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "takes the type of the arms when the else arm returns from the function" {
                 const source =
-                    \\item parse(text: boolean): int = {
+                    \\item parse(text: boolean): i64 = {
                     \\    val number = match text {
                     \\        true => 1,
                     \\        else => {
@@ -1550,12 +1550,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "rejects arms that produce different types when another arm returns from the function" {
                 const source =
-                    \\item parse(number: int): int = {
+                    \\item parse(number: i64): i64 = {
                     \\    val result = match number {
                     \\        0 => {
                     \\            return -1;
@@ -1574,7 +1574,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match else arm must produce the same type as other arms, expected boolean, found int" },
+                    .{ .message = "match else arm must produce the same type as other arms, expected boolean, found i64" },
                 });
             }
 
@@ -1644,7 +1644,7 @@ pub const NodeTypeAnalyzer = struct {
         pub const union_match_expressions = struct {
             test "types a match that covers every union case as the arm type" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1660,13 +1660,13 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "takes the type of the other arms when a case arm returns from the function" {
                 const source =
-                    \\item Result = union { Ok: int, Error: boolean };
-                    \\item unwrap(result: Result): int = {
+                    \\item Result = union { Ok: i64, Error: boolean };
+                    \\item unwrap(result: Result): i64 = {
                     \\    val number = match result {
                     \\        .Error => {
                     \\            return -1;
@@ -1683,12 +1683,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "accepts a qualified case pattern that names the subject union" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1704,12 +1704,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "accepts a match that misses a union case when it has an else arm" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1725,12 +1725,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "records the declared case index of each case pattern when the arms list the cases in reverse order" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1752,7 +1752,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "records the case index of a qualified case pattern with a payload binding" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1773,7 +1773,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "types a payload binding as the payload type of its case" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1791,12 +1791,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_symbol_id.get(payload_binding_symbol_id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_symbol_id.get(payload_binding_symbol_id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "types a payload binding of a unit case as unit" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1819,7 +1819,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "names the missing case when a match misses one union case without an else arm" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1841,7 +1841,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a second arm for the same union case" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1865,7 +1865,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a case name that the union does not have" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1888,7 +1888,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a qualifier that names another union" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item Other = union { None };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
@@ -1912,7 +1912,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects an integer pattern when the subject is a union" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1957,7 +1957,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects an else arm when the arms already cover every union case" {
                 const source =
-                    \\item Result = union { None, Some: int };
+                    \\item Result = union { None, Some: i64 };
                     \\item main(): unit = {
                     \\    val result: Result = .Some(1);
                     \\    val number = match result {
@@ -1998,7 +1998,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "subjectless match arm condition must be boolean, found int" },
+                    .{ .message = "subjectless match arm condition must be boolean, found i64" },
                 });
             }
 
@@ -2020,7 +2020,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match arms must all produce the same type, expected boolean, found int" },
+                    .{ .message = "match arms must all produce the same type, expected boolean, found i64" },
                 });
             }
 
@@ -2041,13 +2041,13 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match else arm must produce the same type as other arms, expected boolean, found int" },
+                    .{ .message = "match else arm must produce the same type as other arms, expected boolean, found i64" },
                 });
             }
 
             test "takes the type of the other arms when an arm returns from the function" {
                 const source =
-                    \\item clamp(number: int): int = {
+                    \\item clamp(number: i64): i64 = {
                     \\    val clamped = match {
                     \\        number > 9 => {
                     \\            return 9;
@@ -2064,7 +2064,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(match_node.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "rejects a match without an else arm" {
@@ -2092,7 +2092,7 @@ pub const NodeTypeAnalyzer = struct {
         pub const structures = struct {
             test "records a field access with its field index" {
                 const source =
-                    \\item Point = structure { x: int; y: int; };
+                    \\item Point = structure { x: i64; y: i64; };
                     \\item main(): unit = {
                     \\    val point = Point { x = 1, y = 2 };
                     \\    val y = point.y;
@@ -2129,7 +2129,7 @@ pub const NodeTypeAnalyzer = struct {
             test "records a type function access with its structure and function" {
                 const source =
                     \\item Point = structure {
-                    \\    x: int;
+                    \\    x: i64;
                     \\
                     \\    item origin(): Point = Point { x = 0 };
                     \\};
@@ -2152,7 +2152,7 @@ pub const NodeTypeAnalyzer = struct {
             test "records a method access with its structure and function" {
                 const source =
                     \\item Point = structure {
-                    \\    x: int;
+                    \\    x: i64;
                     \\
                     \\    item moved(self: Point): Point = self;
                     \\};
@@ -2176,9 +2176,9 @@ pub const NodeTypeAnalyzer = struct {
             test "types a method callee without its receiver parameter" {
                 const source =
                     \\item Point = structure {
-                    \\    x: int;
+                    \\    x: i64;
                     \\
-                    \\    item shifted(self: Point, offset: int): Point = self;
+                    \\    item shifted(self: Point, offset: i64): Point = self;
                     \\};
                     \\item main(): unit = {
                     \\    val point = Point { x = 1 };
@@ -2192,12 +2192,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(callee.id).?)).toMatch(.{ .function = .{ .parameter_type_ids = .{result.type_store.integer_type_id} } });
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(callee.id).?)).toMatch(.{ .function = .{ .parameter_type_ids = .{result.type_store.getIntegerTypeId(.i64)} } });
             }
 
             test "reports a missing field at the literal when an anonymous structure literal is empty" {
                 const source =
-                    \\item Point = structure { x: int; };
+                    \\item Point = structure { x: i64; };
                     \\item main(): unit = {
                     \\    val point: Point = .{};
                     \\};
@@ -2216,7 +2216,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "reports a missing field at the literal when a qualified structure literal is empty" {
                 const source =
-                    \\item Point = structure { x: int; };
+                    \\item Point = structure { x: i64; };
                     \\item main(): unit = {
                     \\    val point = Point {};
                     \\};
@@ -2236,7 +2236,7 @@ pub const NodeTypeAnalyzer = struct {
             test "reports a non-structure expected type at the literal when an anonymous structure literal is empty" {
                 const source =
                     \\item main(): unit = {
-                    \\    val number: int = .{};
+                    \\    val number: i64 = .{};
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -2247,7 +2247,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try std.testing.expectError(error.DiagnosticsEmitted, result);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "expected a structure type for this literal, found int", .span = .{ .line = 2, .column = 23 } },
+                    .{ .message = "expected a structure type for this literal, found i64", .span = .{ .line = 2, .column = 23 } },
                 });
             }
         };
@@ -2284,13 +2284,13 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(member_expression.id).?)).toMatch(.integer);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(member_expression.id).?)).toMatch(.{ .integer = .i64 });
             }
 
             test "rejects an empty array literal when the expected type is an integer" {
                 const source =
                     \\item main(): unit = {
-                    \\    val x: int = [];
+                    \\    val x: i64 = [];
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -2301,13 +2301,13 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "empty array literal requires an array type, found int" },
+                    .{ .message = "empty array literal requires an array type, found i64" },
                 });
             }
 
             test "types an empty array literal as the first arm type when it is the else arm of a match" {
                 const source =
-                    \\item getNumbers(): [0]int = [];
+                    \\item getNumbers(): [0]i64 = [];
                     \\item main(): unit = {
                     \\    val numbers = match 1 {
                     \\        1 => getNumbers(),
@@ -2322,12 +2322,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(else_arm_node.id) orelse unreachable)).toMatch(.{ .array = .{ .element_type_id = result.type_store.integer_type_id, .length = 0 } });
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(else_arm_node.id) orelse unreachable)).toMatch(.{ .array = .{ .element_type_id = result.type_store.getIntegerTypeId(.i64), .length = 0 } });
             }
 
             test "types an empty array literal as the then branch type when it is the else branch of an if" {
                 const source =
-                    \\item getNumbers(): [0]int = [];
+                    \\item getNumbers(): [0]i64 = [];
                     \\item main(): unit = {
                     \\    val numbers = if true { getNumbers() } else { [] };
                     \\};
@@ -2339,13 +2339,13 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(else_block_node.id) orelse unreachable)).toMatch(.{ .array = .{ .element_type_id = result.type_store.integer_type_id, .length = 0 } });
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(else_block_node.id) orelse unreachable)).toMatch(.{ .array = .{ .element_type_id = result.type_store.getIntegerTypeId(.i64), .length = 0 } });
             }
 
             test "rejects an array literal when its length differs from the declared length" {
                 const source =
                     \\item main(): unit = {
-                    \\    val numbers: [4]int = [1, 2, 3];
+                    \\    val numbers: [4]i64 = [1, 2, 3];
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -2356,7 +2356,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "declaration 'numbers' expects [4]int, found [3]int" },
+                    .{ .message = "declaration 'numbers' expects [4]i64, found [3]i64" },
                 });
             }
         };
@@ -2364,7 +2364,7 @@ pub const NodeTypeAnalyzer = struct {
         pub const written_places = struct {
             test "rejects a write to a field when the structure is in a val" {
                 const source =
-                    \\item Point = structure { x: int; };
+                    \\item Point = structure { x: i64; };
                     \\item main(): unit = {
                     \\    val point = Point { x = 1 };
                     \\    point.x = 2;
@@ -2403,7 +2403,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a write to a nested part when the outermost value is in a val" {
                 const source =
-                    \\item Point = structure { x: int; };
+                    \\item Point = structure { x: i64; };
                     \\item main(): unit = {
                     \\    val points = [Point { x = 1 }];
                     \\    points[0].x = 2;
@@ -2423,7 +2423,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a write to a field of a parameter" {
                 const source =
-                    \\item Point = structure { x: int; item move(self: Point): unit = { self.x = 2; }; };
+                    \\item Point = structure { x: i64; item move(self: Point): unit = { self.x = 2; }; };
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2548,7 +2548,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_id_by_node_id.get(match_expression.id).?).toMatch(result.type_store.integer_type_id);
+                try expect(result.type_id_by_node_id.get(match_expression.id).?).toMatch(result.type_store.getIntegerTypeId(.i64));
             }
 
             test "gives a match without a subject the type of the other arms when one arm continues the loop" {
@@ -2569,12 +2569,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_id_by_node_id.get(match_expression.id).?).toMatch(result.type_store.integer_type_id);
+                try expect(result.type_id_by_node_id.get(match_expression.id).?).toMatch(result.type_store.getIntegerTypeId(.i64));
             }
 
             test "gives an if expression the type never when both branches return" {
                 const source =
-                    \\item pick(first: boolean): int = if first { return 1; } else { return 2; };
+                    \\item pick(first: boolean): i64 = if first { return 1; } else { return 2; };
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2602,7 +2602,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "gives a call the type of the function when an argument returns" {
                 const source =
-                    \\item same(value: int): int = same({ return value; });
+                    \\item same(value: i64): i64 = same({ return value; });
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -2611,7 +2611,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
 
-                try expect(result.type_id_by_node_id.get(call.id).?).toMatch(result.type_store.integer_type_id);
+                try expect(result.type_id_by_node_id.get(call.id).?).toMatch(result.type_store.getIntegerTypeId(.i64));
             }
 
             test "gives a call of a function that returns never the type never" {
@@ -2630,8 +2630,8 @@ pub const NodeTypeAnalyzer = struct {
 
             test "gives a binding its declared type when the value returns" {
                 const source =
-                    \\item f(): int = {
-                    \\    val count: int = { return 1; };
+                    \\item f(): i64 = {
+                    \\    val count: i64 = { return 1; };
                     \\    count + 1
                     \\};
                 ;
@@ -2643,12 +2643,12 @@ pub const NodeTypeAnalyzer = struct {
 
                 const binding = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0];
                 const binding_symbol_id = fixture.resolved_program.symbol_id_by_node_id.get(binding.id).?;
-                try expect(result.type_id_by_symbol_id.get(binding_symbol_id).?).toMatch(result.type_store.integer_type_id);
+                try expect(result.type_id_by_symbol_id.get(binding_symbol_id).?).toMatch(result.type_store.getIntegerTypeId(.i64));
             }
 
             test "takes the element type from the first element that has a value" {
                 const source =
-                    \\item f(): int = {
+                    \\item f(): i64 = {
                     \\    val counts = [{ return 1; }, 2];
                     \\    counts[1]
                     \\};
@@ -2662,14 +2662,14 @@ pub const NodeTypeAnalyzer = struct {
                 const array_literal = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.block.statements[0].kind.binding_declaration.value;
                 const array_type_id = result.type_id_by_node_id.get(array_literal.id).?;
                 try expect(result.type_store.getType(array_type_id).array).toMatch(.{
-                    .element_type_id = result.type_store.integer_type_id,
+                    .element_type_id = result.type_store.getIntegerTypeId(.i64),
                     .length = 2,
                 });
             }
 
             test "rejects a function with a path that returns no value" {
                 const source =
-                    \\item pick(first: boolean): int = {
+                    \\item pick(first: boolean): i64 = {
                     \\    if first { return 1; }
                     \\};
                 ;
@@ -2687,7 +2687,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects a function when a leave exits a loop whose body returns" {
                 const source =
-                    \\item pick(stop: boolean): int = {
+                    \\item pick(stop: boolean): i64 = {
                     \\    loop {
                     \\        if stop { leave; }
                     \\        return 1;
@@ -2722,6 +2722,211 @@ pub const NodeTypeAnalyzer = struct {
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
                     .{ .message = "function declared to return never can reach its end", .span = .{ .line = 1, .column = 6 } },
                 });
+            }
+        };
+
+        pub const integer_types = struct {
+            test "gives a literal the expected type" {
+                const source =
+                    \\item f(): u8 = 200;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(node.id).?)).toMatch(.{ .integer = .u8 });
+            }
+
+            test "gives both literals of a sum the expected type" {
+                const source =
+                    \\item f(): u16 = 200 + 100;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.binary_expression.left;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(node.id).?)).toMatch(.{ .integer = .u16 });
+            }
+
+            test "gives a literal on the left side the type of the right side" {
+                const source =
+                    \\item f(count: u8): boolean = 1 < count;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression.kind.binary_expression.left;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(node.id).?)).toMatch(.{ .integer = .u8 });
+            }
+
+            test "gives a negated literal the expected type" {
+                const source =
+                    \\item f(): i8 = -128;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+                const node = fixture.resolved_program.program.modules[0].items[0].kind.item_definition.definition.function.body_expression;
+
+                const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(node.id).?)).toMatch(.{ .integer = .i8 });
+            }
+
+            test "accepts the smallest and the largest value of every integer type" {
+                const source =
+                    \\item main(): unit = {
+                    \\    val i8_values: [2]i8 = [-128, 127];
+                    \\    val i16_values: [2]i16 = [-32768, 32767];
+                    \\    val i32_values: [2]i32 = [-2147483648, 2147483647];
+                    \\    val i64_values: [2]i64 = [-9223372036854775808, 9223372036854775807];
+                    \\    val u8_values: [2]u8 = [0, 255];
+                    \\    val u16_values: [2]u16 = [0, 65535];
+                    \\    val u32_values: [2]u32 = [0, 4294967295];
+                    \\    val u64_values: [2]u64 = [0, 18446744073709551615];
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                _ = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(fixture.diagnostic_store.items().len).toMatch(0);
+            }
+
+            test "rejects a literal that is too large for the expected type" {
+                const source =
+                    \\item f(): u8 = 256;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "integer literal 256 does not fit u8, the range is 0 to 255", .span = .{ .line = 1, .column = 16 } },
+                });
+            }
+
+            test "rejects a negated literal for a type without a sign" {
+                const source =
+                    \\item f(): u32 = -1;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "integer literal -1 does not fit u32, the range is 0 to 4294967295" },
+                });
+            }
+
+            test "rejects a large literal without an expected type" {
+                const source =
+                    \\item main(): unit = { val count = 9223372036854775808; };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "integer literal 9223372036854775808 does not fit i64, the range is -9223372036854775808 to 9223372036854775807" },
+                });
+            }
+
+            test "rejects a pattern that does not fit the subject" {
+                const source =
+                    \\item f(byte: u8): boolean = match byte { 256 => true, else => false };
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "integer literal 256 does not fit u8, the range is 0 to 255" },
+                });
+            }
+
+            test "rejects operands of two integer types" {
+                const source =
+                    \\item f(byte: u8, count: i64): i64 = count + byte;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "binary operator '+' expects right operand of type i64, found u8" },
+                });
+            }
+
+            test "rejects a value of a smaller integer type" {
+                const source =
+                    \\item f(byte: u8): i64 = byte;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "function declared to return i64 cannot fall through with a value of type u8" },
+                });
+            }
+
+            test "rejects the negation of a type without a sign" {
+                const source =
+                    \\item f(byte: u8): u8 = -byte;
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "unary operator '-' is not supported for operand type u8" },
+                });
+            }
+
+            test "accepts an index of any integer type" {
+                const source =
+                    \\item f(values: [3]i64, byte: u8, small: i16): i64 = values[byte] + values[small];
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                _ = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program);
+
+                try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
         };
 

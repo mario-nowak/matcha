@@ -28,8 +28,9 @@ The current compiler supports:
 
 - a `main` item as the start of the program
 - `val` and `var`
-- `int`, `boolean`, and `unit`
-- fixed arrays such as `[4]int`, with indexing and `length`
+- the integer types `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64`, where an overflow stops the program
+- `boolean`, `unit`, and `never`
+- fixed arrays such as `[4]i64`, with indexing and `length`
 - structures with fields, methods, and type functions
 - tagged unions with payloads, methods, and type functions
 - structures, unions, and arrays as plain values: an assignment copies them, and `==` compares their contents

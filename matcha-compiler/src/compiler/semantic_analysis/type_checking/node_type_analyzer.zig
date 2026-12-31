@@ -265,12 +265,15 @@ pub const NodeTypeAnalyzer = struct {
             .call_expression => |call_expression| try self.checkCallExpressionNode(node.id, &call_expression, parent_node_expectation, environment),
             .member_expression => |member_expression| try self.checkMemberExpressionNode(node.id, &member_expression, parent_node_expectation, environment),
             .implicit_member_expression => |implicit_member_expression| try self.checkImplicitMemberExpressionNode(node.id, &implicit_member_expression, parent_node_expectation),
-            .binary_expression => |binary_expression| try self.checkBinaryExpressionNode(node.id, &binary_expression, environment),
-            .unary_expression => |unary_expression| try self.checkUnaryExpressionNode(node.id, &unary_expression, environment),
+            .binary_expression => |binary_expression| try self.checkBinaryExpressionNode(node.id, &binary_expression, parent_node_expectation, environment),
+            .unary_expression => |unary_expression| if (node.getIntegerLiteralValue()) |value|
+                try self.checkIntegerLiteralNode(node, value, parent_node_expectation)
+            else
+                try self.checkUnaryExpressionNode(node.id, &unary_expression, parent_node_expectation, environment),
             .qualified_structure_literal => |qualified_structure_literal| try self.checkQualifiedStructureLiteralNode(node.id, &qualified_structure_literal, environment),
             .structure_literal => |structure_literal| try self.checkStructureLiteralNode(node.id, &structure_literal, parent_node_expectation, environment),
             .block => |block| try self.checkBlockNode(node.id, &block, parent_node_expectation, environment),
-            .integer_literal => try self.checkIntegerLiteralNode(node.id),
+            .integer_literal => try self.checkIntegerLiteralNode(node, node.getIntegerLiteralValue().?, parent_node_expectation),
             .boolean_literal => try self.checkBooleanLiteralNode(node.id),
             .string_literal => |token| {
                 try self.diagnostic_store.emitErrorFromToken(token, "string literals are not supported yet");
@@ -1028,7 +1031,7 @@ pub const NodeTypeAnalyzer = struct {
             .array => {
                 if (std.mem.eql(u8, member_name, "length")) {
                     try self.recordMemberAccess(node_id, .{ .array_instance_field_access = .length });
-                    return self.recordNodeType(node_id, self.type_store.integer_type_id);
+                    return self.recordNodeType(node_id, self.type_store.getIntegerTypeId(.i64));
                 }
 
                 try self.diagnostic_store.emitFormattedErrorFromToken(
@@ -1118,15 +1121,30 @@ pub const NodeTypeAnalyzer = struct {
         self: *@This(),
         node_id: ast.NodeId,
         binary_expression: *const ast.BinaryExpression,
+        parent_node_expectation: ParentNodeExpectation,
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
-        const left_expression_type = try self.checkNode(binary_expression.left, .as_expression, environment);
+        const operand_expectation: ParentNodeExpectation = .asExpressionWithType(
+            if (binary_expression.operator.isArithmetic()) parent_node_expectation.type_id else null,
+        );
+        // In `1 + count`, the literal has to take the type of `count`.
+        const is_typed_by_right_operand = consistsOfIntegerLiterals(binary_expression.left) and !consistsOfIntegerLiterals(binary_expression.right);
+        const right_type_before_left: ?typing.TypeId = if (is_typed_by_right_operand)
+            try self.checkNode(binary_expression.right, operand_expectation, environment)
+        else
+            null;
+        const left_expression_type = try self.checkNode(
+            binary_expression.left,
+            if (right_type_before_left) |right_type| .asExpressionWithType(right_type) else operand_expectation,
+            environment,
+        );
         const operator_signature = try self.findBinaryOperatorSignature(
             binary_expression.operator_token,
             binary_expression.operator,
             left_expression_type,
         );
-        const right_expression_type = try self.checkNode(binary_expression.right, .asExpressionWithType(operator_signature.argument_type_id), environment);
+        const right_expression_type = right_type_before_left orelse
+            try self.checkNode(binary_expression.right, .asExpressionWithType(operator_signature.argument_type_id), environment);
         const result_type_id = try self.checkBinaryOperatorApplication(
             binary_expression.operator_token,
             binary_expression.operator,
@@ -1185,9 +1203,10 @@ pub const NodeTypeAnalyzer = struct {
         self: *@This(),
         node_id: ast.NodeId,
         unary_expression: *const ast.UnaryExpression,
+        parent_node_expectation: ParentNodeExpectation,
         environment: TypeCheckEnvironment,
     ) CompileError!typing.TypeId {
-        const operand_type = try self.checkNode(unary_expression.operand, .as_expression, environment);
+        const operand_type = try self.checkNode(unary_expression.operand, .asExpressionWithType(parent_node_expectation.type_id), environment);
         if (typing.getUnaryOperatorRules(&self.type_store, operand_type)) |rules_for_operand_type| {
             if (rules_for_operand_type.get(unary_expression.operator)) |operator_rule| {
                 return self.recordNodeType(node_id, operator_rule.return_type_id);
@@ -1238,9 +1257,33 @@ pub const NodeTypeAnalyzer = struct {
 
     fn checkIntegerLiteralNode(
         self: *@This(),
-        node_id: ast.NodeId,
+        node: *const ast.Node,
+        value: i128,
+        parent_node_expectation: ParentNodeExpectation,
     ) CompileError!typing.TypeId {
-        return self.recordNodeType(node_id, self.type_store.integer_type_id);
+        const integer_type = self.getExpectedIntegerType(parent_node_expectation) orelse .i64;
+        try self.requireIntegerFitsType(node.primaryToken(), value, integer_type);
+        return self.recordNodeType(node.id, self.type_store.getIntegerTypeId(integer_type));
+    }
+
+    fn getExpectedIntegerType(self: *const @This(), parent_node_expectation: ParentNodeExpectation) ?symbols.IntegerType {
+        const expected_type_id = parent_node_expectation.type_id orelse return null;
+        return switch (self.type_store.getType(expected_type_id)) {
+            .integer => |integer_type| integer_type,
+            else => null,
+        };
+    }
+
+    fn requireIntegerFitsType(self: *@This(), token: lexing.Token, value: i128, integer_type: symbols.IntegerType) CompileError!void {
+        if (integer_type.canHold(value)) return;
+
+        try self.diagnostic_store.emitFormattedErrorFromToken(
+            self.arena,
+            token,
+            "integer literal {d} does not fit {s}, the range is {d} to {d}",
+            .{ value, @tagName(integer_type), integer_type.getMinimum(), integer_type.getMaximum() },
+        );
+        return error.DiagnosticsEmitted;
     }
 
     fn checkBooleanLiteralNode(
@@ -1438,8 +1481,12 @@ pub const NodeTypeAnalyzer = struct {
         };
 
         const index_type_id = try self.checkNode(index_expression.index, .as_expression, environment);
-        if (!self.fitsType(index_type_id, self.type_store.integer_type_id)) {
-            try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, index_expression.index.primaryToken(), "array index must be int, found {s}", .{try self.getTypeName(index_type_id)});
+        const is_integer_or_never = switch (self.type_store.getType(index_type_id)) {
+            .integer, .never => true,
+            else => false,
+        };
+        if (!is_integer_or_never) {
+            try self.diagnostic_store.emitFormattedErrorFromToken(self.arena, index_expression.index.primaryToken(), "array index must be an integer, found {s}", .{try self.getTypeName(index_type_id)});
             return error.DiagnosticsEmitted;
         }
 
@@ -1526,7 +1573,7 @@ pub const NodeTypeAnalyzer = struct {
             .builtin => |builtin| switch (builtin) {
                 .unit => self.type_store.unit_type_id,
                 .boolean => self.type_store.boolean_type_id,
-                .integer => self.type_store.integer_type_id,
+                .integer => |integer_type| self.type_store.getIntegerTypeId(integer_type),
                 .never => self.type_store.never_type_id,
             },
             .symbol => |symbol_id| self.type_id_by_symbol_id.get(symbol_id) orelse unreachable,
@@ -1668,11 +1715,12 @@ pub const NodeTypeAnalyzer = struct {
                 }
             },
             .integer_open => {
-                var integer_patterns = std.AutoHashMap(i64, void).init(self.arena);
+                var integer_patterns = std.AutoHashMap(i128, void).init(self.arena);
                 for (match_expression.arms) |arm| {
                     switch (arm.pattern.kind) {
                         .integer_literal => |integer_literal| {
                             const value = integer_literal.value();
+                            try self.requireIntegerFitsType(arm.pattern.primaryToken(), value, subject_type.integer);
                             if (integer_patterns.contains(value)) {
                                 try self.diagnostic_store.emitFormattedErrorFromToken(
                                     self.arena,
@@ -1897,5 +1945,16 @@ fn getBranchExpectation(parent_node_expectation: ParentNodeExpectation, first_br
     return switch (forwarded_expectation.node_role) {
         .statement => forwarded_expectation,
         .expression => .asExpressionWithType(forwarded_expectation.type_id orelse first_branch_type_id),
+    };
+}
+
+fn consistsOfIntegerLiterals(node: *const ast.Node) bool {
+    return switch (node.kind) {
+        .integer_literal => true,
+        .unary_expression => |unary_expression| consistsOfIntegerLiterals(unary_expression.operand),
+        .binary_expression => |binary_expression| binary_expression.operator.isArithmetic() and
+            consistsOfIntegerLiterals(binary_expression.left) and
+            consistsOfIntegerLiterals(binary_expression.right),
+        else => false,
     };
 }

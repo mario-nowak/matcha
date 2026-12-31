@@ -15,6 +15,7 @@ pub const FunctionImplementationKind = @import("symbol.zig").FunctionImplementat
 pub const BindingMutability = @import("symbol.zig").BindingMutability;
 pub const SymbolTable = @import("symbol_table.zig").SymbolTable;
 pub const ResolvedTypeReference = @import("symbol.zig").ResolvedTypeReference;
+pub const IntegerType = @import("integer_type.zig").IntegerType;
 pub const BuiltinType = @import("symbol.zig").BuiltinType;
 pub const SymbolIdByNodeId = @import("resolved_program.zig").SymbolIdByNodeId;
 pub const ResolvedProgram = @import("resolved_program.zig").ResolvedProgram;

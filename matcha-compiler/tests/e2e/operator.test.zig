@@ -1,6 +1,6 @@
 const e2e = @import("helpers.zig");
 
-test "unary not on int reports a semantic diagnostic" {
+test "unary not on i64 reports a semantic diagnostic" {
     const source =
         \\item main(): unit = {
         \\    val bad = not 1;
@@ -10,7 +10,7 @@ test "unary not on int reports a semantic diagnostic" {
     var result = try e2e.runSource("unary_not_on_int.mt", source);
     defer result.deinit();
 
-    try e2e.expectCompileDiagnostic(&result, "unary operator 'not' is not supported for operand type int");
+    try e2e.expectCompileDiagnostic(&result, "unary operator 'not' is not supported for operand type i64");
 }
 
 test "invalid compound assignment reports a semantic diagnostic" {
@@ -65,7 +65,7 @@ test "unit comparison evaluates both operands" {
 test "compares a structure with an anonymous structure literal" {
     const source =
         \\item { printInt } = import "builtin";
-        \\item Point = structure { x: int; };
+        \\item Point = structure { x: i64; };
         \\item main(): unit = {
         \\    val point = Point { x = 1 };
         \\    printInt(match {
@@ -197,7 +197,7 @@ pub const Matcha = struct {
                 var result = try e2e.runSource("division_overflow.mt", source);
                 defer result.deinit();
 
-                try e2e.expectRuntimeError(&result, "runtime error: integer overflow in division\n  --> ");
+                try e2e.expectRuntimeError(&result, "runtime error: integer overflow\n  --> ");
                 try e2e.expectContains(result.stderr, "/division_overflow.mt:5:23\n");
             }
         };

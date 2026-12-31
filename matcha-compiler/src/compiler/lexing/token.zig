@@ -51,7 +51,7 @@ pub const TokenKind = union(enum) {
     dot,
     //
     identifier: []const u8,
-    int_literal: i64,
+    int_literal: u64,
     real_literal: f64,
     boolean_literal: bool,
     string_literal: []const u8,

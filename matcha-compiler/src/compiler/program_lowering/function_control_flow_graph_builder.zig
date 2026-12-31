@@ -178,7 +178,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
     }
 
     fn buildForIn(self: *@This(), node: *const ast.Node, for_in: *const ast.ForIn) AllocationError!void {
-        const integer_type_id = self.analyzed_program.type_store.integer_type_id;
+        const index_type_id = self.analyzed_program.type_store.getIntegerTypeId(.i64);
         const boolean_type_id = self.analyzed_program.type_store.boolean_type_id;
         const array_type_id = self.getNodeTypeId(for_in.iterable);
         const array_type = self.analyzed_program.type_store.getType(array_type_id).array;
@@ -190,15 +190,15 @@ pub const FunctionControlFlowGraphBuilder = struct {
 
         // The loop runs over its own copy, so a write to the array in the body does not change the items.
         const array_local_id = try self.getOperandLocalId(try self.buildExpression(for_in.iterable), array_type_id);
-        const index_local_id = try self.addLocal(.{ .temporary = integer_type_id });
-        try self.store(node, .{ .local_id = index_local_id }, .{ .constant = .{ .integer = 0 } });
+        const index_local_id = try self.addLocal(.{ .temporary = index_type_id });
+        try self.store(node, .{ .local_id = index_local_id }, createI64Constant(0));
         self.terminateBlock(.{ .jump = condition_block });
 
         try self.startBlock(condition_block);
         const has_item = try self.evaluateIntoTemporary(node, boolean_type_id, .{ .binary = .{
             .operation = .less_than,
             .left = .{ .local = index_local_id },
-            .right = .{ .constant = .{ .integer = @intCast(array_type.length) } },
+            .right = createI64Constant(array_type.length),
         } });
         self.terminateBlock(.{ .branch = .{ .condition = has_item, .then_block = body_block, .else_block = leave_block } });
 
@@ -212,10 +212,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
         self.terminateBlock(.{ .jump = continue_block });
 
         try self.startBlock(continue_block);
-        const next_index = try self.evaluateIntoTemporary(node, integer_type_id, .{ .binary = .{
+        const next_index = try self.evaluateIntoTemporary(node, index_type_id, .{ .binary = .{
             .operation = .add,
             .left = .{ .local = index_local_id },
-            .right = .{ .constant = .{ .integer = 1 } },
+            .right = createI64Constant(1),
         } });
         try self.store(node, .{ .local_id = index_local_id }, next_index);
         self.terminateBlock(.{ .jump = condition_block });
@@ -241,7 +241,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         const type_id = self.getNodeTypeId(node);
 
         switch (node.kind) {
-            .integer_literal => |token| return .{ .constant = .{ .integer = token.kind.int_literal } },
+            .integer_literal => return self.createIntegerConstant(node.getIntegerLiteralValue().?, type_id),
             .boolean_literal => |token| return .{ .constant = .{ .boolean = token.kind.boolean_literal } },
             .unit_literal => return .{ .constant = .unit },
             .identifier, .index_expression => {
@@ -272,6 +272,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 },
             },
             .unary_expression => |unary_expression| {
+                if (node.getIntegerLiteralValue()) |value| return self.createIntegerConstant(value, type_id);
                 const operand = try self.buildExpression(unary_expression.operand);
                 return self.evaluateIntoTemporary(node, type_id, .{ .unary = .{ .operator = unary_expression.operator, .operand = operand } });
             },
@@ -320,7 +321,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
                     // The base can be a call with side effects.
                     _ = try self.buildPlace(base);
                     const array_type = self.analyzed_program.type_store.getType(self.getNodeTypeId(base)).array;
-                    return .{ .constant = .{ .integer = @intCast(array_type.length) } };
+                    return createI64Constant(array_type.length);
                 },
             },
             .instance_method_access,
@@ -433,7 +434,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
 
         const is_union = self.analyzed_program.type_store.getType(subject_type_id) == .@"union";
         const subject_or_case_index: Operand = if (is_union)
-            try self.evaluateIntoTemporary(node, self.analyzed_program.type_store.integer_type_id, .{
+            try self.evaluateIntoTemporary(node, self.analyzed_program.type_store.getIntegerTypeId(.i64), .{
                 .active_union_case_index_of = .{ .local_id = try self.getOperandLocalId(subject, subject_type_id) },
             })
         else
@@ -453,7 +454,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
             const is_match = try self.evaluateIntoTemporary(node, self.analyzed_program.type_store.boolean_type_id, .{ .binary = .{
                 .operation = .equal,
                 .left = subject_or_case_index,
-                .right = .{ .constant = self.getPatternConstant(&arm.pattern) },
+                .right = self.getPatternConstant(&arm.pattern, subject_type_id),
             } });
             self.terminateBlock(.{ .branch = .{ .condition = is_match, .then_block = arm_block, .else_block = next_block } });
 
@@ -533,13 +534,20 @@ pub const FunctionControlFlowGraphBuilder = struct {
         try self.declareBinding(node, symbol_id, payload);
     }
 
-    fn getPatternConstant(self: *const @This(), pattern: *const ast.Pattern) lowered_program_module.Constant {
+    fn getPatternConstant(self: *const @This(), pattern: *const ast.Pattern, subject_type_id: typing.TypeId) Operand {
         return switch (pattern.kind) {
-            .integer_literal => |integer_literal| .{ .integer = integer_literal.value() },
-            .boolean_literal => |token| .{ .boolean = token.kind.boolean_literal },
-            .case => .{ .integer = self.analyzed_program.union_case_index_by_pattern_id.get(pattern.id).? },
+            .integer_literal => |integer_literal| self.createIntegerConstant(integer_literal.value(), subject_type_id),
+            .boolean_literal => |token| .{ .constant = .{ .boolean = token.kind.boolean_literal } },
+            .case => createI64Constant(self.analyzed_program.union_case_index_by_pattern_id.get(pattern.id).?),
             .string_literal => unreachable,
         };
+    }
+
+    fn createIntegerConstant(self: *const @This(), value: i128, type_id: typing.TypeId) Operand {
+        return .{ .constant = .{ .integer = .{
+            .value = value,
+            .integer_type = self.analyzed_program.type_store.getType(type_id).integer,
+        } } };
     }
 
     fn addBranchResultUnlessEmpty(self: *@This(), node: *const ast.Node) AllocationError!?LocalId {
@@ -715,4 +723,8 @@ fn getBinaryOperation(operator: ast.BinaryOperator) lowered_program_module.Binar
         .greater_than_or_equal => .greater_than_or_equal,
         .@"and", .@"or" => unreachable,
     };
+}
+
+fn createI64Constant(value: u64) Operand {
+    return .{ .constant = .{ .integer = .{ .value = value, .integer_type = .i64 } } };
 }
