@@ -1,11 +1,9 @@
 const std = @import("std");
 const ast = @import("ast");
-const diagnostics = @import("diagnostics");
-const lexing = @import("lexing");
 const semantic_analysis = @import("semantic_analysis");
 const symbols = @import("symbols");
 const typing = @import("typing");
-const CompileError = diagnostics.CompileError;
+const AllocationError = std.mem.Allocator.Error;
 
 const lowered_program_module = @import("lowered_program.zig");
 const Block = lowered_program_module.Block;
@@ -38,7 +36,6 @@ const Callee = struct {
 // So no method in between has to ask whether the current code can run.
 pub const FunctionControlFlowGraphBuilder = struct {
     arena: std.mem.Allocator,
-    diagnostic_store: *diagnostics.DiagnosticStore,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
     locals: std.ArrayList(Local),
     local_id_by_symbol_id: std.AutoHashMap(symbols.SymbolId, LocalId),
@@ -46,10 +43,9 @@ pub const FunctionControlFlowGraphBuilder = struct {
     block_ids_in_source_order: std.ArrayList(BlockId),
     loop_context: ?LoopContext,
 
-    pub fn init(arena: std.mem.Allocator, diagnostic_store: *diagnostics.DiagnosticStore) @This() {
+    pub fn init(arena: std.mem.Allocator) @This() {
         return .{
             .arena = arena,
-            .diagnostic_store = diagnostic_store,
             .analyzed_program = undefined,
             .locals = .empty,
             .local_id_by_symbol_id = std.AutoHashMap(symbols.SymbolId, LocalId).init(arena),
@@ -63,7 +59,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         self: *@This(),
         analyzed_program: *const semantic_analysis.AnalyzedProgram,
         statements: []const ast.Node,
-    ) CompileError!FunctionControlFlowGraph {
+    ) AllocationError!FunctionControlFlowGraph {
         self.resetState(analyzed_program);
         try self.startBlock(try self.reserveBlock());
         for (statements) |*statement| {
@@ -79,11 +75,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
         analyzed_program: *const semantic_analysis.AnalyzedProgram,
         function_symbol_id: symbols.SymbolId,
         function_definition: *const ast.FunctionDefinition,
-    ) CompileError!FunctionControlFlowGraph {
+    ) AllocationError!FunctionControlFlowGraph {
         self.resetState(analyzed_program);
         const function_information = self.analyzed_program.resolved_program.symbol_table.getSymbol(function_symbol_id).kind.function;
-        for (function_information.parameter_symbol_ids, function_definition.parameters) |parameter_symbol_id, *parameter| {
-            try self.rejectString(self.analyzed_program.type_id_by_symbol_id.get(parameter_symbol_id).?, parameter.name);
+        for (function_information.parameter_symbol_ids) |parameter_symbol_id| {
             const local_id = try self.addLocal(.{ .parameter = parameter_symbol_id });
             try self.local_id_by_symbol_id.put(parameter_symbol_id, local_id);
         }
@@ -104,7 +99,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         self.loop_context = null;
     }
 
-    fn buildStatement(self: *@This(), node: *const ast.Node) CompileError!void {
+    fn buildStatement(self: *@This(), node: *const ast.Node) AllocationError!void {
         switch (node.kind) {
             .binding_declaration => |binding_declaration| {
                 const value = try self.buildExpression(binding_declaration.value);
@@ -148,7 +143,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         }
     }
 
-    fn buildAssignment(self: *@This(), node: *const ast.Node, assignment_statement: *const ast.AssignmentStatement) CompileError!void {
+    fn buildAssignment(self: *@This(), node: *const ast.Node, assignment_statement: *const ast.AssignmentStatement) AllocationError!void {
         const place = try self.buildPlace(assignment_statement.target);
         const value = try self.buildExpression(assignment_statement.value);
         const stored_value = switch (assignment_statement.operator) {
@@ -171,7 +166,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         optional_condition: ?*const ast.Node,
         optional_update: ?*const ast.Node,
         body_block_node: *const ast.Node,
-    ) CompileError!void {
+    ) AllocationError!void {
         const first_block = try self.reserveBlock();
         const continue_block = if (optional_update == null) first_block else try self.reserveBlock();
         const leave_block = try self.reserveBlock();
@@ -197,7 +192,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         try self.startBlock(leave_block);
     }
 
-    fn buildForIn(self: *@This(), node: *const ast.Node, for_in: *const ast.ForIn) CompileError!void {
+    fn buildForIn(self: *@This(), node: *const ast.Node, for_in: *const ast.ForIn) AllocationError!void {
         const integer_type_id = self.analyzed_program.type_store.integer_type_id;
         const boolean_type_id = self.analyzed_program.type_store.boolean_type_id;
         const array_type_id = self.getNodeTypeId(for_in.iterable);
@@ -243,7 +238,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         try self.startBlock(leave_block);
     }
 
-    fn buildLoopBody(self: *@This(), body_block_node: *const ast.Node, loop_context: LoopContext) CompileError!void {
+    fn buildLoopBody(self: *@This(), body_block_node: *const ast.Node, loop_context: LoopContext) AllocationError!void {
         const outer_loop_context = self.loop_context;
         self.loop_context = loop_context;
         defer self.loop_context = outer_loop_context;
@@ -251,15 +246,14 @@ pub const FunctionControlFlowGraphBuilder = struct {
         _ = try self.buildExpression(body_block_node);
     }
 
-    fn declareBinding(self: *@This(), node: *const ast.Node, symbol_id: symbols.SymbolId, value: Operand) CompileError!void {
+    fn declareBinding(self: *@This(), node: *const ast.Node, symbol_id: symbols.SymbolId, value: Operand) AllocationError!void {
         const local_id = try self.addLocal(.{ .binding = symbol_id });
         try self.local_id_by_symbol_id.put(symbol_id, local_id);
         try self.store(node, .{ .local_id = local_id }, value);
     }
 
-    fn buildExpression(self: *@This(), node: *const ast.Node) CompileError!Operand {
+    fn buildExpression(self: *@This(), node: *const ast.Node) AllocationError!Operand {
         const type_id = self.getNodeTypeId(node);
-        try self.rejectString(type_id, node.primaryToken());
 
         switch (node.kind) {
             .integer_literal => |token| return .{ .constant = .{ .integer = token.kind.int_literal } },
@@ -324,7 +318,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         }
     }
 
-    fn buildMember(self: *@This(), node: *const ast.Node) CompileError!Operand {
+    fn buildMember(self: *@This(), node: *const ast.Node) AllocationError!Operand {
         const type_id = self.getNodeTypeId(node);
         switch (self.analyzed_program.member_access_by_node_id.get(node.id).?) {
             .structure_instance_field_access => {
@@ -344,17 +338,13 @@ pub const FunctionControlFlowGraphBuilder = struct {
                     return .{ .constant = .{ .integer = @intCast(array_type.length) } };
                 },
             },
-            .string_instance_field_access => return self.rejectStringAt(node.primaryToken()),
             .instance_method_access,
             .type_function_access,
-            .array_instance_method_access,
-            .integer_instance_method_access,
-            .string_instance_method_access,
             => unreachable,
         }
     }
 
-    fn buildCall(self: *@This(), node: *const ast.Node, call_expression: *const ast.CallExpression) CompileError!Operand {
+    fn buildCall(self: *@This(), node: *const ast.Node, call_expression: *const ast.CallExpression) AllocationError!Operand {
         const type_id = self.getNodeTypeId(node);
         switch (self.analyzed_program.type_store.getType(self.getNodeTypeId(call_expression.callee))) {
             .union_constructor => |union_constructor| {
@@ -382,7 +372,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         }
     }
 
-    fn resolveCallee(self: *@This(), callee_node: *const ast.Node) CompileError!Callee {
+    fn resolveCallee(self: *@This(), callee_node: *const ast.Node) AllocationError!Callee {
         switch (callee_node.kind) {
             .identifier => return .{ .function_symbol_id = self.getSymbolId(callee_node.id), .receiver = null },
             .member_expression, .implicit_member_expression => {},
@@ -395,12 +385,11 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 .receiver = callee_node.kind.member_expression.base,
             },
             .type_function_access => |function| .{ .function_symbol_id = function.function_symbol_id, .receiver = null },
-            .integer_instance_method_access, .string_instance_method_access => self.rejectStringAt(callee_node.primaryToken()),
             else => unreachable,
         };
     }
 
-    fn buildStructure(self: *@This(), node: *const ast.Node, field_initializers: []const ast.StructureFieldInitializer) CompileError!Operand {
+    fn buildStructure(self: *@This(), node: *const ast.Node, field_initializers: []const ast.StructureFieldInitializer) AllocationError!Operand {
         const type_id = self.getNodeTypeId(node);
         const structure_type = self.analyzed_program.type_store.getType(type_id).structure;
         const field_value_by_field_index = try self.arena.alloc(Operand, structure_type.fields.len);
@@ -412,7 +401,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         return self.evaluateIntoTemporary(node, type_id, .{ .structure = .{ .field_value_by_field_index = field_value_by_field_index } });
     }
 
-    fn buildShortCircuit(self: *@This(), node: *const ast.Node, binary_expression: *const ast.BinaryExpression) CompileError!Operand {
+    fn buildShortCircuit(self: *@This(), node: *const ast.Node, binary_expression: *const ast.BinaryExpression) AllocationError!Operand {
         const result_local_id = try self.addLocal(.{ .temporary = self.analyzed_program.type_store.boolean_type_id });
         const right_block = try self.reserveBlock();
         const end_block = try self.reserveBlock();
@@ -434,7 +423,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         return .{ .local = result_local_id };
     }
 
-    fn buildIfExpression(self: *@This(), node: *const ast.Node, if_expression: *const ast.IfExpression) CompileError!Operand {
+    fn buildIfExpression(self: *@This(), node: *const ast.Node, if_expression: *const ast.IfExpression) AllocationError!Operand {
         const then_block = try self.reserveBlock();
         const else_block = try self.reserveBlock();
         const end_block = try self.reserveBlock();
@@ -451,7 +440,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         return getBranchResult(result_local_id);
     }
 
-    fn buildMatch(self: *@This(), node: *const ast.Node, match_expression: *const ast.MatchExpression) CompileError!Operand {
+    fn buildMatch(self: *@This(), node: *const ast.Node, match_expression: *const ast.MatchExpression) AllocationError!Operand {
         const subject_type_id = self.getNodeTypeId(match_expression.subject);
         const subject = try self.buildExpression(match_expression.subject);
         const result_local_id = try self.addBranchResultUnlessUnit(node);
@@ -501,7 +490,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         self: *@This(),
         node: *const ast.Node,
         match_expression: *const ast.SubjectlessMatchExpression,
-    ) CompileError!Operand {
+    ) AllocationError!Operand {
         const result_local_id = try self.addBranchResultUnlessUnit(node);
         const end_block = try self.reserveBlock();
 
@@ -527,7 +516,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         arm_body: *const ast.Node,
         result_local_id: ?LocalId,
         end_block: BlockId,
-    ) CompileError!void {
+    ) AllocationError!void {
         const value = try self.buildExpression(arm_body);
         if (result_local_id) |local_id| {
             try self.store(node, .{ .local_id = local_id }, value);
@@ -541,7 +530,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         pattern: *const ast.Pattern,
         subject: Operand,
         subject_type_id: typing.TypeId,
-    ) CompileError!void {
+    ) AllocationError!void {
         const case_pattern = switch (pattern.kind) {
             .case => |case_pattern| case_pattern,
             else => return,
@@ -549,7 +538,6 @@ pub const FunctionControlFlowGraphBuilder = struct {
         const payload_binding = case_pattern.binding orelse return;
         const symbol_id = self.getSymbolId(payload_binding.id);
         const payload_type_id = self.analyzed_program.type_id_by_symbol_id.get(symbol_id).?;
-        try self.rejectString(payload_type_id, payload_binding.name_token);
 
         const payload = try self.evaluateIntoTemporary(node, payload_type_id, .{ .copy = .{
             .local_id = try self.getOperandLocalId(subject, subject_type_id),
@@ -569,7 +557,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         };
     }
 
-    fn addBranchResultUnlessUnit(self: *@This(), node: *const ast.Node) CompileError!?LocalId {
+    fn addBranchResultUnlessUnit(self: *@This(), node: *const ast.Node) AllocationError!?LocalId {
         const type_id = self.getNodeTypeId(node);
         if (type_id == self.analyzed_program.type_store.unit_type_id) return null;
         return try self.addLocal(.{ .temporary = type_id });
@@ -579,7 +567,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         return if (result_local_id) |local_id| .{ .local = local_id } else .{ .constant = .unit };
     }
 
-    fn buildPlace(self: *@This(), node: *const ast.Node) CompileError!Place {
+    fn buildPlace(self: *@This(), node: *const ast.Node) AllocationError!Place {
         switch (node.kind) {
             .identifier => return .{ .local_id = self.local_id_by_symbol_id.get(self.getSymbolId(node.id)).? },
             .member_expression => |member_expression| switch (self.analyzed_program.member_access_by_node_id.get(node.id).?) {
@@ -602,14 +590,14 @@ pub const FunctionControlFlowGraphBuilder = struct {
         return .{ .local_id = try self.getOperandLocalId(try self.buildExpression(node), self.getNodeTypeId(node)) };
     }
 
-    fn projectPlace(self: *@This(), base: Place, projection: Projection) CompileError!Place {
+    fn projectPlace(self: *@This(), base: Place, projection: Projection) AllocationError!Place {
         return .{
             .local_id = base.local_id,
             .projections = try std.mem.concat(self.arena, Projection, &.{ base.projections, &.{projection} }),
         };
     }
 
-    fn getOperandLocalId(self: *@This(), operand: Operand, type_id: typing.TypeId) CompileError!LocalId {
+    fn getOperandLocalId(self: *@This(), operand: Operand, type_id: typing.TypeId) AllocationError!LocalId {
         return switch (operand) {
             .local => |local_id| local_id,
             // Only code that never finishes gets here, such as `{ return 1; }.x`.
@@ -617,37 +605,37 @@ pub const FunctionControlFlowGraphBuilder = struct {
         };
     }
 
-    fn evaluateIntoTemporary(self: *@This(), node: *const ast.Node, type_id: typing.TypeId, value: Value) CompileError!Operand {
+    fn evaluateIntoTemporary(self: *@This(), node: *const ast.Node, type_id: typing.TypeId, value: Value) AllocationError!Operand {
         const local_id = try self.addLocal(.{ .temporary = type_id });
         try self.appendInstruction(node, .{ .evaluate = .{ .into_temporary = local_id, .value = value } });
         return .{ .local = local_id };
     }
 
-    fn store(self: *@This(), node: *const ast.Node, place: Place, value: Operand) CompileError!void {
+    fn store(self: *@This(), node: *const ast.Node, place: Place, value: Operand) AllocationError!void {
         try self.appendInstruction(node, .{ .store = .{ .place = place, .value = value } });
     }
 
-    fn appendInstruction(self: *@This(), node: *const ast.Node, kind: lowered_program_module.InstructionKind) CompileError!void {
+    fn appendInstruction(self: *@This(), node: *const ast.Node, kind: lowered_program_module.InstructionKind) AllocationError!void {
         try self.getCurrentBlock().instructions.append(self.arena, .{ .source_node = node, .kind = kind });
     }
 
-    fn addLocal(self: *@This(), local: Local) CompileError!LocalId {
+    fn addLocal(self: *@This(), local: Local) AllocationError!LocalId {
         const local_id: LocalId = @fromBackingInt(@intCast(self.locals.items.len));
         try self.locals.append(self.arena, local);
         return local_id;
     }
 
-    fn reserveBlock(self: *@This()) CompileError!BlockId {
+    fn reserveBlock(self: *@This()) AllocationError!BlockId {
         const block_id: BlockId = @fromBackingInt(@intCast(self.blocks.items.len));
         try self.blocks.append(self.arena, .{ .instructions = .empty, .terminator = null });
         return block_id;
     }
 
-    fn startBlock(self: *@This(), block_id: BlockId) CompileError!void {
+    fn startBlock(self: *@This(), block_id: BlockId) AllocationError!void {
         try self.block_ids_in_source_order.append(self.arena, block_id);
     }
 
-    fn startUnreachableBlock(self: *@This()) CompileError!void {
+    fn startUnreachableBlock(self: *@This()) AllocationError!void {
         try self.startBlock(try self.reserveBlock());
     }
 
@@ -661,7 +649,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         return &self.blocks.items[@backingInt(self.block_ids_in_source_order.getLast())];
     }
 
-    fn createReachableGraph(self: *@This()) CompileError!FunctionControlFlowGraph {
+    fn createReachableGraph(self: *@This()) AllocationError!FunctionControlFlowGraph {
         const is_reachable = try self.arena.alloc(bool, self.blocks.items.len);
         @memset(is_reachable, false);
         try self.markReachableBlocks(is_reachable);
@@ -698,7 +686,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         };
     }
 
-    fn markReachableBlocks(self: *@This(), is_reachable: []bool) CompileError!void {
+    fn markReachableBlocks(self: *@This(), is_reachable: []bool) AllocationError!void {
         var pending_block_ids = std.ArrayList(BlockId).empty;
         try pending_block_ids.append(self.arena, self.block_ids_in_source_order.items[0]);
         while (pending_block_ids.pop()) |block_id| {
@@ -718,25 +706,6 @@ pub const FunctionControlFlowGraphBuilder = struct {
 
     fn getSymbolId(self: *const @This(), node_id: ast.NodeId) symbols.SymbolId {
         return self.analyzed_program.resolved_program.symbol_id_by_node_id.get(node_id).?;
-    }
-
-    fn rejectString(self: *@This(), type_id: typing.TypeId, token: lexing.Token) CompileError!void {
-        switch (self.analyzed_program.type_store.getType(type_id)) {
-            .string => return self.rejectStringAt(token),
-            .structure => |structure_type| for (structure_type.fields) |field| {
-                try self.rejectString(field.type_id, token);
-            },
-            .@"union" => |union_type| for (union_type.cases) |case| {
-                try self.rejectString(case.type_id, token);
-            },
-            .array => |array_type| try self.rejectString(array_type.element_type_id, token),
-            .unit, .boolean, .integer, .function, .union_constructor => {},
-        }
-    }
-
-    fn rejectStringAt(self: *@This(), token: lexing.Token) CompileError {
-        try self.diagnostic_store.emitErrorFromToken(token, "strings are not supported with --next yet");
-        return error.DiagnosticsEmitted;
     }
 };
 

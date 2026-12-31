@@ -254,7 +254,7 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a payload case construction when the argument does not match the payload type" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.Some("wrong");
+                        \\val result = Result.Some(true);
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -264,14 +264,14 @@ pub const NodeTypeAnalyzer = struct {
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
-                        .{ .message = "union construction expects int, found string" },
+                        .{ .message = "union construction expects int, found boolean" },
                     });
                 }
 
                 test "rejects a unit case construction when the argument is not unit" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result = Result.None("wrong");
+                        \\val result = Result.None(true);
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -281,7 +281,7 @@ pub const NodeTypeAnalyzer = struct {
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
-                        .{ .message = "union construction expects unit, found string" },
+                        .{ .message = "union construction expects unit, found boolean" },
                     });
                 }
 
@@ -491,7 +491,7 @@ pub const NodeTypeAnalyzer = struct {
                 test "rejects a payload case construction when the argument does not match the payload type" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .Some("wrong");
+                        \\val result: Result = .Some(true);
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -501,14 +501,14 @@ pub const NodeTypeAnalyzer = struct {
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
-                        .{ .message = "union construction expects int, found string" },
+                        .{ .message = "union construction expects int, found boolean" },
                     });
                 }
 
                 test "rejects a unit case construction when the argument is not unit" {
                     const source =
                         \\item Result = union { None, Some: int };
-                        \\val result: Result = .None("wrong");
+                        \\val result: Result = .None(true);
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -518,7 +518,7 @@ pub const NodeTypeAnalyzer = struct {
 
                     try expect(result).toBeError(error.DiagnosticsEmitted);
                     try expect(fixture.diagnostic_store.items()).toMatch(.{
-                        .{ .message = "union construction expects unit, found string" },
+                        .{ .message = "union construction expects unit, found boolean" },
                     });
                 }
 
@@ -900,9 +900,9 @@ pub const NodeTypeAnalyzer = struct {
                         \\item Result = union {
                         \\    None,
                         \\    Some: int,
-                        \\    item fromString(value: string): Result = .Some(value.toInt());
+                        \\    item fromFlag(value: boolean): Result = .Some(if value { 1 } else { 0 });
                         \\};
-                        \\val result = Result.fromString("3");
+                        \\val result = Result.fromFlag(true);
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -922,9 +922,9 @@ pub const NodeTypeAnalyzer = struct {
                         \\item Result = union {
                         \\    None,
                         \\    Some: int,
-                        \\    item fromString(value: string): Result = .Some(value.toInt());
+                        \\    item fromFlag(value: boolean): Result = .Some(if value { 1 } else { 0 });
                         \\};
-                        \\val result: Result = .fromString("3");
+                        \\val result: Result = .fromFlag(true);
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -985,9 +985,9 @@ pub const NodeTypeAnalyzer = struct {
                         \\item Result = union {
                         \\    None,
                         \\    Some: int,
-                        \\    item fromString(value: string): Result = .Some(value.toInt());
+                        \\    item fromFlag(value: boolean): Result = .Some(if value { 1 } else { 0 });
                         \\};
-                        \\val result: Result = .fromString;
+                        \\val result: Result = .fromFlag;
                     ;
                     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                     defer arena.deinit();
@@ -1161,7 +1161,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects array equality when the element types differ" {
                 const source =
-                    \\val same = [1] == ["a"];
+                    \\val same = [1] == [true];
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
@@ -1171,7 +1171,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "binary operator '==' expects right operand of type [1]int, found [1]string" },
+                    .{ .message = "binary operator '==' expects right operand of type [1]int, found [1]boolean" },
                 });
             }
 
@@ -1274,9 +1274,9 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects a duplicate negative integer arm" {
                 const source =
                     \\val name = match 0 {
-                    \\    -1 => "first",
-                    \\    -1 => "second",
-                    \\    else => "other",
+                    \\    -1 => true,
+                    \\    -1 => true,
+                    \\    else => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1294,8 +1294,8 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects a case pattern when the subject is an integer" {
                 const source =
                     \\val name = match 0 {
-                    \\    .Some(value) => "some",
-                    \\    else => "other",
+                    \\    .Some(value) => true,
+                    \\    else => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1313,7 +1313,7 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects a unit subject" {
                 const source =
                     \\val name = match unit {
-                    \\    else => "other",
+                    \\    else => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1324,15 +1324,15 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match subject must be boolean, integer, string, or union, found unit" },
+                    .{ .message = "match subject must be boolean, integer, or union, found unit" },
                 });
             }
 
             test "rejects an integer pattern when the subject is a boolean" {
                 const source =
                     \\val name = match true {
-                    \\    1 => "one",
-                    \\    else => "other",
+                    \\    1 => true,
+                    \\    else => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1347,31 +1347,12 @@ pub const NodeTypeAnalyzer = struct {
                 });
             }
 
-            test "rejects an integer pattern when the subject is a string" {
-                const source =
-                    \\val name = match "pro" {
-                    \\    1 => "one",
-                    \\    else => "other",
-                    \\};
-                ;
-                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-                defer arena.deinit();
-                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
-
-                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
-
-                try expect(result).toBeError(error.DiagnosticsEmitted);
-                try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "string match arms must use string literals" },
-                });
-            }
-
             test "rejects arms that produce different types" {
                 const source =
                     \\val name = match 1 {
-                    \\    1 => "one",
+                    \\    1 => true,
                     \\    2 => 2,
-                    \\    else => "other",
+                    \\    else => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1382,14 +1363,14 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match arms must all produce the same type, expected string, found int" },
+                    .{ .message = "match arms must all produce the same type, expected boolean, found int" },
                 });
             }
 
             test "rejects an else arm that produces a different type than the arms" {
                 const source =
                     \\val name = match 1 {
-                    \\    1 => "one",
+                    \\    1 => true,
                     \\    else => 2,
                     \\};
                 ;
@@ -1401,18 +1382,18 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match else arm must produce the same type as other arms, expected string, found int" },
+                    .{ .message = "match else arm must produce the same type as other arms, expected boolean, found int" },
                 });
             }
 
             test "takes the type of the other arms when an arm returns from the function" {
                 const source =
-                    \\item parse(text: string): int = {
+                    \\item parse(text: boolean): int = {
                     \\    val number = match text {
-                    \\        "" => {
+                    \\        true => {
                     \\            return -1;
                     \\        },
-                    \\        else => text.toInt(),
+                    \\        false => 2,
                     \\    };
                     \\    return number;
                     \\};
@@ -1429,9 +1410,9 @@ pub const NodeTypeAnalyzer = struct {
 
             test "takes the type of the arms when the else arm returns from the function" {
                 const source =
-                    \\item parse(text: string): int = {
+                    \\item parse(text: boolean): int = {
                     \\    val number = match text {
-                    \\        "one" => 1,
+                    \\        true => 1,
                     \\        else => {
                     \\            return -1;
                     \\        },
@@ -1451,15 +1432,15 @@ pub const NodeTypeAnalyzer = struct {
 
             test "rejects arms that produce different types when another arm returns from the function" {
                 const source =
-                    \\item parse(text: string): int = {
-                    \\    val number = match text {
-                    \\        "" => {
+                    \\item parse(number: int): int = {
+                    \\    val result = match number {
+                    \\        0 => {
                     \\            return -1;
                     \\        },
-                    \\        "one" => "1",
+                    \\        1 => true,
                     \\        else => 2,
                     \\    };
-                    \\    return number;
+                    \\    return result;
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1470,14 +1451,14 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match else arm must produce the same type as other arms, expected string, found int" },
+                    .{ .message = "match else arm must produce the same type as other arms, expected boolean, found int" },
                 });
             }
 
             test "rejects a match without an else arm when the patterns do not cover every value" {
                 const source =
                     \\val name = match 1 {
-                    \\    1 => "one",
+                    \\    1 => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1495,7 +1476,7 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects a boolean match with only a false arm" {
                 const source =
                     \\val name = match true {
-                    \\    false => "no",
+                    \\    false => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1513,9 +1494,9 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects an else arm when the arms already cover true and false" {
                 const source =
                     \\val name = match true {
-                    \\    true => "yes",
-                    \\    false => "no",
-                    \\    else => "other",
+                    \\    true => true,
+                    \\    false => true,
+                    \\    else => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1553,7 +1534,7 @@ pub const NodeTypeAnalyzer = struct {
 
             test "takes the type of the other arms when a case arm returns from the function" {
                 const source =
-                    \\item Result = union { Ok: int, Error: string };
+                    \\item Result = union { Ok: int, Error: boolean };
                     \\item unwrap(result: Result): int = {
                     \\    val number = match result {
                     \\        .Error => {
@@ -1846,8 +1827,8 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects an integer condition" {
                 const source =
                     \\val name = match {
-                    \\    1 => "one",
-                    \\    else => "other",
+                    \\    1 => true,
+                    \\    else => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1865,9 +1846,9 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects arms that produce different types" {
                 const source =
                     \\val name = match {
-                    \\    true => "one",
+                    \\    true => true,
                     \\    false => 2,
-                    \\    else => "other",
+                    \\    else => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1878,14 +1859,14 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match arms must all produce the same type, expected string, found int" },
+                    .{ .message = "match arms must all produce the same type, expected boolean, found int" },
                 });
             }
 
             test "rejects an else arm that produces a different type than the arms" {
                 const source =
                     \\val name = match {
-                    \\    true => "one",
+                    \\    true => true,
                     \\    else => 2,
                     \\};
                 ;
@@ -1897,7 +1878,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "match else arm must produce the same type as other arms, expected string, found int" },
+                    .{ .message = "match else arm must produce the same type as other arms, expected boolean, found int" },
                 });
             }
 
@@ -1926,8 +1907,8 @@ pub const NodeTypeAnalyzer = struct {
             test "rejects a match without an else arm" {
                 const source =
                     \\val name = match {
-                    \\    true => "one",
-                    \\    false => "two",
+                    \\    true => true,
+                    \\    false => true,
                     \\};
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1962,8 +1943,8 @@ pub const NodeTypeAnalyzer = struct {
 
             test "types a field access as the field type" {
                 const source =
-                    \\item Named = structure { name: string; };
-                    \\val named = Named { name = "a" };
+                    \\item Named = structure { name: boolean; };
+                    \\val named = Named { name = true };
                     \\val name = named.name;
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1973,7 +1954,7 @@ pub const NodeTypeAnalyzer = struct {
 
                 const result = try fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
 
-                try expect(result.type_store.getType(result.type_id_by_node_id.get(member_expression.id).?)).toMatch(.string);
+                try expect(result.type_store.getType(result.type_id_by_node_id.get(member_expression.id).?)).toMatch(.boolean);
             }
 
             test "records a type function access with its structure and function" {
@@ -2289,6 +2270,24 @@ pub const NodeTypeAnalyzer = struct {
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
                     .{ .message = "type 'Tree' contains itself, so its size would be infinite" },
+                });
+            }
+        };
+
+        pub const string_literals = struct {
+            test "rejects a string literal" {
+                const source =
+                    \\val name = "Matcha";
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                const fixture = try setupNodeTypeAnalyzerFixture(&arena, source);
+
+                const result = fixture.node_type_analyzer.analyzeProgram(&fixture.resolved_program, fixture.exit_behavior_by_node_id);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "string literals are not supported yet" },
                 });
             }
         };

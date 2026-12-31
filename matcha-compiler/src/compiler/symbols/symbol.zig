@@ -91,12 +91,6 @@ pub const ResolvedUnionCase = struct {
 pub const FunctionImplementationKind = union(enum) {
     user_defined,
     builtin_print_int,
-    builtin_print_string,
-    builtin_read_file,
-    builtin_read_file_chunk,
-    builtin_read_line,
-    builtin_get_arguments,
-    builtin_start_process,
 };
 
 pub const BindingMutability = enum {
@@ -119,5 +113,4 @@ pub const BuiltinType = enum {
     unit,
     boolean,
     integer,
-    string,
 };

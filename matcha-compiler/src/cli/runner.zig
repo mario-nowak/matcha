@@ -35,7 +35,6 @@ pub fn run(
                 emit_command.input_path,
                 emit_command.output_path,
                 emit_command.format,
-                emit_command.compiler_path,
                 &diagnostic_store,
                 &source_registry,
             ) catch |compilation_error| {
@@ -58,7 +57,6 @@ pub fn run(
                 environment,
                 build_command.input_path,
                 build_command.output_path,
-                build_command.compiler_path,
                 &diagnostic_store,
                 &source_registry,
             ) catch |compilation_error| {
@@ -81,7 +79,6 @@ pub fn run(
                 environment,
                 run_command.input_path,
                 run_command.program_arguments,
-                run_command.compiler_path,
                 &diagnostic_store,
                 &source_registry,
             ) catch |compilation_error| {
@@ -106,7 +103,6 @@ pub fn reportUnreportedError(io: std.Io, run_error: anyerror) void {
         error.InputFileUnreadable,
         error.OutputFileUnwritable,
         error.ChildProcessFailed,
-        error.DependencyLookupFailed,
         => {},
         else => {
             var stderr_writer = std.Io.File.stderr().writerStreaming(io, &.{});

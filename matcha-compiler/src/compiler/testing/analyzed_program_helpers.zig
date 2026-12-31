@@ -3,33 +3,28 @@ const sources = @import("sources");
 const semantic_analysis = @import("semantic_analysis");
 
 const AnalyzedProgram = semantic_analysis.AnalyzedProgram;
-const setupRuntimeRepresentationAnalyzerFixtureFromSourceFiles = @import("runtime_representation_analyzer_helpers.zig").setupRuntimeRepresentationAnalyzerFixtureFromSourceFiles;
+const setupNodeTypeAnalyzerFixtureFromSourceFiles = @import("node_type_analyzer_helpers.zig").setupNodeTypeAnalyzerFixtureFromSourceFiles;
 
 const AnalyzedProgramFixture = struct {
     analyzed_program: *const AnalyzedProgram,
     source_registry: *sources.SourceRegistry,
 };
 
-/// Runs the full semantic analysis. Lowering results keep a pointer to the analyzed program, so it lives in the arena_state.
 pub fn setupAnalyzedProgramFixture(
     arena_state: *std.heap.ArenaAllocator,
     source_files: []const sources.SourceFile,
 ) !AnalyzedProgramFixture {
-    const runtime_representation_analyzer_fixture = try setupRuntimeRepresentationAnalyzerFixtureFromSourceFiles(arena_state, source_files);
-    const runtime_representation_result = try runtime_representation_analyzer_fixture.runtime_representation_analyzer.analyzeRuntimeRepresentations(
-        &runtime_representation_analyzer_fixture.type_check_result,
+    const node_type_analyzer_fixture = try setupNodeTypeAnalyzerFixtureFromSourceFiles(arena_state, source_files);
+    const type_check_result = try node_type_analyzer_fixture.node_type_analyzer.analyzeProgram(
+        &node_type_analyzer_fixture.resolved_program,
+        node_type_analyzer_fixture.exit_behavior_by_node_id,
     );
 
     const analyzed_program = try arena_state.allocator().create(AnalyzedProgram);
-    analyzed_program.* = AnalyzedProgram.init(
-        runtime_representation_analyzer_fixture.resolved_program,
-        runtime_representation_analyzer_fixture.exit_behavior_by_node_id,
-        runtime_representation_analyzer_fixture.type_check_result,
-        runtime_representation_result,
-    );
+    analyzed_program.* = AnalyzedProgram.init(node_type_analyzer_fixture.resolved_program, type_check_result);
 
     return .{
         .analyzed_program = analyzed_program,
-        .source_registry = runtime_representation_analyzer_fixture.source_registry,
+        .source_registry = node_type_analyzer_fixture.source_registry,
     };
 }

@@ -1,8 +1,7 @@
 const std = @import("std");
 const ast = @import("ast");
-const diagnostics = @import("diagnostics");
 const semantic_analysis = @import("semantic_analysis");
-const CompileError = diagnostics.CompileError;
+const AllocationError = std.mem.Allocator.Error;
 
 const lowered_program_module = @import("lowered_program.zig");
 const FunctionControlFlowGraphBuilder = @import("function_control_flow_graph_builder.zig").FunctionControlFlowGraphBuilder;
@@ -18,7 +17,7 @@ pub const ProgramLowerer = struct {
         };
     }
 
-    pub fn lowerProgram(self: *@This(), analyzed_program: *const semantic_analysis.AnalyzedProgram) CompileError!lowered_program_module.LoweredProgram {
+    pub fn lowerProgram(self: *@This(), analyzed_program: *const semantic_analysis.AnalyzedProgram) AllocationError!lowered_program_module.LoweredProgram {
         const modules = analyzed_program.resolved_program.program.modules;
 
         const main = try self.function_control_flow_graph_builder.buildMain(analyzed_program, modules[0].statements);
@@ -46,7 +45,7 @@ pub const ProgramLowerer = struct {
         item_definition: *const ast.ItemDefinition,
         analyzed_program: *const semantic_analysis.AnalyzedProgram,
         functions: *std.ArrayList(lowered_program_module.LoweredFunction),
-    ) CompileError!void {
+    ) AllocationError!void {
         switch (item_definition.definition) {
             .function => |*function_definition| {
                 const symbol_id = analyzed_program.resolved_program.symbol_id_by_node_id.get(node.id).?;

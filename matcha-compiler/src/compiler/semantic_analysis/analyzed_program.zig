@@ -1,34 +1,26 @@
 const symbols = @import("symbols");
 const typing = @import("typing");
-const control_flow_validation = @import("control_flow_validation");
 const type_checking = @import("type_checking");
-const runtime_representation = @import("runtime_representation");
 
 pub const AnalyzedProgram = struct {
     resolved_program: symbols.ResolvedProgram,
-    exit_behavior_by_node_id: control_flow_validation.ExitBehaviorByNodeId,
     type_store: typing.TypeStore,
     type_id_by_symbol_id: typing.TypeIdBySymbolId,
     type_id_by_node_id: typing.TypeIdByNodeId,
     member_access_by_node_id: typing.MemberAccessByNodeId,
     union_case_index_by_pattern_id: typing.UnionCaseIndexByPatternId,
-    runtime_representation_result: runtime_representation.RuntimeRepresentationResult,
 
     pub fn init(
         resolved_program: symbols.ResolvedProgram,
-        exit_behavior_by_node_id: control_flow_validation.ExitBehaviorByNodeId,
         type_check_result: type_checking.TypeCheckResult,
-        runtime_representation_result: runtime_representation.RuntimeRepresentationResult,
     ) @This() {
         return .{
             .resolved_program = resolved_program,
-            .exit_behavior_by_node_id = exit_behavior_by_node_id,
             .type_store = type_check_result.type_store,
             .type_id_by_symbol_id = type_check_result.type_id_by_symbol_id,
             .type_id_by_node_id = type_check_result.type_id_by_node_id,
             .member_access_by_node_id = type_check_result.member_access_by_node_id,
             .union_case_index_by_pattern_id = type_check_result.union_case_index_by_pattern_id,
-            .runtime_representation_result = runtime_representation_result,
         };
     }
 };

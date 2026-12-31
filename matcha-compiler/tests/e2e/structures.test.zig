@@ -136,8 +136,8 @@ test "wrong structure field type reports a semantic diagnostic" {
 test "structure field and method name collision reports a semantic diagnostic" {
     const source =
         \\item User = structure {
-        \\    name: string;
-        \\    item name(): string = "duplicate";
+        \\    name: int;
+        \\    item name(): int = 1;
         \\};
     ;
 
@@ -151,8 +151,8 @@ test "duplicate structure method names report a semantic diagnostic" {
     const source =
         \\item User = structure {
         \\    id: int;
-        \\    item format(): string = "a";
-        \\    item format(): string = "b";
+        \\    item format(): int = 1;
+        \\    item format(): int = 2;
         \\};
     ;
 
@@ -164,27 +164,27 @@ test "duplicate structure method names report a semantic diagnostic" {
 
 test "structures can be compared" {
     const source =
-        \\item { printString } = import "builtin";
+        \\item { printInt } = import "builtin";
         \\item User = structure {
-        \\    name: string;
+        \\    name: int;
         \\};
-        \\val user1: User = .{ name = "Mario" };
-        \\val user2: User = .{ name = "Mario" };
-        \\printString(match {
-        \\    user1 == user1 => "same",
-        \\    else => "different",
+        \\val user1: User = .{ name = 1 };
+        \\val user2: User = .{ name = 1 };
+        \\printInt(match {
+        \\    user1 == user1 => 2,
+        \\    else => 3,
         \\});
-        \\printString(match {
-        \\    user1 != user1 => "different",
-        \\    else => "same",
+        \\printInt(match {
+        \\    user1 != user1 => 3,
+        \\    else => 2,
         \\});
-        \\printString(match {
-        \\    user1 == user2 => "same",
-        \\    else => "different",
+        \\printInt(match {
+        \\    user1 == user2 => 2,
+        \\    else => 3,
         \\});
-        \\printString(match {
-        \\    user1 != user2 => "different",
-        \\    else => "same",
+        \\printInt(match {
+        \\    user1 != user2 => 3,
+        \\    else => 2,
         \\});
     ;
 
@@ -193,30 +193,11 @@ test "structures can be compared" {
 
     try e2e.expectSuccessOutput(
         &result,
-        "same\nsame\ndifferent\ndifferent\n",
+        "2\n2\n2\n2\n",
     );
 }
 
-test "structure aliases preserve identity" {
-    const source =
-        \\item { printInt } = import "builtin";
-        \\item User = structure { name: string; };
-        \\val original = User { name = "Mario" };
-        \\val alias = original;
-        \\val other = User { name = "Mario" };
-        \\printInt(if alias == original { 1 } else { 0 });
-        \\printInt(if alias != original { 1 } else { 0 });
-        \\printInt(if alias == other { 1 } else { 0 });
-        \\printInt(if alias != other { 1 } else { 0 });
-    ;
-
-    var result = try e2e.runSource("structure_alias_identity.mt", source);
-    defer result.deinit();
-
-    try e2e.expectSuccessOutput(&result, "1\n0\n0\n1\n");
-}
-
-test "structures with only unit fields have distinct identities" {
+test "structures with only unit fields are always equal" {
     const source =
         \\item { printInt } = import "builtin";
         \\item UnitOnly = structure { field: unit; };
@@ -229,10 +210,10 @@ test "structures with only unit fields have distinct identities" {
         \\printInt(if original != other { 1 } else { 0 });
     ;
 
-    var result = try e2e.runSource("unit_only_structure_identity.mt", source);
+    var result = try e2e.runSource("unit_only_structure_equality.mt", source);
     defer result.deinit();
 
-    try e2e.expectSuccessOutput(&result, "1\n0\n0\n1\n");
+    try e2e.expectSuccessOutput(&result, "1\n0\n1\n0\n");
 }
 
 test "different structure types cannot be compared" {
@@ -267,25 +248,25 @@ test "structures can have no fields" {
 
 test "structures without fields can be compared" {
     const source =
-        \\item { printString } = import "builtin";
+        \\item { printInt } = import "builtin";
         \\item StructureWithoutFields = structure {};
         \\val instance = StructureWithoutFields {};
         \\val otherInstance = StructureWithoutFields {};
-        \\printString(match {
-        \\    instance == instance => "same",
-        \\    else => "different",
+        \\printInt(match {
+        \\    instance == instance => 1,
+        \\    else => 2,
         \\});
-        \\printString(match {
-        \\    instance != instance => "different",
-        \\    else => "same",
+        \\printInt(match {
+        \\    instance != instance => 2,
+        \\    else => 1,
         \\});
-        \\printString(match {
-        \\    instance == otherInstance => "same",
-        \\    else => "different",
+        \\printInt(match {
+        \\    instance == otherInstance => 1,
+        \\    else => 2,
         \\});
-        \\printString(match {
-        \\    instance != otherInstance => "different",
-        \\    else => "same",
+        \\printInt(match {
+        \\    instance != otherInstance => 2,
+        \\    else => 1,
         \\});
     ;
 
@@ -294,7 +275,7 @@ test "structures without fields can be compared" {
 
     try e2e.expectSuccessOutput(
         &result,
-        "same\nsame\ndifferent\ndifferent\n",
+        "1\n1\n1\n1\n",
     );
 }
 

@@ -146,16 +146,6 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const runtime_representation_module = b.createModule(.{
-        .root_source_file = b.path("src/compiler/semantic_analysis/runtime_representation/root.zig"),
-        .target = target,
-        .imports = &.{
-            .{ .name = "ast", .module = ast_module },
-            .{ .name = "typing", .module = typing_module },
-            .{ .name = "type_checking", .module = type_checking_module },
-        },
-    });
-
     const semantic_analysis_module = b.addModule("semantic_analysis", .{
         .root_source_file = b.path("src/compiler/semantic_analysis/root.zig"),
         .target = target,
@@ -166,7 +156,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "name_resolution", .module = name_resolution_module },
             .{ .name = "control_flow_validation", .module = control_flow_validation_module },
             .{ .name = "type_checking", .module = type_checking_module },
-            .{ .name = "runtime_representation", .module = runtime_representation_module },
         },
     });
 
@@ -175,8 +164,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .imports = &.{
             .{ .name = "ast", .module = ast_module },
-            .{ .name = "diagnostics", .module = diagnostics_module },
-            .{ .name = "lexing", .module = lexing_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
             .{ .name = "symbols", .module = symbols_module },
             .{ .name = "typing", .module = typing_module },
@@ -184,70 +171,15 @@ pub fn build(b: *std.Build) void {
     });
 
     const runtime_symbols_module = b.createModule(.{
-        .root_source_file = b.path("src/compiler/llvm_codegen/runtime_symbols.zig"),
+        .root_source_file = b.path("runtime/runtime_symbols.zig"),
         .target = target,
     });
 
-    const lowering_module = b.createModule(.{
-        .root_source_file = b.path("src/compiler/llvm_codegen/lowering/root.zig"),
-        .target = target,
-        .imports = &.{
-            .{ .name = "sources", .module = sources_module },
-            .{ .name = "ast", .module = ast_module },
-            .{ .name = "semantic_analysis", .module = semantic_analysis_module },
-            .{ .name = "symbols", .module = symbols_module },
-            .{ .name = "typing", .module = typing_module },
-            .{ .name = "runtime_symbols", .module = runtime_symbols_module },
-        },
-    });
-
-    const emission_module = b.createModule(.{
-        .root_source_file = b.path("src/compiler/llvm_codegen/emission/root.zig"),
-        .target = target,
-        .imports = &.{
-            .{ .name = "lexing", .module = lexing_module },
-            .{ .name = "sources", .module = sources_module },
-            .{ .name = "ast", .module = ast_module },
-            .{ .name = "lowering", .module = lowering_module },
-            .{ .name = "symbols", .module = symbols_module },
-            .{ .name = "typing", .module = typing_module },
-            .{ .name = "runtime_symbols", .module = runtime_symbols_module },
-        },
-    });
-
-    const rendering_module = b.createModule(.{
-        .root_source_file = b.path("src/compiler/llvm_codegen/rendering/root.zig"),
-        .target = target,
-        .imports = &.{
-            .{ .name = "ast", .module = ast_module },
-            .{ .name = "emission", .module = emission_module },
-            .{ .name = "lowering", .module = lowering_module },
-            .{ .name = "symbols", .module = symbols_module },
-            .{ .name = "typing", .module = typing_module },
-            .{ .name = "runtime_symbols", .module = runtime_symbols_module },
-        },
-    });
-
-    const llvm_codegen_module = b.addModule("llvm_codegen", .{
-        .root_source_file = b.path("src/compiler/llvm_codegen/root.zig"),
-        .target = target,
-        .imports = &.{
-            .{ .name = "ast", .module = ast_module },
-            .{ .name = "lowering", .module = lowering_module },
-            .{ .name = "emission", .module = emission_module },
-            .{ .name = "rendering", .module = rendering_module },
-            .{ .name = "symbols", .module = symbols_module },
-            .{ .name = "typing", .module = typing_module },
-            .{ .name = "runtime_symbols", .module = runtime_symbols_module },
-            .{ .name = "semantic_analysis", .module = semantic_analysis_module },
-        },
-    });
     const llvm_ir_rendering_module = b.addModule("llvm_ir_rendering", .{
         .root_source_file = b.path("src/compiler/llvm_ir_rendering/root.zig"),
         .target = target,
         .imports = &.{
             .{ .name = "ast", .module = ast_module },
-            .{ .name = "llvm_codegen", .module = llvm_codegen_module },
             .{ .name = "program_lowering", .module = program_lowering_module },
             .{ .name = "runtime_symbols", .module = runtime_symbols_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
@@ -272,7 +204,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "runtime_symbols", .module = runtime_symbols_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
             .{ .name = "program_lowering", .module = program_lowering_module },
-            .{ .name = "llvm_codegen", .module = llvm_codegen_module },
             .{ .name = "llvm_ir_rendering", .module = llvm_ir_rendering_module },
         },
     });
@@ -298,7 +229,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "diagnostics", .module = diagnostics_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
             .{ .name = "program_lowering", .module = program_lowering_module },
-            .{ .name = "llvm_codegen", .module = llvm_codegen_module },
         },
     });
 
@@ -319,8 +249,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "typing", .module = typing_module },
             .{ .name = "runtime_symbols", .module = runtime_symbols_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
+            .{ .name = "llvm_ir_rendering", .module = llvm_ir_rendering_module },
             .{ .name = "program_lowering", .module = program_lowering_module },
-            .{ .name = "llvm_codegen", .module = llvm_codegen_module },
         },
     });
 
@@ -416,7 +346,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         // Every compiled Matcha program links this library, so its mode does not follow the compiler's mode.
         .optimize = .safe,
-        // `startProcess` needs libc on Linux to read the environment it forwards to the child process.
         .link_libc = true,
         .imports = &.{
             .{ .name = "runtime_symbols", .module = runtime_symbols_module },
@@ -431,22 +360,6 @@ pub fn build(b: *std.Build) void {
     // builds call into it, for example `__zig_probe_stack` for large stack frames on x86_64 Linux.
     runtime.bundle_compiler_rt = true;
     b.installArtifact(runtime);
-
-    const plain_runtime = b.addLibrary(.{
-        .name = "matcha_plain_runtime",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("runtime/plain_runtime.zig"),
-            .target = target,
-            .optimize = .safe,
-            .link_libc = true,
-            .imports = &.{
-                .{ .name = "runtime_symbols", .module = runtime_symbols_module },
-            },
-        }),
-        .linkage = .static,
-    });
-    plain_runtime.bundle_compiler_rt = true;
-    b.installArtifact(plain_runtime);
 
     // This declares intent for the executable to be installed into the
     // install prefix when running `zig build` (i.e. when executing the default
@@ -535,8 +448,6 @@ pub fn build(b: *std.Build) void {
     e2e_options.addOptionPathUntracked("matcha_binary_path", .{
         .relative = .{ .base = .install_bin, .sub_path = "matcha" },
     });
-    const use_next_path = b.option(bool, "next", "Run every end-to-end test with --next") orelse false;
-    e2e_options.addOption(bool, "use_next_path", use_next_path);
     const e2e_tests_module = b.createModule(.{
         .root_source_file = b.path("tests/e2e/tests.zig"),
         .target = target,

@@ -1,10 +1,9 @@
 const std = @import("std");
-const llvm_codegen = @import("llvm_codegen");
 const semantic_analysis = @import("semantic_analysis");
 const symbols = @import("symbols");
 const typing = @import("typing");
 
-const ModuleNameLowerer = llvm_codegen.lowering.ModuleNameLowerer;
+const ModuleNameRenderer = @import("module_name_renderer.zig").ModuleNameRenderer;
 
 pub const ValueClass = enum {
     empty,
@@ -23,19 +22,19 @@ pub const union_payload_field: u32 = 1;
 pub const TypeLayouts = struct {
     arena: std.mem.Allocator,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
-    module_name_lowerer: *const ModuleNameLowerer,
+    module_name_renderer: *const ModuleNameRenderer,
     llvm_type_by_type_id: std.AutoHashMap(typing.TypeId, []const u8),
     definitions: std.ArrayList(u8),
 
     pub fn init(
         arena: std.mem.Allocator,
         analyzed_program: *const semantic_analysis.AnalyzedProgram,
-        module_name_lowerer: *const ModuleNameLowerer,
+        module_name_renderer: *const ModuleNameRenderer,
     ) @This() {
         return .{
             .arena = arena,
             .analyzed_program = analyzed_program,
-            .module_name_lowerer = module_name_lowerer,
+            .module_name_renderer = module_name_renderer,
             .llvm_type_by_type_id = std.AutoHashMap(typing.TypeId, []const u8).init(arena),
             .definitions = .empty,
         };
@@ -46,7 +45,7 @@ pub const TypeLayouts = struct {
             .unit => .empty,
             .boolean, .integer => .scalar,
             .structure, .@"union", .array => .aggregate,
-            .string, .function, .union_constructor => unreachable,
+            .function, .union_constructor => unreachable,
         };
     }
 
@@ -78,7 +77,7 @@ pub const TypeLayouts = struct {
                 const field_types = try std.fmt.allocPrint(self.arena, "i64, [{d} x i64]", .{getPayloadWordCount(payload_size)});
                 break :block try self.defineType("union", union_type.symbol_id, field_types);
             },
-            .string, .function, .union_constructor => unreachable,
+            .function, .union_constructor => unreachable,
         };
         try self.llvm_type_by_type_id.put(type_id, llvm_type);
         return llvm_type;
@@ -114,7 +113,7 @@ pub const TypeLayouts = struct {
                 }
                 break :block .{ .size = 8 + 8 * getPayloadWordCount(payload_size), .alignment = 8 };
             },
-            .string, .function, .union_constructor => unreachable,
+            .function, .union_constructor => unreachable,
         };
     }
 
@@ -125,7 +124,7 @@ pub const TypeLayouts = struct {
     fn defineType(self: *@This(), kind_name: []const u8, symbol_id: symbols.SymbolId, field_types: []const u8) ![]const u8 {
         const symbol = self.analyzed_program.resolved_program.symbol_table.getSymbol(symbol_id);
         const llvm_type = try std.fmt.allocPrint(self.arena, "%{s}.{s}.{s}", .{
-            try self.module_name_lowerer.lower(symbol.declared_at.?.module_id),
+            try self.module_name_renderer.render(symbol.declared_at.?.module_id),
             kind_name,
             symbol.name,
         });

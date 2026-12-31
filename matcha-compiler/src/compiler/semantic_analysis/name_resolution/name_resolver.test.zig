@@ -5,7 +5,7 @@ const setupProgramFixture = @import("testing").setupProgramFixture;
 const name_resolution = @import("semantic_analysis").name_resolution;
 
 test "NameResolver > resolveProgram: records union cases with resolved payload types" {
-    const source = "item WebEvent = union { PageLoad, PageUnload: unit, KeyPress: string, Click: int, };";
+    const source = "item WebEvent = union { PageLoad, PageUnload: unit, KeyPress: boolean, Click: int, };";
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
@@ -20,7 +20,7 @@ test "NameResolver > resolveProgram: records union cases with resolved payload t
             .cases = .{
                 .{ .name = "PageLoad", .type_reference = .{ .builtin = .unit } },
                 .{ .name = "PageUnload", .type_reference = .{ .builtin = .unit } },
-                .{ .name = "KeyPress", .type_reference = .{ .builtin = .string } },
+                .{ .name = "KeyPress", .type_reference = .{ .builtin = .boolean } },
                 .{ .name = "Click", .type_reference = .{ .builtin = .integer } },
             },
             .function_symbol_ids = .{},
@@ -33,7 +33,7 @@ test "NameResolver > resolveProgram: resolves forward union and structure refere
     const source =
         \\item Event = union { Status: State, Owner: User, };
         \\item State = union { Ready };
-        \\item User = structure { name: string; };
+        \\item User = structure { name: boolean; };
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -188,8 +188,8 @@ test "NameResolver > resolveProgram: resolves qualified union bases without bind
 
 test "NameResolver > resolveProgram: resolves implicit member call arguments without binding the callee" {
     const source =
-        \\item WebEvent = union { KeyPress: string };
-        \\val key = "A";
+        \\item WebEvent = union { KeyPress: boolean };
+        \\val key = true;
         \\val event: WebEvent = .KeyPress(key);
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -349,7 +349,7 @@ test "NameResolver > resolveProgram: rejects reserved names for unions and their
 }
 
 test "NameResolver > resolveProgram: records structure fields with resolved types" {
-    const source = "item User = structure { name: string; friend: User; };";
+    const source = "item User = structure { name: boolean; friend: User; };";
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fixture = try setupNameResolverFixture(&arena, source);
@@ -361,7 +361,7 @@ test "NameResolver > resolveProgram: records structure fields with resolved type
         .name = "User",
         .kind = .{ .structure = .{
             .fields = .{
-                .{ .name = "name", .type_reference = .{ .builtin = .string } },
+                .{ .name = "name", .type_reference = .{ .builtin = .boolean } },
                 .{ .name = "friend", .type_reference = .{ .symbol = user_id } },
             },
         } },
@@ -371,8 +371,8 @@ test "NameResolver > resolveProgram: records structure fields with resolved type
 
 test "NameResolver > resolveProgram: records function signatures with typed parameter bindings" {
     const source =
-        \\item User = structure { name: string; };
-        \\item greet(user: User): string = "hi";
+        \\item User = structure { name: boolean; };
+        \\item greet(user: User): boolean = true;
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -386,7 +386,7 @@ test "NameResolver > resolveProgram: records function signatures with typed para
     try expect(greet_symbol).toMatch(.{
         .name = "greet",
         .kind = .{ .function = .{
-            .return_type_reference = .{ .builtin = .string },
+            .return_type_reference = .{ .builtin = .boolean },
             .implementation_kind = .user_defined,
         } },
     });
@@ -400,7 +400,7 @@ test "NameResolver > resolveProgram: records function signatures with typed para
 
 test "NameResolver > resolveProgram: records declared type annotations on binding symbols" {
     const source =
-        \\item User = structure { name: string; };
+        \\item User = structure { name: boolean; };
         \\val users: [2]User = 1;
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -419,8 +419,8 @@ test "NameResolver > resolveProgram: records declared type annotations on bindin
 
 test "NameResolver > resolveProgram: resolves array type expressions recursively" {
     const source =
-        \\item User = structure { friends: [3]User; labels: [4][5]string; };
-        \\item echo(users: [2]User): [6]string = "hi";
+        \\item User = structure { friends: [3]User; labels: [4][5]boolean; };
+        \\item echo(users: [2]User): [6]boolean = true;
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -434,13 +434,13 @@ test "NameResolver > resolveProgram: resolves array type expressions recursively
         .kind = .{ .structure = .{
             .fields = .{
                 .{ .name = "friends", .type_reference = .{ .array = .{ .element_type_reference = .{ .symbol = user_id }, .length = 3 } } },
-                .{ .name = "labels", .type_reference = .{ .array = .{ .length = 4, .element_type_reference = .{ .array = .{ .length = 5, .element_type_reference = .{ .builtin = .string } } } } } },
+                .{ .name = "labels", .type_reference = .{ .array = .{ .length = 4, .element_type_reference = .{ .array = .{ .length = 5, .element_type_reference = .{ .builtin = .boolean } } } } } },
             },
         } },
     });
     const echo_symbol = result.symbol_table.getSymbol(echo_id);
     try expect(echo_symbol).toMatch(.{
-        .kind = .{ .function = .{ .return_type_reference = .{ .array = .{ .element_type_reference = .{ .builtin = .string }, .length = 6 } } } },
+        .kind = .{ .function = .{ .return_type_reference = .{ .array = .{ .element_type_reference = .{ .builtin = .boolean }, .length = 6 } } } },
     });
     const parameter_id = echo_symbol.kind.function.parameter_symbol_ids[0];
     try expect(result.symbol_table.getSymbol(parameter_id)).toMatch(.{
@@ -451,7 +451,7 @@ test "NameResolver > resolveProgram: resolves array type expressions recursively
 
 test "NameResolver > resolveProgram: resolves forward structure references in field type annotations" {
     const source =
-        \\item User = structure { organization: Organization; name: string; };
+        \\item User = structure { organization: Organization; name: boolean; };
         \\item Organization = structure { owner: User; };
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -466,7 +466,7 @@ test "NameResolver > resolveProgram: resolves forward structure references in fi
         .kind = .{ .structure = .{
             .fields = .{
                 .{ .name = "organization", .type_reference = .{ .symbol = organization_id } },
-                .{ .name = "name", .type_reference = .{ .builtin = .string } },
+                .{ .name = "name", .type_reference = .{ .builtin = .boolean } },
             },
         } },
     });
@@ -521,11 +521,11 @@ pub const NameResolver = struct {
         pub const match_expression = struct {
             test "resolves a payload binding in its arm body" {
                 const source =
-                    \\item { printString, printInt } = import "builtin";
+                    \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
                     \\val result = .Some(1);
                     \\match result {
-                    \\    .None => printString("None"),
+                    \\    .None => printInt(0),
                     \\    .Some(value) => printInt(value),
                     \\};
                 ;
@@ -771,11 +771,11 @@ pub const NameResolver = struct {
 
             test "rejects a payload binding with the name of a module item outside functions" {
                 const source =
-                    \\item { printInt, printString } = import "builtin";
+                    \\item { printInt } = import "builtin";
                     \\item Result = union { None, Some: int };
                     \\val result = .Some(1);
                     \\match result {
-                    \\    .Some(printString) => printInt(0),
+                    \\    .Some(printInt) => unit,
                     \\    else => printInt(1),
                     \\};
                 ;
@@ -787,7 +787,7 @@ pub const NameResolver = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "payload binding 'printString' is already declared in module scope" },
+                    .{ .message = "payload binding 'printInt' is already declared in module scope" },
                 });
             }
 
@@ -927,10 +927,10 @@ pub const NameResolver = struct {
 
             test "rejects a for-in binding with the name of a module item outside functions" {
                 const source =
-                    \\item { printInt, printString } = import "builtin";
+                    \\item { printInt } = import "builtin";
                     \\val numbers = [1, 2, 3];
-                    \\for printString in numbers {
-                    \\    printInt(printString);
+                    \\for printInt in numbers {
+                    \\    val number = printInt;
                     \\}
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -941,7 +941,7 @@ pub const NameResolver = struct {
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
-                    .{ .message = "for-in binding 'printString' is already declared in module scope" },
+                    .{ .message = "for-in binding 'printInt' is already declared in module scope" },
                 });
             }
 
@@ -1084,7 +1084,7 @@ pub const NameResolver = struct {
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
                 const fixture = try setupProgramFixture(&arena, &.{
-                    .{ .path = "main.mt", .source = "item { Account } = import \"account.mt\";\nexport item User = structure { name: string; };" },
+                    .{ .path = "main.mt", .source = "item { Account } = import \"account.mt\";\nexport item User = structure { name: boolean; };" },
                     .{ .path = "account.mt", .source = "item { User } = import \"main.mt\";\nexport item Account = structure { owner: User; };" },
                 });
                 var resolver = name_resolution.NameResolver.init(arena.allocator(), fixture.diagnostic_store);

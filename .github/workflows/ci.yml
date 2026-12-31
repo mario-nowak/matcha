@@ -57,7 +57,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libgc-dev
+          sudo apt-get install -y clang
 
       - name: Run compiler tests
         working-directory: matcha-compiler

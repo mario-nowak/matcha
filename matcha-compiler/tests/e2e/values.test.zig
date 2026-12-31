@@ -15,7 +15,7 @@ pub const Matcha = struct {
                     \\printInt(copied.y);
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "1\n9\n2\n");
@@ -31,7 +31,7 @@ pub const Matcha = struct {
                     \\printInt(copied[1]);
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "2\n9\n");
@@ -49,7 +49,7 @@ pub const Matcha = struct {
                     \\printInt(point.x);
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "9\n1\n1\n");
@@ -66,7 +66,7 @@ pub const Matcha = struct {
                     \\printInt(numbers[2]);
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "1\n2\n3\n9\n");
@@ -83,7 +83,7 @@ pub const Matcha = struct {
                     \\};
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "4\n");
@@ -103,7 +103,7 @@ pub const Matcha = struct {
                     \\printInt(end.y);
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "1\n3\n2\n");
@@ -121,7 +121,7 @@ pub const Matcha = struct {
                     \\printInt(match swap(.None) { .None => 0, .Both(values) => values[0] });
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "21\n0\n");
@@ -138,7 +138,7 @@ pub const Matcha = struct {
                     \\printInt(sum(.{ x = 4, y = 0 }));
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "10\n");
@@ -158,7 +158,7 @@ pub const Matcha = struct {
                     \\printInt(if point != other { 1 } else { 0 });
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "1\n0\n1\n");
@@ -175,7 +175,7 @@ pub const Matcha = struct {
                     \\printInt(if points == others { 1 } else { 0 });
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "1\n0\n");
@@ -196,7 +196,7 @@ pub const Matcha = struct {
                     \\printInt(if holder == make(.Nothing) { 1 } else { 0 });
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "1\n0\n0\n1\n");
@@ -221,7 +221,7 @@ pub const Matcha = struct {
                     \\for slot in slots { printInt(read(slot)); }
                 ;
 
-                var result = try e2e.runSourceWith("values.mt", source, .{ .compiler_arguments = &.{"--next"} });
+                var result = try e2e.runSource("values.mt", source);
                 defer result.deinit();
 
                 try e2e.expectSuccessOutput(&result, "91\n111\n1\n91\n");

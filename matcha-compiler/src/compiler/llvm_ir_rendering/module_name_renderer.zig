@@ -3,7 +3,7 @@ const sources = @import("sources");
 
 /// Turns a module into the prefix of its LLVM names, for example `matcha.directory.lib.module.util` for `lib/util.mt`.
 /// The path is relative to the directory of the root module, the first registered module, so the names don't depend on where the project lives.
-pub const ModuleNameLowerer = struct {
+pub const ModuleNameRenderer = struct {
     arena: std.mem.Allocator,
     /// The absolute path that relative module paths start from.
     working_directory: []const u8,
@@ -17,7 +17,7 @@ pub const ModuleNameLowerer = struct {
         };
     }
 
-    pub fn lower(self: *const @This(), module_id: sources.ModuleId) ![]const u8 {
+    pub fn render(self: *const @This(), module_id: sources.ModuleId) ![]const u8 {
         const root_directory = std.fs.path.dirname(self.source_registry.get(0).path) orelse "";
         const relative_path = try std.fs.path.relativeAlloc(
             self.arena,

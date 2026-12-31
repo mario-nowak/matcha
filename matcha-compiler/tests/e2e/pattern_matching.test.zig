@@ -301,23 +301,6 @@ pub const Matcha = struct {
             };
 
             pub const payloads = struct {
-                test "binds a string payload" {
-                    const source =
-                        \\item { printString } = import "builtin";
-                        \\item Message = union { Empty, Text: string };
-                        \\val message = Message.Text("hello");
-                        \\printString(match message {
-                        \\    .Empty => "",
-                        \\    .Text(text) => text,
-                        \\});
-                    ;
-
-                    var result = try e2e.runSource("unions_string_payload.mt", source);
-                    defer result.deinit();
-
-                    try e2e.expectSuccessOutput(&result, "hello\n");
-                }
-
                 test "binds a structure payload" {
                     const source =
                         \\item { printInt } = import "builtin";

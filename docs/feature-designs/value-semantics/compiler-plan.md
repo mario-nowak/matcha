@@ -1,10 +1,12 @@
 # Plan: from the prototype to the real compiler
 
-Date: 2026-12-20. Updated on 2026-12-23 for the path model and the notation with arrows and brackets. Updated on 2026-12-28 for a new order of the stages. Updated on 2026-12-29: there is only one compiler path, and stage 1 covers all plain values. Status: the hybrid restart and stage 1 are decided. The later stages are a proposal.
+Date: 2026-12-20. Updated on 2026-12-23 for the path model and the notation with arrows and brackets. Updated on 2026-12-28 for a new order of the stages. Updated on 2026-12-29: there is only one compiler path, and stage 1 covers all plain values. Updated on 2026-12-31: steps 1 to 4 of stage 1 are done, and the next steps are new. Status: the hybrid restart and stage 1 are decided. The later stages are a proposal.
 
-## Where the compiler is today
+## Where the compiler was before the rebuild
 
-`matcha-compiler/` is about 26,400 lines of Zig 0.17.1. It emits textual LLVM IR and links against a small runtime.
+This section describes commit `96eb1da`, which became release 0.4.0.
+
+`matcha-compiler/` was about 26,400 lines of Zig 0.17.1. It emits textual LLVM IR and links against a small runtime.
 
 The pipeline (`src/compiler/pipeline.zig`):
 1. Lexer.
@@ -16,7 +18,7 @@ The pipeline (`src/compiler/pipeline.zig`):
 
 How far it is from the draft:
 
-| Draft (`learning-matcha-systems-draft2.mt`) | Compiler today |
+| Draft (`learning-matcha-systems-draft2.mt`) | Old compiler |
 |---|---|
 | Plain structures copy on assignment | Structures are heap objects with identity. `val alias = original` aliases the same object, and `==` compares identity. |
 | `*T`, `&T`, `[]T`, `.*`, arrows and brackets for places | No references. `*` is only multiplication, and arrays are written `T[]`. |
@@ -55,8 +57,8 @@ Decided on 2026-12-20: a hybrid restart.
 
 Decided on 2026-12-29. Before, the new compiler was a second path next to the old one, and both had to work.
 
-1. **One path.** The compiler on `main` may stop working while the new backend is built. Users have the released version 0.3.0. Commit `5240348` is the last one with a complete old compiler, and it is newer: 0.3.0 has no modules, so it cannot compile the two target programs.
-2. **The `--next` flag.** It exists already, and the pipeline forks after semantic analysis. `matcha emit --control-flow-graphs` writes the graphs as text, and `zig build e2e -Dnext` runs every e2e test on the new path. Nobody has to keep the path without the flag working. The flag goes away together with the old backend, at the end of stage 1.
+1. **One path.** The compiler on `main` may stop working while the new backend is built. Release 0.4.0 contains the complete old compiler, and it can compile the two target programs.
+2. **The old backend is gone.** It was deleted at the end of the first part of stage 1, together with the garbage collector and the built-in strings. The `--next` flag existed only until then.
 3. **Tests go with their feature.** When a feature is removed, its e2e tests and example programs are removed too. So a green run still means something.
 
 ## The two target programs
@@ -65,7 +67,7 @@ Two real programs show that the new compiler can replace the old one.
 
 | Program | Today | Done when |
 |---|---|---|
-| JSON parser | `matcha-compiler/examples/todo-api-round-trip/json.mt` | It gives the same results as the old compiler (commit `5240348`) on a fixed set of inputs, also for wrong input. |
+| JSON parser | `matcha-compiler/examples/todo-api-round-trip/json.mt` | It gives the same results as release 0.4.0 on a fixed set of inputs, also for wrong input. |
 | 1BRC | `matcha-compiler/examples/one-billion-row-challenge` | It prints `expected-output.txt` for `measurements.txt`. |
 
 1. Both programs have a paper port here: `todo-api-round-trip.draft.mt` and `one-billion-row-challenge.draft.mt`. The ports still use the older syntax with `alias`. They must move to the syntax of `learning-matcha-systems-draft2.mt` first.
@@ -81,9 +83,13 @@ Each stage ends with working programs and e2e tests. From stage 3 on, it also en
    1. **Front end.** Fixed arrays such as `[4]int` arrive, and `T[]` goes away. A field of a `val` or of a parameter cannot be written. A type that contains itself by value is an error, because its size is infinite.
    2. **Control flow graphs.** The types, a printer for tests, and the builder for all plain values.
    3. **LLVM IR from the control flow graphs,** with a small runtime without a GC. A union is a plain value here: its case number, and space for its largest payload.
-   4. **Clean-up.** The old backend, the `--next` flag and the tests of removed features go away.
-   5. **Optional: `text` literals.** Until then, `printInt` is the only output. A literal such as `"Report"` points into the program itself, so it needs no heap. Everything else about strings waits for stage 7.
-2. **References.**
+   4. **Clean-up.** The old backend, the `--next` flag and the tests of removed features go away. Steps 1 to 4 are done.
+   5. **A `main` item** instead of top-level statements. Every module then contains only items. Constants become items too, such as `item LIMIT = 10;`. `main` gets its `System` parameter when references exist.
+   6. **An explicit `never` type.** `return`, `leave` and `continue` have this type, and it fits every other type. It replaces `ExitBehaviorAnalyzer`.
+   7. **Sized integers:** `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32` and `u64`. There is no `int`. A literal without an expected type and every length is an `i64`. There are no silent conversions, and overflow stops the program.
+2. **References and slices.**
+   - Slices of fixed arrays: `[]T` and `[&]T`. They need no heap.
+   - String literals are slices of bytes, `[]u8`, in the memory of the program. They do not promise UTF-8. That is the task of `String` in the library. From here on, programs can print text again.
    - Syntax and types for `*T`, `&T`, `*x`, `&x` and `.*`.
    - `*` is a prefix in expression position and multiplication between operands, so the parser can tell them apart.
    - `moving` arrives here, because a `&T` cannot be copied.
@@ -93,7 +99,7 @@ Each stage ends with working programs and e2e tests. From stage 3 on, it also en
 4. **Signatures with places** (section 6): `-> stock.*.count`, `View[source]`, and names on types and functions. A call is a borrow through its arguments, and a function may move references inside one name. L6 checks each function body against its signature.
 5. **Generics and strictness** (model section 10, and sections 1 and 2 of `linearity-and-allocators.md`): generic functions and structures, `linear`, "fields decide", the table of built-in types, `Discardable` and `Copyable`, and `defer`. L7 checks that nothing is forgotten. This stage needs no heap. A `linear structure` such as `Transaction` is enough to test it.
 6. **The unsafe layer** (section 3 of `linearity-and-allocators.md`): `RawPointer<T>`, `RawAddress`, `unsafe` blocks, taking a linear value apart inside its own type, and an allocator in the runtime.
-7. **Library containers for one allocator** (model section 7, and sections 5 and 6 of `linearity-and-allocators.md`): `Memory<T>`, `Box<T>`, `List<T>`, slices, `String` and `File`. They are library code in the shape of the final design, with the lease fixed to one type.
+7. **Library containers for one allocator** (model section 7, and sections 5 and 6 of `linearity-and-allocators.md`): `Memory<T>`, `Box<T>`, `List<T>`, `String` and `File`. They are library code in the shape of the final design, with the lease fixed to one type.
 8. **Errors and recursive types** (model sections 8 and 11): `!`, `try`, `errdefer`, and the folds that keep recursive paths finite. After this stage, the JSON parser and 1BRC run.
 9. **Contracts and the lease** (sections 4 and 7 of `linearity-and-allocators.md`): `Lease`, `Memory<T, L>`, `Allocator`, and arenas. The lease arrives as one more type parameter on the containers of stage 7.
 10. **Closures** (model section 9).
@@ -102,6 +108,8 @@ Each stage ends with working programs and e2e tests. From stage 3 on, it also en
 Changed on 2026-12-28. Before, the heap was stage 5 with `Box`, `List` and arenas built into the compiler, and generics came last together with closures. `Box` and `List` are now library code, so generics, `linear` and the unsafe layer come before them. Section 12 of `linearity-and-allocators.md` has the reasons.
 
 Changed on 2026-12-29. Unions without references moved from stage 8 to stage 1, together with `match`. Fixed arrays joined stage 1. The differential test starts in stage 3, because without references the checker has almost nothing to reject. The stage numbers are the same as before.
+
+Changed on 2026-12-31. Stage 1 got the steps 5 to 7. Slices moved from stage 7 to stage 2, because string literals need them. The built-in `text` type of the draft is gone, because a literal is only a slice of bytes.
 
 ## The rules to implement
 
@@ -152,6 +160,7 @@ The prototype keeps paying off if the real compiler can be compared against it.
 7. **Where `defer` and `errdefer` go.** A linear value must be consumed on every path. Without them, stage 5 is painful to use. `defer` is in stage 5 for now, and `errdefer` comes with errors.
 8. **Paths in results.** A path such as `-> stock.*.count` is a small gain over a result that names only an argument (open point 9 in `linearity-and-allocators.md`). Decide before stage 4. Leaving paths out is cheaper than removing them.
 9. **The oracle for stages 5 to 7.** The prototype has no `linear`, no generic structures and no unsafe layer. Either it grows with these stages, or they have no oracle.
+10. **Division.** `/` hides three decisions: division by zero, rounding, and the sign of the remainder. Suggested: named functions such as `divideTruncated` and `moduloFloored` for integers, and no `/` and `%`. `+`, `-` and `*` stay operators. There is no operator overloading.
 
 ## Rough size
 

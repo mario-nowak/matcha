@@ -20,7 +20,7 @@ pub const imports = struct {
         var result = try e2e.runFile("tests/e2e/programs/modules/shapes/main.mt");
         defer result.deinit();
 
-        try e2e.expectSuccessOutput(&result, "dot with length 20\nempty\nempty / empty\nabab\n");
+        try e2e.expectSuccessOutput(&result, "20\n0\n10\n300\n");
     }
 
     test "reports a runtime panic in an imported module at the path of that module" {

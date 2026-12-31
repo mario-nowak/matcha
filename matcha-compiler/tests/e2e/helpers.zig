@@ -15,7 +15,6 @@ pub const Result = struct {
 
 pub const RunOptions = struct {
     stdin: ?[]const u8 = null,
-    compiler_arguments: []const []const u8 = &.{},
     program_arguments: []const []const u8 = &.{},
 };
 
@@ -84,10 +83,6 @@ fn runPath(allocator: std.mem.Allocator, file_path: []const u8, options: RunOpti
     // hands over its location, so the tests never run against a stale binary.
     try argv.append(allocator, e2e_options.matcha_binary_path);
     try argv.append(allocator, "run");
-    try argv.appendSlice(allocator, options.compiler_arguments);
-    if (e2e_options.use_next_path) {
-        try argv.append(allocator, "--next");
-    }
     try argv.append(allocator, file_path);
 
     if (options.program_arguments.len > 0) {
