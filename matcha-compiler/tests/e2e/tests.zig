@@ -16,6 +16,7 @@ comptime {
     referenceAllTestsRecursive(@import("cli.test.zig"));
     referenceAllTestsRecursive(@import("integers.test.zig"));
     referenceAllTestsRecursive(@import("strings.test.zig"));
+    referenceAllTestsRecursive(@import("references.test.zig"));
     referenceAllTestsRecursive(@import("pattern_matching.test.zig"));
     referenceAllTestsRecursive(@import("modules.test.zig"));
     referenceAllTestsRecursive(@import("values.test.zig"));

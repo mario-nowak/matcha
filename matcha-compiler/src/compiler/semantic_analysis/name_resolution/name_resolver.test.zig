@@ -1183,3 +1183,25 @@ pub const NameResolver = struct {
         };
     };
 };
+
+test "NameResolver > resolveProgram: rejects reference types in places that can outlive the target" {
+    inline for (.{
+        .{ "item Holder = structure { target: *i64; };", "a structure field cannot hold a reference yet" },
+        .{ "item Holder = union { Target: &i64 };", "a union case cannot hold a reference yet" },
+        .{ "item find(target: *i64): *i64 = target;", "a function cannot return a reference yet" },
+        .{ "item read(targets: [2]*i64): unit = unit;", "an array cannot hold references yet" },
+        .{ "item read(targets: []*i64): unit = unit;", "a slice cannot hold references yet" },
+        .{ "item read(target: &*i64): unit = unit;", "a reference to a reference is not supported yet" },
+    }) |case| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const fixture = try setupNameResolverFixture(&arena, case[0]);
+
+        const result = fixture.resolver.resolveProgram(&fixture.program);
+
+        try std.testing.expectError(error.DiagnosticsEmitted, result);
+        try expect(fixture.diagnostic_store.items()).toMatch(.{
+            .{ .severity = .@"error", .message = case[1] },
+        });
+    }
+}

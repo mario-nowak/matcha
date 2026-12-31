@@ -207,7 +207,7 @@ item parseRequest(bytes: []byte): Request[bytes[_]] ! RequestError = {
 
 item handle(connection: &Connection, cache: &Cache): unit ! RequestError || IoError || OutOfMemory = {
     var buffer: [4096]byte;
-    val count = try connection.*.readInto(buffer[..]);
+    val count = try connection.*.readInto(buffer[&..]);
     match try parseRequest(buffer[0..count]) {
         .Get(key) => {
             val value = match cache.*.get(key) {

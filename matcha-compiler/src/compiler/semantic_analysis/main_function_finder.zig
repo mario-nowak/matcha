@@ -41,6 +41,6 @@ pub const MainFunctionFinder = struct {
 fn isUnit(type_reference: symbols.ResolvedTypeReference) bool {
     return switch (type_reference) {
         .builtin => |builtin| builtin == .unit,
-        .symbol, .array, .slice => false,
+        .symbol, .array, .slice, .reference => false,
     };
 }

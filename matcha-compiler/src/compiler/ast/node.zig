@@ -39,6 +39,8 @@ pub const NodeKind = union(enum) {
     array_literal: ArrayLiteral,
     index_expression: IndexExpression,
     slice_expression: SliceExpression,
+    reference_expression: ReferenceExpression,
+    dereference_expression: DereferenceExpression,
 };
 
 pub const Node = struct {
@@ -96,6 +98,8 @@ pub const Node = struct {
             .array_literal => |array_literal| array_literal.left_bracket,
             .index_expression => |index_expression| index_expression.left_bracket,
             .slice_expression => |slice_expression| slice_expression.left_bracket,
+            .reference_expression => |reference_expression| reference_expression.sign_token,
+            .dereference_expression => |dereference_expression| dereference_expression.dot_asterisk_token,
         };
     }
 };
@@ -391,6 +395,17 @@ pub const ArrayLiteral = struct {
     left_bracket: lexing.Token,
     elements: []Node,
     right_bracket: lexing.Token,
+};
+
+pub const ReferenceExpression = struct {
+    sign_token: lexing.Token,
+    access: type_expressions.ReferenceAccess,
+    target: *Node,
+};
+
+pub const DereferenceExpression = struct {
+    base: *Node,
+    dot_asterisk_token: lexing.Token,
 };
 
 pub const SliceExpression = struct {

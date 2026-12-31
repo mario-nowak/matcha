@@ -2,6 +2,8 @@
 
 Date: 2026-12-23. The notation is decided, and the prototype checker uses it. This page lists what is still open.
 
+Updated on 2026-12-31: D21 in `decision-record.md` decides the notation for slices, optionals and bit operations. Point 5 below is solved, because `^` is gone from parameters and calls.
+
 ## The decision
 
 1. `->` says where a reference points: `*int -> source`, `&int -> stock.*.count`, `*Link[value.*] -> new arena.*`.

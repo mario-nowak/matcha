@@ -30,6 +30,7 @@ const LoopContext = struct {
 const Callee = struct {
     function_symbol_id: symbols.SymbolId,
     receiver: ?*const ast.Node,
+    borrowed_receiver_type_id: ?typing.TypeId = null,
 };
 
 // Code after a node of type `never` goes into a block that nothing jumps to, and `createReachableGraph` drops it.
@@ -245,7 +246,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
             .integer_literal => return self.createIntegerConstant(node.getIntegerLiteralValue().?, type_id),
             .boolean_literal => |token| return .{ .constant = .{ .boolean = token.kind.boolean_literal } },
             .unit_literal => return .{ .constant = .unit },
-            .identifier, .index_expression => {
+            .identifier, .index_expression, .dereference_expression => {
                 const place = try self.buildPlace(node);
                 return self.evaluateIntoTemporary(node, type_id, .{ .copy = place });
             },
@@ -279,6 +280,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
             },
             .qualified_structure_literal => |structure_literal| return self.buildStructure(node, structure_literal.fields),
             .structure_literal => |structure_literal| return self.buildStructure(node, structure_literal.fields),
+            .reference_expression => |reference_expression| {
+                const place = try self.buildPlace(reference_expression.target);
+                return self.evaluateIntoTemporary(node, type_id, .{ .reference_to = place });
+            },
             .slice_expression => |*slice_expression| return self.buildSlicePart(node, slice_expression),
             .array_literal => |array_literal| {
                 const elements = try self.arena.alloc(Operand, array_literal.elements.len);
@@ -352,7 +357,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
                 const callee = try self.resolveCallee(call_expression.callee);
                 var arguments = std.ArrayList(Operand).empty;
                 if (callee.receiver) |receiver| {
-                    try arguments.append(self.arena, try self.buildExpression(receiver));
+                    try arguments.append(self.arena, if (callee.borrowed_receiver_type_id) |borrowed_type_id|
+                        try self.evaluateIntoTemporary(receiver, borrowed_type_id, .{ .reference_to = try self.buildPlace(receiver) })
+                    else
+                        try self.buildExpression(receiver));
                 }
                 for (call_expression.arguments) |*argument| {
                     try arguments.append(self.arena, try self.buildExpression(argument));
@@ -377,6 +385,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
             .instance_method_access => |method| .{
                 .function_symbol_id = method.function_symbol_id,
                 .receiver = callee_node.kind.member_expression.base,
+                .borrowed_receiver_type_id = method.borrowed_receiver_type_id,
             },
             .type_function_access => |function| .{ .function_symbol_id = function.function_symbol_id, .receiver = null },
             else => unreachable,
@@ -579,6 +588,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
                     return self.projectPlace(base, .{ .field_index = field_access.field_index });
                 },
                 else => {},
+            },
+            .dereference_expression => |dereference_expression| {
+                const base = try self.buildPlace(dereference_expression.base);
+                return self.projectPlace(base, .dereference);
             },
             .index_expression => |index_expression| {
                 const base_type_id = self.getNodeTypeId(index_expression.base);

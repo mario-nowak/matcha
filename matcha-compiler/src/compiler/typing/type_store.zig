@@ -6,6 +6,7 @@ const TypeKind = @import("type.zig").TypeKind;
 const Type = @import("type.zig").Type;
 const ArrayType = @import("type.zig").ArrayType;
 const SliceType = @import("type.zig").SliceType;
+const ReferenceType = @import("type.zig").ReferenceType;
 const PreliminaryType = @import("type.zig").PreliminaryType;
 
 /// Table for storing types by their ID.
@@ -16,6 +17,7 @@ pub const TypeStore = struct {
     next_type_id: TypeId,
     type_id_by_array_type: std.AutoHashMap(ArrayType, TypeId),
     type_id_by_slice_type: std.AutoHashMap(SliceType, TypeId),
+    type_id_by_reference_type: std.AutoHashMap(ReferenceType, TypeId),
     unit_type_id: TypeId,
     boolean_type_id: TypeId,
     type_id_by_integer_type: std.EnumArray(symbols.IntegerType, TypeId),
@@ -43,6 +45,7 @@ pub const TypeStore = struct {
             .next_type_id = 0,
             .type_id_by_array_type = std.AutoHashMap(ArrayType, TypeId).init(arena),
             .type_id_by_slice_type = std.AutoHashMap(SliceType, TypeId).init(arena),
+            .type_id_by_reference_type = std.AutoHashMap(ReferenceType, TypeId).init(arena),
             .unit_type_id = undefined,
             .boolean_type_id = undefined,
             .type_id_by_integer_type = .initUndefined(),
@@ -122,6 +125,16 @@ pub const TypeStore = struct {
 
         const type_id = try self.addType(.{ .slice = slice_type });
         try self.type_id_by_slice_type.put(slice_type, type_id);
+        return type_id;
+    }
+
+    pub fn getOrCreateReferenceType(self: *@This(), reference_type: ReferenceType) !TypeId {
+        if (self.type_id_by_reference_type.get(reference_type)) |existing_type_id| {
+            return existing_type_id;
+        }
+
+        const type_id = try self.addType(.{ .reference = reference_type });
+        try self.type_id_by_reference_type.put(reference_type, type_id);
         return type_id;
     }
 

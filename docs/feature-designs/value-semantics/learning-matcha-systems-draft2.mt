@@ -178,7 +178,7 @@ path_end.*.x = 2;                  // The last use of `path_end`.
 var numbers: [4]int = [1, 2, 3, 4];
 val first_two = numbers[0..2];     // []int
 val first = first_two[0];          // Reads `numbers[0]`. The last use of `first_two`.
-val last_two = &numbers[2..4];     // [&]int, allowed because `numbers` is a var
+val last_two = numbers[&2..4];     // [&]int, allowed because `numbers` is a var. The sign is in the brackets, as in the type.
 last_two[0] = 30;                  // Writes to `numbers[2]`.
 
 // The compiler does not tell indexes apart. Each index and each range counts as the place `numbers[_]`.
@@ -216,7 +216,7 @@ val allocator = heap.page_allocator;
 // A `Box<T>` owns exactly one value on the heap. It is the only pointer to that value.
 // Creating it allocates, so it takes the allocator and needs `try`.
 val boxed_point = try Box(Point { x = 1, y = 2 }, allocator);
-// Nothing is freed on its own. An owner must be consumed on every path: moved, or freed with `free(^x)`.
+// Nothing is freed on its own. An owner must be consumed on every path: moved, or freed with `free(x)`.
 // `free` takes no allocator, because the box remembers its own.
 
 // An assignment moves the box: only the pointer is copied, and the old name is consumed.
@@ -231,40 +231,40 @@ val point_reader = moved_point.get();  // point_reader -> moved_point
 // val other_box = moved_point;        // error: `point_reader` points into `moved_point`
 val reader_x = point_reader.*.x;       // The last use. `moved_point` can move again.
 
-// A `^` parameter takes ownership. The call shows `^` too, and the argument is consumed.
-item consumePoint(^point: Box<Point>): unit = {
-    free(^point);                  // Without this line: error, `point` is still owned at the end of the function.
+// A parameter without a sign takes the value. For a type that cannot be copied, the call consumes the argument.
+item consumePoint(point: Box<Point>): unit = {
+    free(point);                   // Without this line: error, `point` is still owned at the end of the function.
 };
-consumePoint(^moved_point);
+consumePoint(moved_point);
 // moved_point.get(); // error: `moved_point` was moved into `consumePoint`
 
-// `defer free(^x);` right after the declaration frees `x` at the end of the block, on every way out.
+// `defer free(x);` right after the declaration frees `x` at the end of the block, on every way out.
 // A free is a move, so it is an error while a reference into the value is in use.
 // `free` takes apart everything that only owns memory: a list of boxes frees the boxes too.
 // The rest of this file leaves out the frees at the end of the program.
 var current = try Box(Point { x = 0, y = 0 }, allocator);
-defer free(^current);
+defer free(current);
 
 // An assignment cannot overwrite an owner, because the old value would be lost. `replace` gives it back.
 // current = try Box(Point { x = 1, y = 1 }, allocator); // error: the old box in `current` is still owned
-free(^replace(&current, try Box(Point { x = 1, y = 1 }, allocator)));
+free(replace(&current, try Box(Point { x = 1, y = 1 }, allocator)));
 
 // A `List<T>` owns a growable buffer of values on the heap. It is the only pointer to that buffer.
 // It gets its allocator once and stores it. An empty list allocates nothing, so it needs no `try`.
 var points = List<Point>.empty(allocator);
 
-// `append(self: &List<T>, ^element: T): unit ! OutOfMemory` can allocate, so it needs `try`.
-// `^` works like an assignment: a plain value is copied, and an owner is moved.
-try points.append(^cursor);        // `Point` is plain: `cursor` is copied and stays usable.
+// `append(self: &List<T>, element: T): unit ! OutOfMemory` can allocate, so it needs `try`.
+// An argument works like an assignment: a plain value is copied, and an owner is moved.
+try points.append(cursor);         // `Point` is plain: `cursor` is copied and stays usable.
 var boxes = List<Box<Point>>.empty(allocator);
 val boxed_cursor = try Box(cursor, allocator);
-try boxes.append(^boxed_cursor);   // `Box` is an owner: `boxed_cursor` is consumed.
+try boxes.append(boxed_cursor);    // `Box` is an owner: `boxed_cursor` is consumed.
 
 // `items(self: *List<T>): []T -> self.*` returns a read slice of all elements.
 val point_items = points.items();  // point_items -> points
-// try points.append(^origin);     // error: `append` writes `points`, and `point_items` points into it
+// try points.append(origin);      // error: `append` writes `points`, and `point_items` points into it
 val first_point_x = point_items[0].x; // The last use. `points` is free again.
-try points.append(^origin);        // OK. The buffer may move now, and no slice can see it.
+try points.append(origin);         // OK. The buffer may move now, and no slice can see it.
 
 // Writing needs a second method: `mutableItems(self: &List<T>): [&]T -> self.*` returns a write slice.
 val writable_points = points.mutableItems(); // writable_points -> points
@@ -274,7 +274,7 @@ writable_points[0].x = 10;         // Writes to the first element. The last use.
 // The slice is in use until the loop ends, so the list is locked for the whole loop.
 for point in points.mutableItems() {
     point.*.x += 1;                // `point` is a `&Point`. Writes to the element.
-    // try points.append(^origin); // error: the loop's slice points into `points`
+    // try points.append(origin); // error: the loop's slice points into `points`
 }
 
 // A structure that must not be copied says so: `moving structure`. An assignment moves it, like a `Box`.
@@ -285,16 +285,15 @@ item Polygon = moving structure {
 // A `List` or `&` field in a plain `structure` is an error at the declaration.
 // So a change from copy to move is always visible in the declaration. It cannot hide in a new field.
 
-// A parameter of a moving type needs a sign: `*` reads, `&` writes, `^` takes ownership.
+// A parameter has one of three forms: `*T` reads, `&T` writes, and `T` takes the value. A moving value is then consumed.
 item countCorners(polygon: *Polygon): int = polygon.*.corners.items().length;
-// item countCorners(polygon: Polygon): int = ...; // error: a moving value cannot be copied in silently
 var shape = Polygon { corners = List<Point>.empty(allocator) };
 val corner_count = countCorners(*shape); // The borrow is visible at the call.
 
 // A function can create an owner and return it. The return moves it to the caller, and the caller owns it.
 item createSquare(allocator: Allocator): Polygon ! OutOfMemory = {
     var corners = List<Point>.empty(allocator);
-    try corners.append(^Point { x = 0, y = 0 });
+    try corners.append(Point { x = 0, y = 0 });
     return Polygon { corners = corners }; // `corners` moves into the result. Nothing is freed here.
 };
 val square = try createSquare(allocator);
@@ -319,7 +318,7 @@ item last[nodes](node: *Node[nodes] -> nodes): *Node[nodes] -> nodes = ...;
 
 // An arena owns many values and frees them all at once. The arena itself is an owner, freed like a box.
 var scratch = Arena.empty(allocator);
-defer free(^scratch);              // Blocked while a value from `scratch` is in use.
+defer free(scratch);               // Blocked while a value from `scratch` is in use.
 
 // A value in an arena is not an owner. `create` moves it into a new place in the arena and gives a reference.
 val near = try scratch.create(Point { x = 1, y = 2 });        // *Point, near -> scratch
@@ -336,18 +335,18 @@ item makePoint(arena: *Arena, x: int): *Point -> new arena.* ! OutOfMemory = try
 
 // A function that can fail says `!` after its result. `try` passes a failure on to the caller.
 // Each way out of a block ends its names: its end, a `return`, and a failure. Each must account for each owner.
-// `errdefer free(^x);` frees only when the block is left through a failure.
+// `errdefer free(x);` frees only when the block is left through a failure.
 item collectBoxes(allocator: Allocator): List<Box<Point>> ! OutOfMemory = {
     var collected = List<Box<Point>>.empty(allocator);
-    errdefer free(^collected);     // On success, `collected` is returned instead.
+    errdefer free(collected);      // On success, `collected` is returned instead.
     val single = try Box(Point { x = 0, y = 0 }, allocator);
-    try collected.append(^single);
+    try collected.append(single);
     return collected;
 };
 
-// A value passed with `^` belongs to the call, also when the call fails. So an `errdefer` for it would free it twice:
-//     errdefer free(^single);
-//     try collected.append(^single); // error: if `append` fails, it has already consumed `single`
+// A consumed argument belongs to the call, also when the call fails. So an `errdefer` for it would free it twice:
+//     errdefer free(single);
+//     try collected.append(single); // error: if `append` fails, it has already consumed `single`
 // An `errdefer` fits only values that stay in the function.
 
 // Resources
@@ -355,7 +354,7 @@ item collectBoxes(allocator: Allocator): List<Box<Point>> ! OutOfMemory = {
 // A resource such as a `File` has effects when it ends. It is consumed like any owner: `file.close()`.
 // A destructor cannot fail. Work that can fail, such as `flush`, is a separate method that keeps the file open.
 // A list of resources is consumed by a loop that moves each element out:
-//     for ^file in drain(^files) {
+//     for file in drain(files) {
 //         file.close();
 //     }
 
@@ -373,6 +372,7 @@ addToTotal(5);
 addToTotal(1);                     // The last use. `total` is free again.
 
 // A move into a closure is written in a list in front: `[^name]`. It happens when the closure is created.
+// Closures are the last use of `^`. It may become a word, see section 8 of `linearity-and-allocators.md`.
 val countSquareCorners = [^square] () => countCorners(*square); // The closure owns `square` now.
 // countCorners(*square);          // error: `square` was moved into `countSquareCorners`
 // A closure that owns something, or captures a `&`, is moving too: an assignment moves it.
@@ -430,8 +430,8 @@ item first<T: Copyable>(items: []T): T = items[0];
 // `T` brings its places along, so the result needs no arrow. It works like a name for the places of a `T`.
 // With `T = Point`, the result points nowhere. With `T = *Point`, it points at the element's target. One signature fits both.
 val first_corner = first(points.items()); // `Point` copies, so nothing is blocked.
-// `append` follows the same rule: `append<T>(self: &List<T>, ^element: T)`. After the call, an element may be the new one.
-// So does an opaque `Map`: `insert(self: &Map<K, V>, ^key: K, ^value: V)`. Its keys and values stay apart.
+// `append` follows the same rule: `append<T>(self: &List<T>, element: T)`. After the call, an element may be the new one.
+// So does an opaque `Map`: `insert(self: &Map<K, V>, key: K, value: V)`. Its keys and values stay apart.
 item swap<T>(first: &T, second: &T): unit = ...;
 
 // A closure that gives a `U` may take it from its argument or from its captures. How `map` says that is open:

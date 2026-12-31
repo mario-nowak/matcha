@@ -21,6 +21,7 @@ pub const LoweredProgram = struct {
             .field_index => |field_index| type_store.getType(type_id).structure.fields[field_index].type_id,
             .payload_case_index => |case_index| type_store.getType(type_id).@"union".cases[case_index].type_id,
             .element_index => type_store.getElementTypeId(type_id).?,
+            .dereference => type_store.getType(type_id).reference.target_type_id,
         };
     }
 };
@@ -63,6 +64,7 @@ pub const Projection = union(enum) {
     field_index: u32,
     payload_case_index: u32,
     element_index: Operand,
+    dereference,
 };
 
 pub const Operand = union(enum) {
@@ -130,6 +132,7 @@ pub const Value = union(enum) {
     },
     active_union_case_index_of: Place,
     slice_length_of: Place,
+    reference_to: Place,
     slice_part: struct {
         slice: Place,
         start: Operand,

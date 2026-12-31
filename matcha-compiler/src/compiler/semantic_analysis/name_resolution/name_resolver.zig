@@ -291,6 +291,8 @@ pub const NameResolver = struct {
             .structure_literal => |structure_literal| try self.resolveStructureLiteralNode(structure_literal, environment),
             .array_literal => |array_literal| try self.resolveArrayLiteralNode(array_literal, environment),
             .index_expression => |index_expression| try self.resolveIndexExpressionNode(index_expression, environment),
+            .reference_expression => |reference_expression| try self.resolveNode(reference_expression.target, environment),
+            .dereference_expression => |dereference_expression| try self.resolveNode(dereference_expression.base, environment),
             .slice_expression => |slice_expression| {
                 try self.resolveNode(slice_expression.base, environment);
                 if (slice_expression.start) |start| try self.resolveNode(start, environment);
@@ -678,6 +680,7 @@ pub const NameResolver = struct {
             try parameter_symbol_ids.append(self.arena, parameter_id);
         }
 
+        try self.rejectReferenceType(function_definition.return_type_annotation, "a function cannot return a reference yet");
         const return_type_reference = try self.resolveTypeExpression(function_definition.return_type_annotation, module_scope);
         try self.resolveNode(function_definition.body_expression, .{
             .node_scope = &function_scope,
@@ -715,6 +718,7 @@ pub const NameResolver = struct {
             }
             try member_kind_by_name.put(field_name, .field);
 
+            try self.rejectReferenceType(field.type_annotation, "a structure field cannot hold a reference yet");
             try resolved_fields.append(self.arena, .{
                 .name = field_name,
                 .type_reference = try self.resolveTypeExpression(field.type_annotation, module_scope),
@@ -779,6 +783,9 @@ pub const NameResolver = struct {
             }
             try member_kind_by_name.put(case_name, .case);
 
+            if (case.type_annotation) |type_annotation| {
+                try self.rejectReferenceType(type_annotation, "a union case cannot hold a reference yet");
+            }
             try resolved_cases.append(self.arena, .{
                 .name = case_name,
                 .type_reference = if (case.type_annotation) |type_annotation|
@@ -846,13 +853,25 @@ pub const NameResolver = struct {
                     }
                 };
             },
+            .reference => |reference_type_expression| block: {
+                try self.rejectReferenceType(reference_type_expression.target_type, "a reference to a reference is not supported yet");
+                const target_type_reference = try self.arena.create(symbols.ResolvedTypeReference);
+                target_type_reference.* = try self.resolveTypeExpression(reference_type_expression.target_type, module_scope);
+
+                break :block .{ .reference = .{
+                    .access = reference_type_expression.access,
+                    .target_type_reference = target_type_reference,
+                } };
+            },
             .slice => |slice_type_expression| block: {
+                try self.rejectReferenceType(slice_type_expression.element_type, "a slice cannot hold references yet");
                 const element_type_reference = try self.arena.create(symbols.ResolvedTypeReference);
                 element_type_reference.* = try self.resolveTypeExpression(slice_type_expression.element_type, module_scope);
 
                 break :block .{ .slice = .{ .element_type_reference = element_type_reference } };
             },
             .array => |array_type_expression| block: {
+                try self.rejectReferenceType(array_type_expression.element_type, "an array cannot hold references yet");
                 const element_type_reference = try self.arena.create(symbols.ResolvedTypeReference);
                 element_type_reference.* = try self.resolveTypeExpression(array_type_expression.element_type, module_scope);
 
@@ -862,6 +881,17 @@ pub const NameResolver = struct {
                 } };
             },
         };
+    }
+
+    // Without these places, a reference can only go down into a call. So it never outlives the function that holds its target, even without a reference checker.
+    fn rejectReferenceType(self: *@This(), type_expression: *const type_expressions.TypeExpression, message: []const u8) CompileError!void {
+        switch (type_expression.*) {
+            .reference => |reference_type_expression| {
+                try self.diagnostic_store.emitErrorFromToken(reference_type_expression.sign_token, message);
+                return error.DiagnosticsEmitted;
+            },
+            else => {},
+        }
     }
 
     fn validateIdentifierIsAvailable(

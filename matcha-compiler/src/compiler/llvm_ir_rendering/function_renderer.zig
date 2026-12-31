@@ -240,6 +240,11 @@ pub const FunctionRenderer = struct {
                 const length_address = try self.renderSliceLengthAddress(try self.renderPlaceAddress(place));
                 try self.renderScalarStore(type_id, address, try self.writer.writeValue("load i64, ptr {s}", .{length_address}));
             },
+            .reference_to => |place| {
+                // A value without a size has no stack memory that a reference could point to.
+                const is_empty = self.type_layouts.getValueClass(self.getPlaceTypeId(place)) == .empty;
+                try self.writer.writeLine("store ptr {s}, ptr {s}", .{ if (is_empty) "null" else try self.renderPlaceAddress(place), address });
+            },
             .slice_part => |slice_part| {
                 const start = try self.renderIndexOperand(slice_part.start);
                 const end = try self.renderIndexOperand(slice_part.end);
@@ -422,6 +427,7 @@ pub const FunctionRenderer = struct {
         const llvm_type = try self.type_layouts.getLlvmType(type_id);
         return switch (projection) {
             .field_index => |field_index| self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, field_index }),
+            .dereference => self.writer.writeValue("load ptr, ptr {s}", .{address}),
             .payload_case_index => self.writer.writeValue("getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}", .{ llvm_type, address, type_layouts_module.union_payload_field }),
             .element_index => |index| block: {
                 const element_type_id = self.lowered_program.getProjectedTypeId(type_id, projection);
