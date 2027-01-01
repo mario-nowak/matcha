@@ -86,7 +86,7 @@ const Use = enum {
     }
 };
 
-// Checks the rules L1 to L5 of `path-model.md`. The type checker already covers L4.
+// The type checker already rejects a write to a `val` or through a `*T`, so those checks are missing here on purpose.
 pub const ReferenceChecker = struct {
     arena: std.mem.Allocator,
     diagnostic_store: *diagnostics.DiagnosticStore,
