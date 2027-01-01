@@ -1,4 +1,4 @@
-import re, subprocess, os, sys, json
+import re, subprocess, json
 R = "/Users/marionowak/projects/matcha/experiments/readability-test/reading"
 P = "/private/tmp/claude-501/s/087276385691/scratchpad/readability/probes"
 CHK = "/Users/marionowak/projects/matcha/experiments/reference-checker"
