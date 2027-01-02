@@ -23,7 +23,7 @@ pub const DiagnosticRenderer = struct {
     fn renderMessageWithSource(
         writer: *std.Io.Writer,
         source_registry: *const SourceRegistry,
-        kind: []const u8,
+        message_kind: []const u8,
         message: []const u8,
         span: DiagnosticSpan,
     ) !void {
@@ -35,7 +35,7 @@ pub const DiagnosticRenderer = struct {
         const caret_count = if (span.byte_len == 0) @as(usize, 1) else span.byte_len;
         const caret_padding = if (column_number > 0) column_number - 1 else 0;
 
-        try writer.print("{s}: {s}\n", .{ kind, message });
+        try writer.print("{s}: {s}\n", .{ message_kind, message });
         try writer.print(" --> {s}:{d}:{d}\n", .{ source_file.path, line_number, column_number });
         try writeGutter(writer, gutter_width, null);
         try writer.writeAll("\n");

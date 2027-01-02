@@ -3,35 +3,32 @@ const ast = @import("ast");
 const diagnostics = @import("diagnostics");
 const program_lowering = @import("program_lowering");
 const CompileError = diagnostics.CompileError;
-const FunctionControlFlowGraph = program_lowering.FunctionControlFlowGraph;
 const Instruction = program_lowering.Instruction;
 const LocalId = program_lowering.LocalId;
 const LoweredProgram = program_lowering.LoweredProgram;
 
-const function_references_module = @import("function_references.zig");
-const FunctionReferences = function_references_module.FunctionReferences;
-const ReferenceId = function_references_module.ReferenceId;
-const InstructionPosition = @import("instruction_position.zig").InstructionPosition;
+const FunctionToCheck = @import("function_to_check.zig").FunctionToCheck;
 const LaterReferenceUseAnalyzer = @import("later_reference_use_analyzer.zig").LaterReferenceUseAnalyzer;
-const reference_target_analyzer_module = @import("reference_target_analyzer.zig");
-const ReferenceTarget = reference_target_analyzer_module.ReferenceTarget;
-const ReferenceTargetAnalyzer = reference_target_analyzer_module.ReferenceTargetAnalyzer;
-const ReferencesAtProgramPoint = reference_target_analyzer_module.ReferencesAtProgramPoint;
-const place_path = @import("place_path.zig");
-const PlacePath = place_path.PlacePath;
+const PlaceAccessReach = @import("place_path.zig").PlaceAccessReach;
+const PlacePath = @import("place_path.zig").PlacePath;
+const PossibleReferenceTargets = @import("possible_reference_targets.zig").PossibleReferenceTargets;
+const UsedReferenceTypedVariables = @import("possible_reference_targets.zig").UsedReferenceTypedVariables;
+const InstructionPosition = @import("program_point.zig").InstructionPosition;
+const ReferenceTarget = @import("reference_target.zig").ReferenceTarget;
+const ReferenceTargetAnalyzer = @import("reference_target_analyzer.zig").ReferenceTargetAnalyzer;
 const UnsafeReferenceUseReporter = @import("unsafe_reference_use_reporter.zig").UnsafeReferenceUseReporter;
 
 pub const PlaceAccess = enum {
     read,
     write,
     move,
-    take_read_reference,
-    take_write_reference,
+    create_read_reference,
+    create_write_reference,
 
-    fn getReferenceAccess(self: @This()) ast.ReferenceAccess {
+    fn getRequiredReferenceAccess(self: @This()) ast.ReferenceAccess {
         return switch (self) {
-            .read, .take_read_reference => .read,
-            .write, .move, .take_write_reference => .write,
+            .read, .create_read_reference => .read,
+            .write, .move, .create_write_reference => .write,
         };
     }
 
@@ -40,21 +37,23 @@ pub const PlaceAccess = enum {
             .read => "read",
             .write => "write to",
             .move => "move",
-            .take_read_reference => "take a read reference to",
-            .take_write_reference => "take a write reference to",
+            .create_read_reference => "take a read reference to",
+            .create_write_reference => "take a write reference to",
         };
     }
 };
 
-const InstructionContext = struct {
-    instruction: *const Instruction,
-    position: InstructionPosition,
-    references: *const ReferencesAtProgramPoint,
+pub const ConflictingReference = struct {
+    held_by_variable_id: LocalId,
+    reference_target: *const ReferenceTarget,
 };
 
-const ConflictingReference = struct {
-    reference_id: ReferenceId,
-    reference_target: *const ReferenceTarget,
+const InstructionToCheck = struct {
+    function_to_check: *const FunctionToCheck,
+    possible_reference_targets: *const PossibleReferenceTargets,
+    used_variables: *const UsedReferenceTypedVariables,
+    instruction: *const Instruction,
+    instruction_position: InstructionPosition,
 };
 
 // The type checker already rejects a write to a `val` or through a `*T`, so those checks are missing here on purpose.
@@ -62,130 +61,139 @@ pub const UnsafeReferenceUseChecker = struct {
     arena: std.mem.Allocator,
     later_reference_use_analyzer: *const LaterReferenceUseAnalyzer,
     reference_target_analyzer: *ReferenceTargetAnalyzer,
-    reporter: *UnsafeReferenceUseReporter,
-    function_references: *const FunctionReferences,
+    unsafe_reference_use_reporter: *UnsafeReferenceUseReporter,
 
     pub fn init(
         arena: std.mem.Allocator,
         later_reference_use_analyzer: *const LaterReferenceUseAnalyzer,
         reference_target_analyzer: *ReferenceTargetAnalyzer,
-        reporter: *UnsafeReferenceUseReporter,
+        unsafe_reference_use_reporter: *UnsafeReferenceUseReporter,
     ) @This() {
         return .{
             .arena = arena,
             .later_reference_use_analyzer = later_reference_use_analyzer,
             .reference_target_analyzer = reference_target_analyzer,
-            .reporter = reporter,
-            .function_references = undefined,
+            .unsafe_reference_use_reporter = unsafe_reference_use_reporter,
         };
     }
 
     pub fn checkProgram(self: *@This(), lowered_program: *const LoweredProgram) CompileError!void {
-        for (lowered_program.functions) |*function| {
-            try self.checkFunction(lowered_program, &function.control_flow_graph);
+        for (lowered_program.functions) |*lowered_function| {
+            try self.checkFunction(&.{ .lowered_program = lowered_program, .control_flow_graph = &lowered_function.control_flow_graph });
         }
     }
 
-    fn checkFunction(self: *@This(), lowered_program: *const LoweredProgram, control_flow_graph: *const FunctionControlFlowGraph) CompileError!void {
-        const function_references = try FunctionReferences.collect(self.arena, lowered_program, control_flow_graph);
-        if (function_references.getCount() == 0) return;
-        self.function_references = &function_references;
+    fn checkFunction(self: *@This(), function_to_check: *const FunctionToCheck) CompileError!void {
+        if (!function_to_check.hasReferenceTypedVariables()) return;
 
-        const used_from_each_program_point_on = try self.later_reference_use_analyzer.findReferencesUsedFromEachProgramPointOn(&function_references);
-        const references_at_each_program_point = try self.reference_target_analyzer.findReferencesAtEachProgramPoint(
-            &function_references,
-            used_from_each_program_point_on,
-        );
-        for (control_flow_graph.blocks, references_at_each_program_point, 0..) |*block, maybe_references_in_block, block_index| {
-            const references_in_block = maybe_references_in_block orelse continue;
-            for (block.instructions, references_in_block[0..block.instructions.len], 0..) |*instruction, *references, instruction_index| {
+        const later_reference_uses = try self.later_reference_use_analyzer.findLaterReferenceUses(function_to_check);
+        const possible_reference_targets = try self.reference_target_analyzer.findPossibleReferenceTargets(function_to_check, &later_reference_uses);
+        for (function_to_check.control_flow_graph.blocks, 0..) |*block, block_index| {
+            for (block.instructions, 0..) |*instruction, instruction_index| {
+                const instruction_position = InstructionPosition{ .block_index = @intCast(block_index), .instruction_index = @intCast(instruction_index) };
                 try self.checkInstruction(&.{
+                    .function_to_check = function_to_check,
+                    .possible_reference_targets = &possible_reference_targets,
+                    .used_variables = possible_reference_targets.getUsedVariablesAt(instruction_position.getProgramPointBefore()),
                     .instruction = instruction,
-                    .position = .{ .block_index = @intCast(block_index), .instruction_index = @intCast(instruction_index) },
-                    .references = references,
+                    .instruction_position = instruction_position,
                 });
             }
         }
     }
 
-    fn checkInstruction(self: *@This(), context: *const InstructionContext) CompileError!void {
-        switch (context.instruction.kind) {
+    fn checkInstruction(self: *@This(), instruction_to_check: *const InstructionToCheck) CompileError!void {
+        const function_to_check = instruction_to_check.function_to_check;
+        switch (instruction_to_check.instruction.kind) {
             .evaluate => |evaluate| switch (evaluate.value) {
-                .copy => |place| try self.checkAccess(context, place, if (self.isWriteReference(place)) .move else .read),
-                .active_union_case_index_of, .slice_length_of => |place| try self.checkAccess(context, place, .read),
-                .slice_part => |slice_part| try self.checkAccess(context, slice_part.slice, .read),
-                .reference_to => |place| {
-                    const created_reference_id = self.function_references.getReferenceId(evaluate.into_temporary).?;
-                    try self.checkAccess(context, place, switch (self.function_references.getAccess(created_reference_id)) {
-                        .read => .take_read_reference,
-                        .write => .take_write_reference,
+                .copy => |copied_place| {
+                    const is_whole_variable = copied_place.projections.len == 0;
+                    const is_moved = is_whole_variable and function_to_check.getReferenceAccess(copied_place.local_id) == .write;
+                    try self.checkPlaceAccess(instruction_to_check, copied_place, if (is_moved) .move else .read);
+                },
+                .active_union_case_index_of, .slice_length_of => |read_place| try self.checkPlaceAccess(instruction_to_check, read_place, .read),
+                .slice_part => |slice_part| try self.checkPlaceAccess(instruction_to_check, slice_part.slice, .read),
+                .reference_to => |referenced_place| {
+                    const created_reference_access = function_to_check.getReferenceAccess(evaluate.into_temporary).?;
+                    try self.checkPlaceAccess(instruction_to_check, referenced_place, switch (created_reference_access) {
+                        .read => .create_read_reference,
+                        .write => .create_write_reference,
                     });
                 },
                 .string_literal, .unary, .binary, .structure, .array, .union_case, .call => {},
             },
-            .store => |store| try self.checkAccess(context, store.place, .write),
-            .end_binding => |local_id| try self.checkEndOfBinding(context, local_id),
+            .store => |store| try self.checkPlaceAccess(instruction_to_check, store.place, .write),
+            .end_binding => |ended_variable_id| try self.checkEndOfBinding(instruction_to_check, ended_variable_id),
             .check_index, .check_range => {},
         }
     }
 
-    fn checkAccess(self: *@This(), context: *const InstructionContext, place: program_lowering.Place, access: PlaceAccess) CompileError!void {
-        const replaces_whole_local = access == .write and place.projections.len == 0;
-        if (!replaces_whole_local) try self.checkThatReferenceWasNotMoved(context, place.local_id);
+    fn checkPlaceAccess(
+        self: *@This(),
+        instruction_to_check: *const InstructionToCheck,
+        accessed_place: program_lowering.Place,
+        place_access: PlaceAccess,
+    ) CompileError!void {
+        const replaces_whole_variable = place_access == .write and accessed_place.projections.len == 0;
+        if (!replaces_whole_variable) try self.checkThatVariableWasNotMoved(instruction_to_check, accessed_place.local_id);
 
-        const path = try PlacePath.fromPlace(self.arena, place);
-        const reach: place_path.Reach = if (access == .write) .memory_of_place else .memory_of_place_and_targets_of_its_references;
-        const conflict = self.findConflictingReference(context, &path, access.getReferenceAccess(), reach) orelse return;
-        return self.reporter.rejectConflictingAccess(
-            self.function_references,
-            context.position,
-            access,
-            &path,
-            conflict.reference_target,
-            self.function_references.getLocalId(conflict.reference_id),
+        const accessed_path = try PlacePath.fromPlace(self.arena, accessed_place);
+        const conflicting_reference = findConflictingReference(
+            instruction_to_check,
+            &accessed_path,
+            place_access.getRequiredReferenceAccess(),
+            if (place_access == .write) .memory_of_place else .memory_of_place_and_targets_of_its_references,
+        ) orelse return;
+        return self.unsafe_reference_use_reporter.rejectConflictingPlaceAccess(
+            instruction_to_check.function_to_check,
+            instruction_to_check.instruction_position,
+            place_access,
+            &accessed_path,
+            &conflicting_reference,
         );
     }
 
-    fn checkThatReferenceWasNotMoved(self: *@This(), context: *const InstructionContext, local_id: LocalId) CompileError!void {
-        const reference_id = self.function_references.getReferenceId(local_id) orelse return;
-        const reference = context.references.findReference(reference_id) orelse return;
-        const moved_at = reference.moved_at orelse return;
-        return self.reporter.rejectUseOfMovedReference(self.function_references, context.position, local_id, moved_at);
-    }
-
-    fn checkEndOfBinding(self: *@This(), context: *const InstructionContext, local_id: LocalId) CompileError!void {
-        const path = PlacePath{ .root = local_id, .steps = &.{} };
-        const conflict = self.findConflictingReference(context, &path, .write, .memory_of_place) orelse return;
-        return self.reporter.rejectReferenceToEndedBinding(
-            self.function_references,
-            context.position,
-            conflict.reference_target,
-            self.function_references.getLocalId(conflict.reference_id),
+    fn checkThatVariableWasNotMoved(self: *@This(), instruction_to_check: *const InstructionToCheck, variable_id: LocalId) CompileError!void {
+        const used_variable = instruction_to_check.used_variables.findVariable(variable_id) orelse return;
+        const moved_at = used_variable.moved_at orelse return;
+        return self.unsafe_reference_use_reporter.rejectUseOfMovedVariable(
+            instruction_to_check.function_to_check,
+            instruction_to_check.instruction_position,
+            variable_id,
+            moved_at,
         );
     }
 
-    fn findConflictingReference(
-        self: *const @This(),
-        context: *const InstructionContext,
-        accessed_path: *const PlacePath,
-        access: ast.ReferenceAccess,
-        reach: place_path.Reach,
-    ) ?ConflictingReference {
-        for (context.references.used_references.items) |*reference| {
-            var reference_target_ids = reference.reference_targets.iterate();
-            while (reference_target_ids.next()) |reference_target_id| {
-                const reference_target = self.reference_target_analyzer.getReferenceTarget(reference_target_id);
-                if (access == .read and reference_target.reference_access == .read) continue;
-                if (!reference_target.path.isTouchedByAccessTo(accessed_path, reach)) continue;
-                return .{ .reference_id = reference.reference_id, .reference_target = reference_target };
-            }
-        }
-        return null;
-    }
-
-    fn isWriteReference(self: *const @This(), place: program_lowering.Place) bool {
-        if (place.projections.len > 0) return false;
-        const reference_id = self.function_references.getReferenceId(place.local_id) orelse return false;
-        return self.function_references.getAccess(reference_id) == .write;
+    fn checkEndOfBinding(self: *@This(), instruction_to_check: *const InstructionToCheck, ended_variable_id: LocalId) CompileError!void {
+        const path_of_ended_variable = PlacePath{ .root_variable_id = ended_variable_id, .steps = &.{} };
+        const conflicting_reference = findConflictingReference(
+            instruction_to_check,
+            &path_of_ended_variable,
+            .write,
+            .memory_of_place,
+        ) orelse return;
+        return self.unsafe_reference_use_reporter.rejectReferenceToEndedBinding(
+            instruction_to_check.function_to_check,
+            instruction_to_check.instruction_position,
+            &conflicting_reference,
+        );
     }
 };
+
+fn findConflictingReference(
+    instruction_to_check: *const InstructionToCheck,
+    accessed_path: *const PlacePath,
+    required_reference_access: ast.ReferenceAccess,
+    place_access_reach: PlaceAccessReach,
+) ?ConflictingReference {
+    for (instruction_to_check.used_variables.variables_sorted_by_id.items) |*used_variable| {
+        var reference_target_id_iterator = used_variable.possible_reference_target_ids.iterate();
+        while (reference_target_id_iterator.next()) |reference_target_id| {
+            const reference_target = instruction_to_check.possible_reference_targets.getReferenceTarget(reference_target_id);
+            if (required_reference_access == .read and reference_target.reference_access == .read) continue;
+            if (!reference_target.path.isTouchedByAccessTo(accessed_path, place_access_reach)) continue;
+            return .{ .held_by_variable_id = used_variable.variable_id, .reference_target = reference_target };
+        }
+    }
+    return null;
+}

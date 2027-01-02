@@ -1,7 +1,7 @@
 const std = @import("std");
 const program_lowering = @import("program_lowering");
 
-pub const Step = union(enum) {
+pub const PlacePathStep = union(enum) {
     field: u32,
     payload_case: u32,
     // The checker cannot tell indexes apart, so every element is the same place.
@@ -9,17 +9,17 @@ pub const Step = union(enum) {
     dereference,
 };
 
-pub const Reach = enum {
+pub const PlaceAccessReach = enum {
     memory_of_place,
     memory_of_place_and_targets_of_its_references,
 };
 
 pub const PlacePath = struct {
-    root: program_lowering.LocalId,
-    steps: []const Step,
+    root_variable_id: program_lowering.LocalId,
+    steps: []const PlacePathStep,
 
     pub fn fromPlace(arena: std.mem.Allocator, place: program_lowering.Place) !@This() {
-        const steps = try arena.alloc(Step, place.projections.len);
+        const steps = try arena.alloc(PlacePathStep, place.projections.len);
         for (place.projections, steps) |projection, *step| {
             step.* = switch (projection) {
                 .field_index => |field_index| .{ .field = field_index },
@@ -28,29 +28,29 @@ pub const PlacePath = struct {
                 .dereference => .dereference,
             };
         }
-        return .{ .root = place.local_id, .steps = steps };
+        return .{ .root_variable_id = place.local_id, .steps = steps };
     }
 
-    pub fn append(self: *const @This(), arena: std.mem.Allocator, steps: []const Step) !@This() {
-        return .{ .root = self.root, .steps = try std.mem.concat(arena, Step, &.{ self.steps, steps }) };
+    pub fn appendSteps(self: *const @This(), arena: std.mem.Allocator, steps: []const PlacePathStep) !@This() {
+        return .{ .root_variable_id = self.root_variable_id, .steps = try std.mem.concat(arena, PlacePathStep, &.{ self.steps, steps }) };
     }
 
     pub fn equals(self: *const @This(), other: *const @This()) bool {
-        if (self.root != other.root or self.steps.len != other.steps.len) return false;
+        if (self.root_variable_id != other.root_variable_id or self.steps.len != other.steps.len) return false;
         return self.countSharedSteps(other) == self.steps.len;
     }
 
-    pub fn isBehindReferenceIn(self: *const @This(), local_id: program_lowering.LocalId) bool {
-        return self.root == local_id and followsReference(self.steps);
+    pub fn leadsThroughReferenceIn(self: *const @This(), variable_id: program_lowering.LocalId) bool {
+        return self.root_variable_id == variable_id and containsDereference(self.steps);
     }
 
-    pub fn isTouchedByAccessTo(self: *const @This(), accessed: *const @This(), reach: Reach) bool {
-        if (self.root != accessed.root) return false;
-        const shared_step_count = self.countSharedSteps(accessed);
-        const own_rest = self.steps[shared_step_count..];
-        const accessed_rest = accessed.steps[shared_step_count..];
-        if (own_rest.len > 0 and accessed_rest.len > 0) return false;
-        return own_rest.len == 0 or reach == .memory_of_place_and_targets_of_its_references or !followsReference(own_rest);
+    pub fn isTouchedByAccessTo(self: *const @This(), accessed_path: *const @This(), reach: PlaceAccessReach) bool {
+        if (self.root_variable_id != accessed_path.root_variable_id) return false;
+        const shared_step_count = self.countSharedSteps(accessed_path);
+        const own_remaining_steps = self.steps[shared_step_count..];
+        const accessed_remaining_steps = accessed_path.steps[shared_step_count..];
+        if (own_remaining_steps.len > 0 and accessed_remaining_steps.len > 0) return false;
+        return own_remaining_steps.len == 0 or reach == .memory_of_place_and_targets_of_its_references or !containsDereference(own_remaining_steps);
     }
 
     fn countSharedSteps(self: *const @This(), other: *const @This()) usize {
@@ -60,7 +60,7 @@ pub const PlacePath = struct {
     }
 };
 
-fn followsReference(steps: []const Step) bool {
+fn containsDereference(steps: []const PlacePathStep) bool {
     for (steps) |step| {
         if (step == .dereference) return true;
     }
