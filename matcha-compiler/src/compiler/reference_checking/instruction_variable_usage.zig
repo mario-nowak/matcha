@@ -11,7 +11,7 @@ pub fn listReadVariableIds(arena: std.mem.Allocator, instruction: *const program
             try collectVariableIdsOfOperands(arena, &variable_ids, &.{store.value});
             if (store.place.projections.len > 0) try variable_ids.append(arena, store.place.local_id);
         },
-        .check_index, .check_range, .end_binding => {},
+        .check_index, .check_range, .end_referenced_binding => {},
     }
     return variable_ids.items;
 }
@@ -41,7 +41,7 @@ pub fn getReplacedVariableId(instruction: *const program_lowering.Instruction) ?
     return switch (instruction.kind) {
         .evaluate => |evaluate| evaluate.into_temporary,
         .store => |store| if (store.place.projections.len == 0) store.place.local_id else null,
-        .end_binding => |variable_id| variable_id,
+        .end_referenced_binding => |variable_id| variable_id,
         .check_index, .check_range => null,
     };
 }

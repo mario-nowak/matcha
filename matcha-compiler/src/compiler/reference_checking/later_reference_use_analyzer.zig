@@ -21,33 +21,49 @@ pub const LaterReferenceUseAnalyzer = struct {
     pub fn findLaterReferenceUses(self: *const @This(), function_to_check: *const FunctionToCheck) !LaterReferenceUses {
         const blocks = function_to_check.control_flow_graph.blocks;
         const used_variable_ids_by_program_point = try ProgramPointMap(VariableIdSet).initWithSameValue(self.arena, blocks, .{});
-        // In a loop, a block also depends on blocks above it. So this repeats until nothing new is found.
-        var has_changed = true;
-        while (has_changed) {
-            has_changed = false;
-            var block_index = blocks.len;
-            while (block_index > 0) {
-                block_index -= 1;
-                const block_id: BlockId = @fromBackingInt(@intCast(block_index));
-                const block = &blocks[block_index];
-                const variable_ids_used_after_block = used_variable_ids_by_program_point.get(.fromEndOfBlock(block_id, block));
-                for (SuccessorBlockIds.fromBlock(block).items()) |successor_block_id| {
-                    const variable_ids_used_from_successor_block = used_variable_ids_by_program_point.get(.fromStartOfBlock(successor_block_id));
-                    if (try variable_ids_used_after_block.addAllAndReportChange(self.arena, variable_ids_used_from_successor_block)) has_changed = true;
-                }
-
-                var used_variable_ids = try variable_ids_used_after_block.clone(self.arena);
-                var instruction_index: u32 = @intCast(block.instructions.len);
-                while (instruction_index > 0) {
-                    instruction_index -= 1;
-                    try self.updateUsesBeforeInstruction(function_to_check, &used_variable_ids, &block.instructions[instruction_index]);
-                    const instruction_position = InstructionPosition{ .block_id = block_id, .instruction_index = instruction_index };
-                    const variable_ids_used_from_instruction = used_variable_ids_by_program_point.get(instruction_position.getProgramPointBefore());
-                    if (try variable_ids_used_from_instruction.addAllAndReportChange(self.arena, &used_variable_ids)) has_changed = true;
-                }
-            }
-        }
+        while (try self.addUsesOfAllBlocksAndReportChange(function_to_check, &used_variable_ids_by_program_point)) {}
         return .{ .used_variable_ids_by_program_point = used_variable_ids_by_program_point };
+    }
+
+    fn addUsesOfAllBlocksAndReportChange(
+        self: *const @This(),
+        function_to_check: *const FunctionToCheck,
+        used_variable_ids_by_program_point: *const ProgramPointMap(VariableIdSet),
+    ) !bool {
+        var has_changed = false;
+        var remaining_block_count = function_to_check.control_flow_graph.blocks.len;
+        while (remaining_block_count > 0) {
+            remaining_block_count -= 1;
+            const block_id: BlockId = @fromBackingInt(@intCast(remaining_block_count));
+            if (try self.addUsesOfBlockAndReportChange(function_to_check, used_variable_ids_by_program_point, block_id)) has_changed = true;
+        }
+        return has_changed;
+    }
+
+    fn addUsesOfBlockAndReportChange(
+        self: *const @This(),
+        function_to_check: *const FunctionToCheck,
+        used_variable_ids_by_program_point: *const ProgramPointMap(VariableIdSet),
+        block_id: BlockId,
+    ) !bool {
+        var has_changed = false;
+        const block = function_to_check.control_flow_graph.getBlock(block_id);
+        const variable_ids_used_after_block = used_variable_ids_by_program_point.get(.fromEndOfBlock(block_id, block));
+        for (SuccessorBlockIds.fromBlock(block).items()) |successor_block_id| {
+            const variable_ids_used_from_successor_block = used_variable_ids_by_program_point.get(.fromStartOfBlock(successor_block_id));
+            if (try variable_ids_used_after_block.addAllAndReportChange(self.arena, variable_ids_used_from_successor_block)) has_changed = true;
+        }
+
+        var used_variable_ids = try variable_ids_used_after_block.clone(self.arena);
+        var remaining_instruction_count: u32 = @intCast(block.instructions.len);
+        while (remaining_instruction_count > 0) {
+            remaining_instruction_count -= 1;
+            const instruction_position = InstructionPosition{ .block_id = block_id, .instruction_index = remaining_instruction_count };
+            try self.updateUsesBeforeInstruction(function_to_check, &used_variable_ids, &block.instructions[instruction_position.instruction_index]);
+            const variable_ids_used_from_instruction = used_variable_ids_by_program_point.get(instruction_position.getProgramPointBefore());
+            if (try variable_ids_used_from_instruction.addAllAndReportChange(self.arena, &used_variable_ids)) has_changed = true;
+        }
+        return has_changed;
     }
 
     fn updateUsesBeforeInstruction(

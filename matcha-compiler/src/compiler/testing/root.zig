@@ -13,3 +13,6 @@ pub const setupAnalyzedProgramFixture = @import("analyzed_program_helpers.zig").
 pub const setupProgramLowererFixture = @import("program_lowerer_helpers.zig").setupProgramLowererFixture;
 pub const printLoweredProgram = @import("program_lowerer_helpers.zig").printLoweredProgram;
 pub const setupUnsafeReferenceUseCheckerFixture = @import("unsafe_reference_use_checker_helpers.zig").setupUnsafeReferenceUseCheckerFixture;
+pub const setupReferenceAnalyzerFixture = @import("reference_analyzer_helpers.zig").setupReferenceAnalyzerFixture;
+pub const printLaterReferenceUsesBeforeEachLine = @import("reference_analyzer_helpers.zig").printLaterReferenceUsesBeforeEachLine;
+pub const printPossibleReferenceTargetsBeforeEachLine = @import("reference_analyzer_helpers.zig").printPossibleReferenceTargetsBeforeEachLine;

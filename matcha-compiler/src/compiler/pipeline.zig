@@ -22,7 +22,8 @@ pub fn generateLlvmIrFromFile(
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
     const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
-    const lowered_program = try lowerAndCheckProgram(arena, &analyzed_program, diagnostic_store);
+    const lowered_program = try lowerProgram(arena, &analyzed_program);
+    try checkReferenceUses(arena, &lowered_program, diagnostic_store);
     return renderLlvmIr(arena, io, &lowered_program, source_registry);
 }
 
@@ -97,15 +98,20 @@ fn renderLlvmIr(
     return llvm_ir_renderer.renderProgram(lowered_program);
 }
 
-fn lowerAndCheckProgram(
+fn lowerProgram(
     arena: std.mem.Allocator,
     analyzed_program: *const semantic_analysis.AnalyzedProgram,
-    diagnostic_store: *diagnostics.DiagnosticStore,
 ) !program_lowering.LoweredProgram {
     var function_control_flow_graph_builder = program_lowering.FunctionControlFlowGraphBuilder.init(arena);
     var program_lowerer = program_lowering.ProgramLowerer.init(arena, &function_control_flow_graph_builder);
-    const lowered_program = try program_lowerer.lowerProgram(analyzed_program);
+    return program_lowerer.lowerProgram(analyzed_program);
+}
 
+fn checkReferenceUses(
+    arena: std.mem.Allocator,
+    lowered_program: *const program_lowering.LoweredProgram,
+    diagnostic_store: *diagnostics.DiagnosticStore,
+) !void {
     const later_reference_use_analyzer = reference_checking.LaterReferenceUseAnalyzer.init(arena);
     var reference_target_analyzer = reference_checking.ReferenceTargetAnalyzer.init(arena);
     var unsafe_reference_use_reporter = reference_checking.UnsafeReferenceUseReporter.init(arena, diagnostic_store);
@@ -115,8 +121,7 @@ fn lowerAndCheckProgram(
         &reference_target_analyzer,
         &unsafe_reference_use_reporter,
     );
-    try unsafe_reference_use_checker.checkProgram(&lowered_program);
-    return lowered_program;
+    try unsafe_reference_use_checker.checkProgram(lowered_program);
 }
 
 fn generateControlFlowGraphTextFromFile(
@@ -127,7 +132,8 @@ fn generateControlFlowGraphTextFromFile(
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
     const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
-    const lowered_program = try lowerAndCheckProgram(arena, &analyzed_program, diagnostic_store);
+    const lowered_program = try lowerProgram(arena, &analyzed_program);
+    try checkReferenceUses(arena, &lowered_program, diagnostic_store);
     var lowered_program_printer = try program_lowering.LoweredProgramPrinter.init(arena, &lowered_program);
     return lowered_program_printer.printProgram();
 }

@@ -1,11 +1,12 @@
 const std = @import("std");
 const program_lowering = @import("program_lowering");
 
+const FunctionToCheck = @import("function_to_check.zig").FunctionToCheck;
+
 pub const PlacePathStep = union(enum) {
     field_index: u32,
     payload_case_index: u32,
-    // The checker cannot tell indexes apart, so every element is the same place.
-    element,
+    any_element,
     dereference,
 };
 
@@ -18,17 +19,23 @@ pub const PlacePath = struct {
     root_variable_id: program_lowering.LocalId,
     steps: []const PlacePathStep,
 
-    pub fn fromPlace(arena: std.mem.Allocator, place: program_lowering.Place) !@This() {
-        const steps = try arena.alloc(PlacePathStep, place.projections.len);
-        for (place.projections, steps) |projection, *step| {
-            step.* = switch (projection) {
-                .field_index => |field_index| .{ .field_index = field_index },
-                .payload_case_index => |case_index| .{ .payload_case_index = case_index },
-                .element_index => .element,
-                .dereference => .dereference,
-            };
+    pub fn fromPlace(arena: std.mem.Allocator, function_to_check: *const FunctionToCheck, place: program_lowering.Place) !@This() {
+        const lowered_program = function_to_check.lowered_program;
+        var steps = std.ArrayList(PlacePathStep).empty;
+        var type_id = function_to_check.getVariableTypeId(place.local_id);
+        for (place.projections) |projection| {
+            switch (projection) {
+                .field_index => |field_index| try steps.append(arena, .{ .field_index = field_index }),
+                .payload_case_index => |case_index| try steps.append(arena, .{ .payload_case_index = case_index }),
+                .element_index => {
+                    if (lowered_program.analyzed_program.type_store.getType(type_id) == .slice) try steps.append(arena, .dereference);
+                    try steps.append(arena, .any_element);
+                },
+                .dereference => try steps.append(arena, .dereference),
+            }
+            type_id = lowered_program.getProjectedTypeId(type_id, projection);
         }
-        return .{ .root_variable_id = place.local_id, .steps = steps };
+        return .{ .root_variable_id = place.local_id, .steps = steps.items };
     }
 
     pub fn appendSteps(self: *const @This(), arena: std.mem.Allocator, steps: []const PlacePathStep) !@This() {

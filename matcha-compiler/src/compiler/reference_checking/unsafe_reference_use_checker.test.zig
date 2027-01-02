@@ -357,6 +357,26 @@ pub const UnsafeReferenceUseChecker = struct {
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
+
+            test "accepts a write reference to a text while a byte of it is lent" {
+                const source =
+                    \\item read(byte: *u8): unit = unit;
+                    \\item shorten(text: &[]u8): unit = { text.* = text.*[1..]; };
+                    \\item main(): unit = {
+                    \\    var text = "abc";
+                    \\    val first = *text[0];
+                    \\    shorten(&text);
+                    \\    read(first);
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
+
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
+
+                try expect(fixture.diagnostic_store.items().len).toMatch(0);
+            }
         };
 
         pub const methods = struct {

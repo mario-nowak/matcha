@@ -176,7 +176,7 @@ pub const FunctionRenderer = struct {
                     try std.fmt.allocPrint(self.arena, ", i64 {s}, i1 zeroext {}, i64 {s}", .{ index, is_signed, length }),
                 );
             },
-            .end_binding => {},
+            .end_referenced_binding => {},
             .check_range => |check_range| {
                 const start = try self.renderIndexOperand(check_range.start);
                 const end = try self.renderIndexOperand(check_range.end);

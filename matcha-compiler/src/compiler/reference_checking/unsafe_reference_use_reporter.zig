@@ -6,14 +6,15 @@ const CompileError = diagnostics.CompileError;
 const BlockId = program_lowering.BlockId;
 const LocalId = program_lowering.LocalId;
 
+const ConflictingReference = @import("conflicting_reference.zig").ConflictingReference;
 const FunctionToCheck = @import("function_to_check.zig").FunctionToCheck;
 const IdSet = @import("id_set.zig").IdSet;
 const instruction_variable_usage = @import("instruction_variable_usage.zig");
+const PlaceAccess = @import("place_access.zig").PlaceAccess;
 const PlacePath = @import("place_path.zig").PlacePath;
+const printPlacePath = @import("place_path_printer.zig").printPlacePath;
 const InstructionPosition = @import("program_point.zig").InstructionPosition;
 const SuccessorBlockIds = @import("successor_block_ids.zig").SuccessorBlockIds;
-const ConflictingReference = @import("unsafe_reference_use_checker.zig").ConflictingReference;
-const PlaceAccess = @import("unsafe_reference_use_checker.zig").PlaceAccess;
 
 pub const UnsafeReferenceUseReporter = struct {
     arena: std.mem.Allocator,
@@ -36,14 +37,14 @@ pub const UnsafeReferenceUseReporter = struct {
     ) CompileError {
         const reference_target = conflicting_reference.reference_target;
         const message = try std.fmt.allocPrint(self.arena, "cannot {s} {s} while a {s} reference to {s} is still in use", .{
-            place_access.describe(),
+            describePlaceAccess(place_access),
             try self.describePath(function_to_check, accessed_path),
-            @tagName(reference_target.reference_access),
-            if (reference_target.path.equals(accessed_path)) "it" else try self.describePath(function_to_check, &reference_target.path),
+            @tagName(reference_target.created_reference.access),
+            if (reference_target.path_to_target.equals(accessed_path)) "it" else try self.describePath(function_to_check, &reference_target.path_to_target),
         });
         const token_of_next_read = try self.findTokenOfNextRead(function_to_check, conflicting_reference.held_by_variable_id, instruction_position);
-        try self.diagnostic_store.emitErrorWithNotes(getTokenOfInstruction(function_to_check, instruction_position), message, &.{
-            .fromToken(getTokenOfInstruction(function_to_check, reference_target.reference_created_at), "the reference is created here"),
+        try self.diagnostic_store.emitErrorFromTokenWithNotes(getTokenOfInstruction(function_to_check, instruction_position), message, &.{
+            .fromToken(getTokenOfInstruction(function_to_check, reference_target.created_reference.created_at), "the reference is created here"),
             .fromToken(token_of_next_read, "the reference is still used here"),
         });
         return error.DiagnosticsEmitted;
@@ -69,7 +70,7 @@ pub const UnsafeReferenceUseReporter = struct {
             const message = try std.fmt.allocPrint(self.arena, "'{s}' was moved and cannot be used anymore", .{variable_name});
             const note_message = try std.fmt.allocPrint(self.arena, "it is moved here, '&{s}.*' would lend it instead", .{variable_name});
             const token_of_move = getTokenOfInstruction(function_to_check, moved_at);
-            try self.diagnostic_store.emitErrorWithNotes(token_of_use, message, &.{.fromToken(token_of_move, note_message)});
+            try self.diagnostic_store.emitErrorFromTokenWithNotes(token_of_use, message, &.{.fromToken(token_of_move, note_message)});
         }
         return error.DiagnosticsEmitted;
     }
@@ -82,10 +83,10 @@ pub const UnsafeReferenceUseReporter = struct {
     ) CompileError {
         const reference_target = conflicting_reference.reference_target;
         const message = try std.fmt.allocPrint(self.arena, "the reference to {s} is used after the end of its block", .{
-            try self.describePath(function_to_check, &reference_target.path),
+            try self.describePath(function_to_check, &reference_target.path_to_target),
         });
         const token_of_next_read = try self.findTokenOfNextRead(function_to_check, conflicting_reference.held_by_variable_id, instruction_position);
-        try self.diagnostic_store.emitErrorWithNotes(getTokenOfInstruction(function_to_check, reference_target.reference_created_at), message, &.{
+        try self.diagnostic_store.emitErrorFromTokenWithNotes(getTokenOfInstruction(function_to_check, reference_target.created_reference.created_at), message, &.{
             .fromToken(token_of_next_read, "the reference is still used here"),
         });
         return error.DiagnosticsEmitted;
@@ -119,32 +120,20 @@ pub const UnsafeReferenceUseReporter = struct {
     }
 
     fn describePath(self: *@This(), function_to_check: *const FunctionToCheck, path: *const PlacePath) ![]const u8 {
-        const type_store = &function_to_check.lowered_program.analyzed_program.type_store;
-        var path_text = std.ArrayList(u8).empty;
-        try path_text.appendSlice(self.arena, function_to_check.getVariableName(path.root_variable_id) orelse return "this value");
-        var type_id = function_to_check.getVariableTypeId(path.root_variable_id);
-        for (path.steps) |step| {
-            const matcha_type = type_store.getType(type_id);
-            switch (step) {
-                .field_index => |field_index| {
-                    const field = matcha_type.structure.fields[field_index];
-                    try path_text.print(self.arena, ".{s}", .{field.name});
-                    type_id = field.type_id;
-                },
-                .payload_case_index => |case_index| type_id = matcha_type.@"union".cases[case_index].type_id,
-                .element => {
-                    try path_text.appendSlice(self.arena, "[_]");
-                    type_id = type_store.getElementTypeId(type_id).?;
-                },
-                .dereference => {
-                    try path_text.appendSlice(self.arena, ".*");
-                    type_id = matcha_type.reference.target_type_id;
-                },
-            }
-        }
-        return std.fmt.allocPrint(self.arena, "'{s}'", .{path_text.items});
+        const path_text = try printPlacePath(self.arena, function_to_check, path) orelse return "this value";
+        return std.fmt.allocPrint(self.arena, "'{s}'", .{path_text});
     }
 };
+
+fn describePlaceAccess(place_access: PlaceAccess) []const u8 {
+    return switch (place_access) {
+        .read => "read",
+        .write => "write to",
+        .move => "move",
+        .create_read_reference => "take a read reference to",
+        .create_write_reference => "take a write reference to",
+    };
+}
 
 fn getTokenOfInstruction(function_to_check: *const FunctionToCheck, instruction_position: InstructionPosition) lexing.Token {
     const block = function_to_check.control_flow_graph.getBlock(instruction_position.block_id);

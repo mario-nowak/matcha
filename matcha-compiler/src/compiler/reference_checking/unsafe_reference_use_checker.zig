@@ -7,46 +7,17 @@ const Instruction = program_lowering.Instruction;
 const LocalId = program_lowering.LocalId;
 const LoweredProgram = program_lowering.LoweredProgram;
 
+const ConflictingReference = @import("conflicting_reference.zig").ConflictingReference;
 const FunctionToCheck = @import("function_to_check.zig").FunctionToCheck;
 const LaterReferenceUseAnalyzer = @import("later_reference_use_analyzer.zig").LaterReferenceUseAnalyzer;
+const PlaceAccess = @import("place_access.zig").PlaceAccess;
 const PlaceAccessReach = @import("place_path.zig").PlaceAccessReach;
 const PlacePath = @import("place_path.zig").PlacePath;
 const PossibleReferenceTargets = @import("possible_reference_targets.zig").PossibleReferenceTargets;
-const UsedReferenceTypedVariables = @import("possible_reference_targets.zig").UsedReferenceTypedVariables;
+const UsedReferenceTypedVariables = @import("used_reference_typed_variables.zig").UsedReferenceTypedVariables;
 const InstructionPosition = @import("program_point.zig").InstructionPosition;
-const ReferenceTarget = @import("reference_target.zig").ReferenceTarget;
 const ReferenceTargetAnalyzer = @import("reference_target_analyzer.zig").ReferenceTargetAnalyzer;
 const UnsafeReferenceUseReporter = @import("unsafe_reference_use_reporter.zig").UnsafeReferenceUseReporter;
-
-pub const PlaceAccess = enum {
-    read,
-    write,
-    move,
-    create_read_reference,
-    create_write_reference,
-
-    fn getRequiredReferenceAccess(self: @This()) ast.ReferenceAccess {
-        return switch (self) {
-            .read, .create_read_reference => .read,
-            .write, .move, .create_write_reference => .write,
-        };
-    }
-
-    pub fn describe(self: @This()) []const u8 {
-        return switch (self) {
-            .read => "read",
-            .write => "write to",
-            .move => "move",
-            .create_read_reference => "take a read reference to",
-            .create_write_reference => "take a write reference to",
-        };
-    }
-};
-
-pub const ConflictingReference = struct {
-    held_by_variable_id: LocalId,
-    reference_target: *const ReferenceTarget,
-};
 
 const InstructionToCheck = struct {
     function_to_check: *const FunctionToCheck,
@@ -123,7 +94,7 @@ pub const UnsafeReferenceUseChecker = struct {
                 .string_literal, .unary, .binary, .structure, .array, .union_case, .call => {},
             },
             .store => |store| try self.checkPlaceAccess(instruction_to_check, store.place, .write),
-            .end_binding => |ended_variable_id| try self.checkEndOfBinding(instruction_to_check, ended_variable_id),
+            .end_referenced_binding => |ended_variable_id| try self.checkEndOfBinding(instruction_to_check, ended_variable_id),
             .check_index, .check_range => {},
         }
     }
@@ -137,7 +108,7 @@ pub const UnsafeReferenceUseChecker = struct {
         const replaces_whole_variable = place_access == .write and accessed_place.projections.len == 0;
         if (!replaces_whole_variable) try self.checkThatVariableWasNotMoved(instruction_to_check, accessed_place.local_id);
 
-        const accessed_path = try PlacePath.fromPlace(self.arena, accessed_place);
+        const accessed_path = try PlacePath.fromPlace(self.arena, instruction_to_check.function_to_check, accessed_place);
         const conflicting_reference = findConflictingReference(
             instruction_to_check,
             &accessed_path,
@@ -190,8 +161,8 @@ fn findConflictingReference(
         var reference_target_id_iterator = used_variable.possible_reference_target_ids.iterate();
         while (reference_target_id_iterator.next()) |reference_target_id| {
             const reference_target = instruction_to_check.possible_reference_targets.getReferenceTarget(reference_target_id);
-            if (required_reference_access == .read and reference_target.reference_access == .read) continue;
-            if (!reference_target.path.isTouchedByAccessTo(accessed_path, place_access_reach)) continue;
+            if (required_reference_access == .read and reference_target.created_reference.access == .read) continue;
+            if (!reference_target.path_to_target.isTouchedByAccessTo(accessed_path, place_access_reach)) continue;
             return .{ .held_by_variable_id = used_variable.variable_id, .reference_target = reference_target };
         }
     }

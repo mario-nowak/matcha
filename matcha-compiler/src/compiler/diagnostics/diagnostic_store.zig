@@ -30,7 +30,7 @@ pub const DiagnosticStore = struct {
         try self.emitErrorFromSpan(DiagnosticSpan.fromToken(token), message);
     }
 
-    pub fn emitErrorWithNotes(self: *@This(), token: anytype, message: []const u8, notes: []const DiagnosticNote) !void {
+    pub fn emitErrorFromTokenWithNotes(self: *@This(), token: anytype, message: []const u8, notes: []const DiagnosticNote) !void {
         try self.emit(.{
             .severity = .@"error",
             .message = message,

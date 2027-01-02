@@ -35,9 +35,9 @@ pub fn ProgramPointMap(comptime Value: type) type {
 
         pub fn initWithSameValue(arena: std.mem.Allocator, blocks: []const Block, value: Value) !@This() {
             const values_by_next_instruction_index_by_block_id = try arena.alloc([]Value, blocks.len);
-            for (blocks, values_by_next_instruction_index_by_block_id) |*block, *values_by_next_instruction_index| {
-                // The end of a block is a program point too, and it has no next instruction.
-                values_by_next_instruction_index.* = try arena.alloc(Value, block.instructions.len + 1);
+            for (blocks, values_by_next_instruction_index_by_block_id, 0..) |*block, *values_by_next_instruction_index, block_index| {
+                const end_of_block = ProgramPoint.fromEndOfBlock(@fromBackingInt(@intCast(block_index)), block);
+                values_by_next_instruction_index.* = try arena.alloc(Value, end_of_block.next_instruction_index + 1);
                 @memset(values_by_next_instruction_index.*, value);
             }
             return .{ .values_by_next_instruction_index_by_block_id = values_by_next_instruction_index_by_block_id };

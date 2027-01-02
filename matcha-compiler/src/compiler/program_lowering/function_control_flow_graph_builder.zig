@@ -22,10 +22,14 @@ const UnfinishedBlock = struct {
     terminator: ?Terminator,
 };
 
+const BindingScope = struct {
+    outer_binding_count: usize,
+};
+
 const LoopContext = struct {
     continue_block: BlockId,
     leave_block: BlockId,
-    outer_binding_count: usize,
+    binding_scope: BindingScope,
 };
 
 const Callee = struct {
@@ -124,12 +128,12 @@ pub const FunctionControlFlowGraphBuilder = struct {
             .@"while" => |while_statement| try self.buildLoop(while_statement.condition, while_statement.update, while_statement.body_block),
             .for_in => |*for_in| try self.buildForIn(node, for_in),
             .leave_statement => {
-                try self.appendEndOfInnerBindings(node, self.loop_context.?.outer_binding_count);
+                try self.appendEndOfBindings(node, self.loop_context.?.binding_scope);
                 self.terminateBlock(.{ .jump = self.loop_context.?.leave_block });
                 try self.startUnreachableBlock();
             },
             .continue_statement => {
-                try self.appendEndOfInnerBindings(node, self.loop_context.?.outer_binding_count);
+                try self.appendEndOfBindings(node, self.loop_context.?.binding_scope);
                 self.terminateBlock(.{ .jump = self.loop_context.?.continue_block });
                 try self.startUnreachableBlock();
             },
@@ -178,7 +182,7 @@ pub const FunctionControlFlowGraphBuilder = struct {
         try self.buildLoopBody(body_block_node, .{
             .continue_block = continue_block,
             .leave_block = leave_block,
-            .outer_binding_count = self.local_ids_of_open_bindings.items.len,
+            .binding_scope = self.openBindingScope(),
         });
         self.terminateBlock(.{ .jump = continue_block });
 
@@ -222,14 +226,14 @@ pub const FunctionControlFlowGraphBuilder = struct {
             .local_id = iterable_local_id,
             .projections = try self.arena.dupe(Projection, &.{.{ .element_index = .{ .local = index_local_id } }}),
         } });
-        const outer_binding_count = self.local_ids_of_open_bindings.items.len;
+        const binding_scope = self.openBindingScope();
         try self.declareBinding(node, self.getSymbolId(node.id), item);
         try self.buildLoopBody(for_in.body_block, .{
             .continue_block = continue_block,
             .leave_block = leave_block,
-            .outer_binding_count = outer_binding_count,
+            .binding_scope = binding_scope,
         });
-        try self.closeInnerBindings(node, outer_binding_count);
+        try self.closeBindingScope(node, binding_scope);
         self.terminateBlock(.{ .jump = continue_block });
 
         try self.startBlock(continue_block);
@@ -259,17 +263,21 @@ pub const FunctionControlFlowGraphBuilder = struct {
         try self.local_ids_of_open_bindings.append(self.arena, local_id);
     }
 
-    fn closeInnerBindings(self: *@This(), node: *const ast.Node, outer_binding_count: usize) AllocationError!void {
-        try self.appendEndOfInnerBindings(node, outer_binding_count);
-        self.local_ids_of_open_bindings.shrinkRetainingCapacity(outer_binding_count);
+    fn openBindingScope(self: *const @This()) BindingScope {
+        return .{ .outer_binding_count = self.local_ids_of_open_bindings.items.len };
     }
 
-    fn appendEndOfInnerBindings(self: *@This(), node: *const ast.Node, outer_binding_count: usize) AllocationError!void {
+    fn closeBindingScope(self: *@This(), node: *const ast.Node, binding_scope: BindingScope) AllocationError!void {
+        try self.appendEndOfBindings(node, binding_scope);
+        self.local_ids_of_open_bindings.shrinkRetainingCapacity(binding_scope.outer_binding_count);
+    }
+
+    fn appendEndOfBindings(self: *@This(), node: *const ast.Node, binding_scope: BindingScope) AllocationError!void {
         var binding_index = self.local_ids_of_open_bindings.items.len;
-        while (binding_index > outer_binding_count) {
+        while (binding_index > binding_scope.outer_binding_count) {
             binding_index -= 1;
             const local_id = self.local_ids_of_open_bindings.items[binding_index];
-            if (self.referenced_local_ids.contains(local_id)) try self.appendInstruction(node, .{ .end_binding = local_id });
+            if (self.referenced_local_ids.contains(local_id)) try self.appendInstruction(node, .{ .end_referenced_binding = local_id });
         }
     }
 
@@ -291,12 +299,12 @@ pub const FunctionControlFlowGraphBuilder = struct {
             },
             .member_expression, .implicit_member_expression => return self.buildMember(node),
             .block => |block| {
-                const outer_binding_count = self.local_ids_of_open_bindings.items.len;
+                const binding_scope = self.openBindingScope();
                 for (block.statements) |*statement| {
                     try self.buildStatement(statement);
                 }
                 const block_result: Operand = if (block.result) |result| try self.buildExpression(result) else .{ .constant = .unit };
-                try self.closeInnerBindings(node, outer_binding_count);
+                try self.closeBindingScope(node, binding_scope);
                 return block_result;
             },
             .if_expression => |*if_expression| return self.buildIfExpression(node, if_expression),
@@ -483,9 +491,9 @@ pub const FunctionControlFlowGraphBuilder = struct {
         self.terminateBlock(.{ .branch = .{ .condition = condition, .then_block = then_block, .else_block = else_block } });
 
         try self.startBlock(then_block);
-        try self.buildArmAndJumpToEnd(node, if_expression.then_block, result_local_id, end_block, self.local_ids_of_open_bindings.items.len);
+        try self.buildArmAndJumpToEnd(node, if_expression.then_block, result_local_id, end_block, self.openBindingScope());
         try self.startBlock(else_block);
-        try self.buildArmAndJumpToEnd(node, if_expression.else_block, result_local_id, end_block, self.local_ids_of_open_bindings.items.len);
+        try self.buildArmAndJumpToEnd(node, if_expression.else_block, result_local_id, end_block, self.openBindingScope());
 
         try self.startBlock(end_block);
         return getBranchResult(result_local_id);
@@ -508,10 +516,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
         for (match_expression.arms, 0..) |*arm, arm_index| {
             const is_last_arm = arm_index + 1 == match_expression.arms.len;
             const is_certain_to_match = is_last_arm and match_expression.else_arm_expression == null;
-            const outer_binding_count = self.local_ids_of_open_bindings.items.len;
+            const binding_scope = self.openBindingScope();
             if (is_certain_to_match) {
                 try self.bindPayload(node, &arm.pattern, subject, subject_type_id);
-                try self.buildArmAndJumpToEnd(node, arm.body_expression, result_local_id, end_block, outer_binding_count);
+                try self.buildArmAndJumpToEnd(node, arm.body_expression, result_local_id, end_block, binding_scope);
                 break;
             }
 
@@ -526,12 +534,12 @@ pub const FunctionControlFlowGraphBuilder = struct {
 
             try self.startBlock(arm_block);
             try self.bindPayload(node, &arm.pattern, subject, subject_type_id);
-            try self.buildArmAndJumpToEnd(node, arm.body_expression, result_local_id, end_block, outer_binding_count);
+            try self.buildArmAndJumpToEnd(node, arm.body_expression, result_local_id, end_block, binding_scope);
             try self.startBlock(next_block);
         }
 
         if (match_expression.else_arm_expression) |else_arm_expression| {
-            try self.buildArmAndJumpToEnd(node, else_arm_expression, result_local_id, end_block, self.local_ids_of_open_bindings.items.len);
+            try self.buildArmAndJumpToEnd(node, else_arm_expression, result_local_id, end_block, self.openBindingScope());
         }
 
         try self.startBlock(end_block);
@@ -553,10 +561,10 @@ pub const FunctionControlFlowGraphBuilder = struct {
             self.terminateBlock(.{ .branch = .{ .condition = condition, .then_block = arm_block, .else_block = next_block } });
 
             try self.startBlock(arm_block);
-            try self.buildArmAndJumpToEnd(node, arm.body_expression, result_local_id, end_block, self.local_ids_of_open_bindings.items.len);
+            try self.buildArmAndJumpToEnd(node, arm.body_expression, result_local_id, end_block, self.openBindingScope());
             try self.startBlock(next_block);
         }
-        try self.buildArmAndJumpToEnd(node, match_expression.else_arm_expression.?, result_local_id, end_block, self.local_ids_of_open_bindings.items.len);
+        try self.buildArmAndJumpToEnd(node, match_expression.else_arm_expression.?, result_local_id, end_block, self.openBindingScope());
 
         try self.startBlock(end_block);
         return getBranchResult(result_local_id);
@@ -568,13 +576,13 @@ pub const FunctionControlFlowGraphBuilder = struct {
         arm_body: *const ast.Node,
         result_local_id: ?LocalId,
         end_block: BlockId,
-        outer_binding_count: usize,
+        binding_scope: BindingScope,
     ) AllocationError!void {
         const value = try self.buildExpression(arm_body);
         if (result_local_id) |local_id| {
             try self.store(node, .{ .local_id = local_id }, value);
         }
-        try self.closeInnerBindings(node, outer_binding_count);
+        try self.closeBindingScope(node, binding_scope);
         self.terminateBlock(.{ .jump = end_block });
     }
 

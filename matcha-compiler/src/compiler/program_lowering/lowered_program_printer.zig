@@ -149,7 +149,7 @@ pub const LoweredProgramPrinter = struct {
                 try self.write(", ", .{});
                 try self.printOperand(local_names, check_index.length);
             },
-            .end_binding => |local_id| try self.write("end {s}", .{local_names[@backingInt(local_id)]}),
+            .end_referenced_binding => |local_id| try self.write("end {s}", .{local_names[@backingInt(local_id)]}),
             .check_range => |check_range| {
                 try self.write("check_range ", .{});
                 try self.printOperand(local_names, check_range.start);

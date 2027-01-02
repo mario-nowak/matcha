@@ -31,6 +31,12 @@ pub const FunctionToCheck = struct {
         return self.lowered_program.getLocalTypeId(self.control_flow_graph, variable_id);
     }
 
+    pub fn getPlaceTypeId(self: *const @This(), place: program_lowering.Place) typing.TypeId {
+        var type_id = self.getVariableTypeId(place.local_id);
+        for (place.projections) |projection| type_id = self.lowered_program.getProjectedTypeId(type_id, projection);
+        return type_id;
+    }
+
     pub fn getVariableName(self: *const @This(), variable_id: LocalId) ?[]const u8 {
         const symbol_table = &self.lowered_program.analyzed_program.resolved_program.symbol_table;
         return switch (self.control_flow_graph.getLocal(variable_id)) {

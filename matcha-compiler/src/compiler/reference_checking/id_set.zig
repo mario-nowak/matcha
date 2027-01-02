@@ -23,6 +23,11 @@ pub fn IdSet(comptime Id: type) type {
             if (@backingInt(id) < self.bits.capacity()) self.bits.unset(@backingInt(id));
         }
 
+        pub fn removeAll(self: *@This(), removed_ids: *const @This()) void {
+            var removed_id_iterator = removed_ids.iterate();
+            while (removed_id_iterator.next()) |removed_id| self.remove(removed_id);
+        }
+
         pub fn contains(self: *const @This(), id: Id) bool {
             return @backingInt(id) < self.bits.capacity() and self.bits.isSet(@backingInt(id));
         }
