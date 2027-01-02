@@ -22,6 +22,10 @@ run = "zig build"
 description = "Run Matcha formatting checks"
 run = "zig fmt --check ."
 
+[tasks.format]
+description = "Format the Zig code of the compiler"
+run = "zig build format"
+
 [tasks.test-compiler]
 description = "Run Matcha compiler tests"
 usage = 'arg "[filter]..." var=#true help="Only run tests whose names match one of these filters"'
