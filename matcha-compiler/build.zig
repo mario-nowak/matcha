@@ -176,7 +176,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "diagnostics", .module = diagnostics_module },
             .{ .name = "lexing", .module = lexing_module },
             .{ .name = "program_lowering", .module = program_lowering_module },
-            .{ .name = "typing", .module = typing_module },
         },
     });
 

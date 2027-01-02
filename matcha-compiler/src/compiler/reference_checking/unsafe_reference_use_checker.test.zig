@@ -1,8 +1,8 @@
 const std = @import("std");
 const expect = @import("testing").expect;
-const setupReferenceCheckerFixture = @import("testing").setupReferenceCheckerFixture;
+const setupUnsafeReferenceUseCheckerFixture = @import("testing").setupUnsafeReferenceUseCheckerFixture;
 
-pub const ReferenceChecker = struct {
+pub const UnsafeReferenceUseChecker = struct {
     pub const checkProgram = struct {
         pub const readers = struct {
             test "rejects a write while a reader is in use" {
@@ -17,9 +17,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -42,9 +42,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
@@ -63,9 +63,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
@@ -85,9 +85,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
@@ -106,9 +106,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -126,9 +126,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -148,9 +148,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -173,9 +173,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -196,9 +196,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
@@ -216,9 +216,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -239,9 +239,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -264,9 +264,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
@@ -287,9 +287,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
@@ -307,9 +307,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -329,9 +329,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -351,9 +351,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
@@ -370,9 +370,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
@@ -390,9 +390,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -419,9 +419,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -443,9 +443,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
@@ -467,9 +467,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -494,9 +494,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -519,9 +519,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -545,9 +545,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -574,9 +574,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -596,9 +596,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -625,9 +625,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                const result = fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
@@ -647,9 +647,9 @@ pub const ReferenceChecker = struct {
                 ;
                 var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
                 defer arena.deinit();
-                var fixture = try setupReferenceCheckerFixture(&arena, source);
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
 
-                try fixture.reference_checker.checkProgram(&fixture.lowered_program);
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }

@@ -1,37 +1,49 @@
 const std = @import("std");
 
-pub const IdSet = struct {
-    bits: std.DynamicBitSetUnmanaged = .{},
+pub fn IdSet(comptime Id: type) type {
+    return struct {
+        bits: std.DynamicBitSetUnmanaged = .{},
 
-    pub fn add(self: *@This(), arena: std.mem.Allocator, id: u32) !void {
-        if (id >= self.bits.capacity()) try self.bits.resize(arena, @max(id + 1, 2 * self.bits.capacity()), false);
-        self.bits.set(id);
-    }
+        pub const Iterator = struct {
+            inner: std.DynamicBitSetUnmanaged.Iterator(.{}),
 
-    pub fn remove(self: *@This(), id: u32) void {
-        if (id < self.bits.capacity()) self.bits.unset(id);
-    }
+            pub fn next(self: *@This()) ?Id {
+                const index = self.inner.next() orelse return null;
+                return @fromBackingInt(@intCast(index));
+            }
+        };
 
-    pub fn contains(self: *const @This(), id: u32) bool {
-        return id < self.bits.capacity() and self.bits.isSet(id);
-    }
-
-    pub fn addAll(self: *@This(), arena: std.mem.Allocator, other: *const @This()) !bool {
-        var has_changed = false;
-        var ids = other.iterate();
-        while (ids.next()) |id| {
-            if (self.contains(@intCast(id))) continue;
-            try self.add(arena, @intCast(id));
-            has_changed = true;
+        pub fn add(self: *@This(), arena: std.mem.Allocator, id: Id) !void {
+            const index = @backingInt(id);
+            if (index >= self.bits.capacity()) try self.bits.resize(arena, @max(index + 1, 2 * self.bits.capacity()), false);
+            self.bits.set(index);
         }
-        return has_changed;
-    }
 
-    pub fn clone(self: *const @This(), arena: std.mem.Allocator) !@This() {
-        return .{ .bits = try self.bits.clone(arena) };
-    }
+        pub fn remove(self: *@This(), id: Id) void {
+            if (@backingInt(id) < self.bits.capacity()) self.bits.unset(@backingInt(id));
+        }
 
-    pub fn iterate(self: *const @This()) std.DynamicBitSetUnmanaged.Iterator(.{}) {
-        return self.bits.iterator(.{});
-    }
-};
+        pub fn contains(self: *const @This(), id: Id) bool {
+            return @backingInt(id) < self.bits.capacity() and self.bits.isSet(@backingInt(id));
+        }
+
+        pub fn addAllAndReportChange(self: *@This(), arena: std.mem.Allocator, other: *const @This()) !bool {
+            var has_changed = false;
+            var ids = other.iterate();
+            while (ids.next()) |id| {
+                if (self.contains(id)) continue;
+                try self.add(arena, id);
+                has_changed = true;
+            }
+            return has_changed;
+        }
+
+        pub fn clone(self: *const @This(), arena: std.mem.Allocator) !@This() {
+            return .{ .bits = try self.bits.clone(arena) };
+        }
+
+        pub fn iterate(self: *const @This()) Iterator {
+            return .{ .inner = self.bits.iterator(.{}) };
+        }
+    };
+}

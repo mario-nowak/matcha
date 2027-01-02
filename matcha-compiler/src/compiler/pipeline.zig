@@ -105,8 +105,17 @@ fn lowerAndCheckProgram(
     var function_control_flow_graph_builder = program_lowering.FunctionControlFlowGraphBuilder.init(arena);
     var program_lowerer = program_lowering.ProgramLowerer.init(arena, &function_control_flow_graph_builder);
     const lowered_program = try program_lowerer.lowerProgram(analyzed_program);
-    var reference_checker = reference_checking.ReferenceChecker.init(arena, diagnostic_store);
-    try reference_checker.checkProgram(&lowered_program);
+
+    const later_reference_use_analyzer = reference_checking.LaterReferenceUseAnalyzer.init(arena);
+    var locked_places_analyzer = reference_checking.LockedPlacesAnalyzer.init(arena);
+    var unsafe_reference_use_reporter = reference_checking.UnsafeReferenceUseReporter.init(arena, diagnostic_store);
+    var unsafe_reference_use_checker = reference_checking.UnsafeReferenceUseChecker.init(
+        arena,
+        &later_reference_use_analyzer,
+        &locked_places_analyzer,
+        &unsafe_reference_use_reporter,
+    );
+    try unsafe_reference_use_checker.checkProgram(&lowered_program);
     return lowered_program;
 }
 

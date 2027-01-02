@@ -3,15 +3,17 @@ const program_lowering = @import("program_lowering");
 const LocalId = program_lowering.LocalId;
 const LocalIds = std.ArrayList(LocalId);
 
-pub fn collectReadLocals(arena: std.mem.Allocator, local_ids: *LocalIds, instruction: *const program_lowering.Instruction) !void {
+pub fn listReadLocals(arena: std.mem.Allocator, instruction: *const program_lowering.Instruction) ![]const LocalId {
+    var local_ids = LocalIds.empty;
     switch (instruction.kind) {
-        .evaluate => |evaluate| try collectReadLocalsOfValue(arena, local_ids, evaluate.value),
+        .evaluate => |evaluate| try collectReadLocalsOfValue(arena, &local_ids, evaluate.value),
         .store => |store| {
-            try collectOperands(arena, local_ids, &.{store.value});
+            try collectOperands(arena, &local_ids, &.{store.value});
             if (store.place.projections.len > 0) try local_ids.append(arena, store.place.local_id);
         },
         .check_index, .check_range, .end_binding => {},
     }
+    return local_ids.items;
 }
 
 fn collectReadLocalsOfValue(arena: std.mem.Allocator, local_ids: *LocalIds, value: program_lowering.Value) !void {
