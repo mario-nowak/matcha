@@ -168,6 +168,18 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    const reference_checking_module = b.addModule("reference_checking", .{
+        .root_source_file = b.path("src/compiler/reference_checking/root.zig"),
+        .target = target,
+        .imports = &.{
+            .{ .name = "ast", .module = ast_module },
+            .{ .name = "diagnostics", .module = diagnostics_module },
+            .{ .name = "lexing", .module = lexing_module },
+            .{ .name = "program_lowering", .module = program_lowering_module },
+            .{ .name = "typing", .module = typing_module },
+        },
+    });
+
     const runtime_symbols_module = b.createModule(.{
         .root_source_file = b.path("runtime/runtime_symbols.zig"),
         .target = target,
@@ -202,6 +214,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "runtime_symbols", .module = runtime_symbols_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
             .{ .name = "program_lowering", .module = program_lowering_module },
+            .{ .name = "reference_checking", .module = reference_checking_module },
             .{ .name = "llvm_ir_rendering", .module = llvm_ir_rendering_module },
         },
     });
@@ -227,6 +240,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "diagnostics", .module = diagnostics_module },
             .{ .name = "semantic_analysis", .module = semantic_analysis_module },
             .{ .name = "program_lowering", .module = program_lowering_module },
+            .{ .name = "reference_checking", .module = reference_checking_module },
         },
     });
 

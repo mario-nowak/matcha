@@ -15,6 +15,7 @@ comptime {
     referenceAllTestsRecursive(@import("semantic_analysis/type_checking/node_type_analyzer.test.zig"));
     referenceAllTestsRecursive(@import("semantic_analysis/main_function_finder.test.zig"));
     referenceAllTestsRecursive(@import("program_lowering/program_lowerer.test.zig"));
+    referenceAllTestsRecursive(@import("reference_checking/unsafe_reference_use_checker.test.zig"));
     referenceAllTestsRecursive(@import("llvm_ir_rendering/module_name_renderer.test.zig"));
 }
 

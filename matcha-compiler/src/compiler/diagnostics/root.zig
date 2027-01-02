@@ -1,3 +1,4 @@
+pub const DiagnosticNote = @import("diagnostic.zig").DiagnosticNote;
 pub const DiagnosticSpan = @import("diagnostic_span.zig").DiagnosticSpan;
 pub const Diagnostic = @import("diagnostic.zig").Diagnostic;
 pub const DiagnosticSeverity = @import("diagnostic.zig").DiagnosticSeverity;

@@ -1,4 +1,5 @@
 const std = @import("std");
+const diagnostics = @import("diagnostics");
 const sources = @import("sources");
 const semantic_analysis = @import("semantic_analysis");
 
@@ -8,6 +9,7 @@ const setupNodeTypeAnalyzerFixtureFromSourceFiles = @import("node_type_analyzer_
 const AnalyzedProgramFixture = struct {
     analyzed_program: *const AnalyzedProgram,
     source_registry: *sources.SourceRegistry,
+    diagnostic_store: *diagnostics.DiagnosticStore,
 };
 
 pub fn setupAnalyzedProgramFixture(
@@ -26,5 +28,6 @@ pub fn setupAnalyzedProgramFixture(
     return .{
         .analyzed_program = analyzed_program,
         .source_registry = node_type_analyzer_fixture.source_registry,
+        .diagnostic_store = node_type_analyzer_fixture.diagnostic_store,
     };
 }

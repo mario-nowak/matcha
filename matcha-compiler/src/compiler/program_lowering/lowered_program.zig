@@ -35,6 +35,10 @@ pub const FunctionControlFlowGraph = struct {
     locals: []const Local,
     blocks: []const Block,
 
+    pub fn getBlock(self: *const @This(), block_id: BlockId) *const Block {
+        return &self.blocks[@backingInt(block_id)];
+    }
+
     pub fn getLocal(self: *const @This(), local_id: LocalId) Local {
         return self.locals[@backingInt(local_id)];
     }
@@ -101,6 +105,7 @@ pub const InstructionKind = union(enum) {
         index: Operand,
         length: Operand,
     },
+    end_referenced_binding: LocalId,
     check_range: struct {
         start: Operand,
         end: Operand,

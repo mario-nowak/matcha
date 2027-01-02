@@ -1,5 +1,4 @@
 // The runtime exports its functions under these names, so the compiler and the runtime share one spelling.
-// The helpers build every name from `<kind>.<name>` pairs, as the IR naming plan describes.
 const builtin_module = "matcha.compiler_module.builtin";
 const runtime_module = "matcha.compiler_module.runtime";
 

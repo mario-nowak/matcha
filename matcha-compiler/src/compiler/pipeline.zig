@@ -6,6 +6,7 @@ const sources = @import("sources");
 const diagnostics = @import("diagnostics");
 const semantic_analysis = @import("semantic_analysis");
 const program_lowering = @import("program_lowering");
+const reference_checking = @import("reference_checking");
 const llvm_ir_rendering = @import("llvm_ir_rendering");
 
 pub const EmitFormat = enum {
@@ -21,7 +22,9 @@ pub fn generateLlvmIrFromFile(
     source_registry: *sources.SourceRegistry,
 ) ![]const u8 {
     const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
-    return renderLlvmIr(arena, io, &analyzed_program, source_registry);
+    const lowered_program = try lowerProgram(arena, &analyzed_program);
+    try checkReferenceUses(arena, &lowered_program, diagnostic_store);
+    return renderLlvmIr(arena, io, &lowered_program, source_registry);
 }
 
 fn analyzeFile(
@@ -57,11 +60,10 @@ fn analyzeFile(
 fn renderLlvmIr(
     arena: std.mem.Allocator,
     io: std.Io,
-    analyzed_program: *const semantic_analysis.AnalyzedProgram,
+    lowered_program: *const program_lowering.LoweredProgram,
     source_registry: *const sources.SourceRegistry,
 ) ![]const u8 {
-    const lowered_program = try lowerProgram(arena, analyzed_program);
-
+    const analyzed_program = lowered_program.analyzed_program;
     const working_directory = try std.process.currentPathAlloc(io, arena);
     const module_name_renderer = llvm_ir_rendering.ModuleNameRenderer.init(arena, working_directory, source_registry);
     var type_layouts = llvm_ir_rendering.TypeLayouts.init(arena, analyzed_program, &module_name_renderer);
@@ -93,7 +95,7 @@ fn renderLlvmIr(
         &function_renderer,
     );
 
-    return llvm_ir_renderer.renderProgram(&lowered_program);
+    return llvm_ir_renderer.renderProgram(lowered_program);
 }
 
 fn lowerProgram(
@@ -105,6 +107,23 @@ fn lowerProgram(
     return program_lowerer.lowerProgram(analyzed_program);
 }
 
+fn checkReferenceUses(
+    arena: std.mem.Allocator,
+    lowered_program: *const program_lowering.LoweredProgram,
+    diagnostic_store: *diagnostics.DiagnosticStore,
+) !void {
+    const later_reference_use_analyzer = reference_checking.LaterReferenceUseAnalyzer.init(arena);
+    const reference_target_analyzer = reference_checking.ReferenceTargetAnalyzer.init(arena);
+    const unsafe_reference_use_reporter = reference_checking.UnsafeReferenceUseReporter.init(arena, diagnostic_store);
+    const unsafe_reference_use_checker = reference_checking.UnsafeReferenceUseChecker.init(
+        arena,
+        &later_reference_use_analyzer,
+        &reference_target_analyzer,
+        &unsafe_reference_use_reporter,
+    );
+    try unsafe_reference_use_checker.checkProgram(lowered_program);
+}
+
 fn generateControlFlowGraphTextFromFile(
     arena: std.mem.Allocator,
     io: std.Io,
@@ -114,6 +133,7 @@ fn generateControlFlowGraphTextFromFile(
 ) ![]const u8 {
     const analyzed_program = try analyzeFile(arena, io, input_path, diagnostic_store, source_registry);
     const lowered_program = try lowerProgram(arena, &analyzed_program);
+    try checkReferenceUses(arena, &lowered_program, diagnostic_store);
     var lowered_program_printer = try program_lowering.LoweredProgramPrinter.init(arena, &lowered_program);
     return lowered_program_printer.printProgram();
 }

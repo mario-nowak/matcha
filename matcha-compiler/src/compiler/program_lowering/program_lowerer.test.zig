@@ -243,6 +243,7 @@ pub const ProgramLowerer = struct {
                     \\  store counter, t0
                     \\  t1 = reference counter
                     \\  t2 = call Counter.set(t1, 2)
+                    \\  end counter
                     \\  return unit
                     \\
                 );

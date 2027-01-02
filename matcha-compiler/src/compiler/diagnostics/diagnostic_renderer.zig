@@ -1,5 +1,6 @@
 const std = @import("std");
 const Diagnostic = @import("diagnostic.zig").Diagnostic;
+const DiagnosticSpan = @import("diagnostic_span.zig").DiagnosticSpan;
 const SourceRegistry = @import("sources").SourceRegistry;
 
 pub const DiagnosticRenderer = struct {
@@ -10,19 +11,31 @@ pub const DiagnosticRenderer = struct {
     }
 
     fn renderOne(writer: *std.Io.Writer, source_registry: *const SourceRegistry, diagnostic: Diagnostic) !void {
-        const source_file = source_registry.get(diagnostic.span.module_id);
         const severity_text = switch (diagnostic.severity) {
             .@"error" => "error",
         };
+        try renderMessageWithSource(writer, source_registry, severity_text, diagnostic.message, diagnostic.span);
+        for (diagnostic.notes) |note| {
+            try renderMessageWithSource(writer, source_registry, "note", note.message, note.span);
+        }
+    }
 
-        const line_number = diagnostic.span.line;
-        const column_number = diagnostic.span.column;
-        const line_text = sliceLine(source_file.source, diagnostic.span.byte_offset);
+    fn renderMessageWithSource(
+        writer: *std.Io.Writer,
+        source_registry: *const SourceRegistry,
+        message_kind: []const u8,
+        message: []const u8,
+        span: DiagnosticSpan,
+    ) !void {
+        const source_file = source_registry.get(span.module_id);
+        const line_number = span.line;
+        const column_number = span.column;
+        const line_text = sliceLine(source_file.source, span.byte_offset);
         const gutter_width = digitCount(line_number);
-        const caret_count = if (diagnostic.span.byte_len == 0) @as(usize, 1) else diagnostic.span.byte_len;
+        const caret_count = if (span.byte_len == 0) @as(usize, 1) else span.byte_len;
         const caret_padding = if (column_number > 0) column_number - 1 else 0;
 
-        try writer.print("{s}: {s}\n", .{ severity_text, diagnostic.message });
+        try writer.print("{s}: {s}\n", .{ message_kind, message });
         try writer.print(" --> {s}:{d}:{d}\n", .{ source_file.path, line_number, column_number });
         try writeGutter(writer, gutter_width, null);
         try writer.writeAll("\n");
