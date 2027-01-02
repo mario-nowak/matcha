@@ -91,6 +91,28 @@ pub const UnsafeReferenceUseChecker = struct {
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
+
+            test "accepts a write to the old target before the reader gets a new one" {
+                const source =
+                    \\item read(value: *i64): unit = unit;
+                    \\item main(): unit = {
+                    \\    var first = 1;
+                    \\    var second = 2;
+                    \\    var reader = *first;
+                    \\    read(reader);
+                    \\    first = 3;
+                    \\    reader = *second;
+                    \\    read(reader);
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
+
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
+
+                try expect(fixture.diagnostic_store.items().len).toMatch(0);
+            }
         };
 
         pub const writers = struct {
@@ -290,6 +312,50 @@ pub const UnsafeReferenceUseChecker = struct {
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
+
+            test "rejects a write to the variable before its writer writes again" {
+                const source =
+                    \\item main(): unit = {
+                    \\    var count = 1;
+                    \\    val writer = &count;
+                    \\    count = 2;
+                    \\    writer.* = 3;
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
+
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot write to 'count' while a write reference to it is still in use", .span = .{ .line = 4 } },
+                });
+            }
+
+            test "rejects a move of a writer while its target is still read" {
+                const source =
+                    \\item read(value: *i64): unit = unit;
+                    \\item main(): unit = {
+                    \\    var count = 1;
+                    \\    val writer = &count;
+                    \\    val reader = *writer.*;
+                    \\    val moved = writer;
+                    \\    read(reader);
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
+
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot move 'writer' while a read reference to 'writer.*' is still in use", .span = .{ .line = 6 } },
+                });
+            }
         };
 
         pub const parts = struct {
@@ -396,6 +462,29 @@ pub const UnsafeReferenceUseChecker = struct {
                 try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
 
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
+            }
+
+            test "rejects a write to a field while the whole value is lent" {
+                const source =
+                    \\item Point = structure { x: i64; y: i64; };
+                    \\item readPoint(point: *Point): unit = unit;
+                    \\item main(): unit = {
+                    \\    var point = Point { x = 1, y = 2 };
+                    \\    val reader = *point;
+                    \\    point.x = 3;
+                    \\    readPoint(reader);
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
+
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot write to 'point.x' while a read reference to 'point' is still in use", .span = .{ .line = 6 } },
+                });
             }
         };
 
@@ -514,6 +603,33 @@ pub const UnsafeReferenceUseChecker = struct {
                 try expect(result).toBeError(error.DiagnosticsEmitted);
                 try expect(fixture.diagnostic_store.items()).toMatch(.{
                     .{ .message = "cannot write to 'count' while a read reference to it is still in use" },
+                });
+            }
+
+            test "rejects a write to the target that a reader got in an earlier round" {
+                const source =
+                    \\item read(value: *i64): unit = unit;
+                    \\item check(): boolean = true;
+                    \\item main(): unit = {
+                    \\    var first = 1;
+                    \\    var second = 2;
+                    \\    var reader = *first;
+                    \\    while check() {
+                    \\        second = 3;
+                    \\        read(reader);
+                    \\        reader = *second;
+                    \\    }
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
+
+                const result = fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
+
+                try expect(result).toBeError(error.DiagnosticsEmitted);
+                try expect(fixture.diagnostic_store.items()).toMatch(.{
+                    .{ .message = "cannot write to 'second' while a read reference to it is still in use", .span = .{ .line = 8 } },
                 });
             }
         };

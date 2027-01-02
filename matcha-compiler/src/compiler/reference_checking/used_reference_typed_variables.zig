@@ -3,13 +3,12 @@ const program_lowering = @import("program_lowering");
 const LocalId = program_lowering.LocalId;
 
 const VariableIdSet = @import("later_reference_uses.zig").VariableIdSet;
-const InstructionPosition = @import("program_point.zig").InstructionPosition;
-const ReferenceTargetIdSet = @import("reference_target.zig").ReferenceTargetIdSet;
+const ReferenceTargetSet = @import("reference_target.zig").ReferenceTargetSet;
 
 pub const ReferenceTypedVariable = struct {
     variable_id: LocalId,
-    possible_reference_target_ids: ReferenceTargetIdSet = .{},
-    moved_at: ?InstructionPosition = null,
+    possible_reference_targets: ReferenceTargetSet = .{},
+    moved_by: ?*const program_lowering.Instruction = null,
 };
 
 pub const UsedReferenceTypedVariables = struct {
@@ -22,15 +21,9 @@ pub const UsedReferenceTypedVariables = struct {
         return null;
     }
 
-    pub fn getOrAddVariable(self: *@This(), arena: std.mem.Allocator, variable_id: LocalId) !*ReferenceTypedVariable {
-        var variable_index: usize = 0;
-        while (variable_index < self.variables_sorted_by_id.items.len) : (variable_index += 1) {
-            const variable = &self.variables_sorted_by_id.items[variable_index];
-            if (variable.variable_id == variable_id) return variable;
-            if (@backingInt(variable.variable_id) > @backingInt(variable_id)) break;
-        }
-        try self.variables_sorted_by_id.insert(arena, variable_index, .{ .variable_id = variable_id });
-        return &self.variables_sorted_by_id.items[variable_index];
+    pub fn getPossibleReferenceTargets(self: *const @This(), variable_id: LocalId) ReferenceTargetSet {
+        const variable = self.findVariable(variable_id) orelse return .{};
+        return variable.possible_reference_targets;
     }
 
     pub fn setVariable(self: *@This(), arena: std.mem.Allocator, new_variable: ReferenceTypedVariable) !void {
@@ -38,8 +31,10 @@ pub const UsedReferenceTypedVariables = struct {
         variable.* = new_variable;
     }
 
-    pub fn removeReferenceTargetsFromAllVariables(self: *@This(), removed_reference_target_ids: *const ReferenceTargetIdSet) void {
-        for (self.variables_sorted_by_id.items) |*variable| variable.possible_reference_target_ids.removeAll(removed_reference_target_ids);
+    pub fn removeTargetsThroughReferenceIn(self: *@This(), arena: std.mem.Allocator, variable_id: LocalId) !void {
+        for (self.variables_sorted_by_id.items) |*variable| {
+            try variable.possible_reference_targets.removeTargetsThroughReferenceIn(arena, variable_id);
+        }
     }
 
     pub fn removeUnusedVariables(self: *@This(), used_variable_ids: *const VariableIdSet) void {
@@ -62,19 +57,27 @@ pub const UsedReferenceTypedVariables = struct {
         for (added_variables.variables_sorted_by_id.items) |*added_variable| {
             if (!used_variable_ids.contains(added_variable.variable_id)) continue;
             const variable = try self.getOrAddVariable(arena, added_variable.variable_id);
-            if (try variable.possible_reference_target_ids.addAllAndReportChange(arena, &added_variable.possible_reference_target_ids)) has_changed = true;
-            if (variable.moved_at != null or added_variable.moved_at == null) continue;
-            variable.moved_at = added_variable.moved_at;
+            const added_reference_targets = added_variable.possible_reference_targets.reference_targets;
+            if (try variable.possible_reference_targets.addAllAndReportChange(arena, added_reference_targets)) has_changed = true;
+            if (variable.moved_by != null or added_variable.moved_by == null) continue;
+            variable.moved_by = added_variable.moved_by;
             has_changed = true;
         }
         return has_changed;
     }
 
     pub fn clone(self: *const @This(), arena: std.mem.Allocator) !@This() {
-        const cloned_variables = try self.variables_sorted_by_id.clone(arena);
-        for (cloned_variables.items) |*variable| {
-            variable.possible_reference_target_ids = try variable.possible_reference_target_ids.clone(arena);
+        return .{ .variables_sorted_by_id = try self.variables_sorted_by_id.clone(arena) };
+    }
+
+    fn getOrAddVariable(self: *@This(), arena: std.mem.Allocator, variable_id: LocalId) !*ReferenceTypedVariable {
+        var variable_index: usize = 0;
+        while (variable_index < self.variables_sorted_by_id.items.len) : (variable_index += 1) {
+            const variable = &self.variables_sorted_by_id.items[variable_index];
+            if (variable.variable_id == variable_id) return variable;
+            if (@backingInt(variable.variable_id) > @backingInt(variable_id)) break;
         }
-        return .{ .variables_sorted_by_id = cloned_variables };
+        try self.variables_sorted_by_id.insert(arena, variable_index, .{ .variable_id = variable_id });
+        return &self.variables_sorted_by_id.items[variable_index];
     }
 };

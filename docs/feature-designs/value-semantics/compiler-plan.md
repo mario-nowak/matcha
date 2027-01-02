@@ -77,7 +77,7 @@ Two real programs show that the new compiler can replace the old one.
 
 ## Stages
 
-Each stage ends with working programs and e2e tests. From stage 3 on, it also ends with the differential test against the prototype (see "The oracle").
+Each stage ends with working programs and tests in the test suite. From stage 3 on, random programs are also compared with the prototype during development (see "The oracle").
 
 1. **Plain values.** `int`, `boolean`, `unit`, structures, unions and fixed arrays, with functions, `if`, `match` and loops. Nothing needs a heap. The steps, in this order:
    1. **Front end.** Fixed arrays such as `[4]int` arrive, and `T[]` goes away. A field of a `val` or of a parameter cannot be written. A type that contains itself by value is an error, because its size is infinite.
@@ -95,7 +95,7 @@ Each stage ends with working programs and e2e tests. From stage 3 on, it also en
    - `moving` arrives here, because a `&T` cannot be copied. A `&T` in a local variable is moved already. The keyword for structures is missing.
    - A method that changes `self` works again, with `self: &Point`. From stage 1 on, `self: Point` is a copy. This part is done.
    - `match` binds references to payloads. In stage 1, it copies the payload.
-3. **The core of the checker** (model sections 1 to 5): locals, branches, loops and fields, with the rules L1 to L5. Diagnostics get a second span ("still in use here"). This stage is done for the references that exist so far: parameters, local variables and `self`. `src/compiler/reference_checking` works on the control flow graphs. On 25,500 random programs it gave the same decision as the prototype. Still missing: the comparison as a script in the repository.
+3. **The core of the checker** (model sections 1 to 5): locals, branches, loops and fields, with the rules L1 to L5. Diagnostics get a second span ("still in use here"). This stage is done for the references that exist so far: parameters, local variables and `self`. `src/compiler/reference_checking` works on the control flow graphs. On 25,500 random programs it gave the same decision as the prototype. The tests of the checker take source code and check the outcome. They find each of 16 planted bugs.
 4. **Signatures with places** (section 6): `-> stock.*.count`, `View[source]`, and names on types and functions. A call is a borrow through its arguments, and a function may move references inside one name. L6 checks each function body against its signature.
 5. **Generics and strictness** (model section 10, and sections 1 and 2 of `linearity-and-allocators.md`): generic functions and structures, `linear`, "fields decide", the table of built-in types, `Discardable` and `Copyable`, and `defer`. L7 checks that nothing is forgotten. This stage needs no heap. A `linear structure` such as `Transaction` is enough to test it.
 6. **The unsafe layer** (section 3 of `linearity-and-allocators.md`): `RawPointer<T>`, `RawAddress`, `unsafe` blocks, taking a linear value apart inside its own type, and an allocator in the runtime.
@@ -140,14 +140,14 @@ The checker sees only a few basic operations. The graphs must contain them, or t
 
 The prototype keeps paying off if the real compiler can be compared against it.
 
-1. Add `matcha check --format json` to the compiler. It prints "accepted", or the general rule, line and message.
-2. Add a printer to the prototype that writes its programs in real Matcha syntax. `?` becomes a built-in `unknown()` that a test mode of the compiler accepts.
-3. A differential test runs each program through the prototype checker, the real checker and the prototype interpreter.
+1. The comparison is a tool during development. It is not part of the repository. Each case that it finds becomes a test with a name in the test suite.
+2. A generator writes each random program in two forms: in Matcha syntax and in the syntax of the prototype.
+3. Each program runs through the prototype checker, the real checker and the prototype interpreter.
    - Both checkers follow the same model. So a different verdict is a bug in one of them.
    - An acceptance by the real checker that the interpreter shows unsafe is a hole.
 4. The programs come from three places: `src/generator.ts`, `src/growing-generator.ts`, and the hand-made programs in `examples/verdicts/`. The hand-made ones come first, because each one tests one point and says what must happen.
 5. Each stage uses only programs that the compiler already supports. The generators cannot do that yet for early stages: `FUZZ_SLICES` only switches off slice 9 and later. So boxes, lists, closures and generics need switches too.
-6. Random programs miss things. The prototype had two holes that a million programs did not show (see "Two holes in the new checker" in `FINDINGS.md`). So each rule in the real checker also gets a planted bug, as in `scripts/plant-bugs.mjs`, to see whether the tests find it.
+6. Random programs miss things. The prototype had two holes that a million programs did not show (see "Two holes in the new checker" in `FINDINGS.md`). So each rule in the real checker also gets a planted bug, as in `scripts/plant-bugs.mjs`, to see whether the tests in the test suite find it.
 
 ## Decisions still open
 

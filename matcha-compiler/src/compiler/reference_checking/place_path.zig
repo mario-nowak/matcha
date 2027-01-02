@@ -2,17 +2,13 @@ const std = @import("std");
 const program_lowering = @import("program_lowering");
 
 const FunctionToCheck = @import("function_to_check.zig").FunctionToCheck;
+const PlaceAccess = @import("place_access.zig").PlaceAccess;
 
 pub const PlacePathStep = union(enum) {
     field_index: u32,
     payload_case_index: u32,
     any_element,
     dereference,
-};
-
-pub const PlaceAccessReach = enum {
-    memory_of_place,
-    memory_of_place_and_targets_of_its_references,
 };
 
 pub const PlacePath = struct {
@@ -51,13 +47,13 @@ pub const PlacePath = struct {
         return self.root_variable_id == variable_id and containsDereference(self.steps);
     }
 
-    pub fn isTouchedByAccessTo(self: *const @This(), accessed_path: *const @This(), reach: PlaceAccessReach) bool {
+    pub fn isTouchedByAccessTo(self: *const @This(), accessed_path: *const @This(), place_access: PlaceAccess) bool {
         if (self.root_variable_id != accessed_path.root_variable_id) return false;
         const shared_step_count = self.countSharedSteps(accessed_path);
         const own_remaining_steps = self.steps[shared_step_count..];
         const accessed_remaining_steps = accessed_path.steps[shared_step_count..];
         if (own_remaining_steps.len > 0 and accessed_remaining_steps.len > 0) return false;
-        return own_remaining_steps.len == 0 or reach == .memory_of_place_and_targets_of_its_references or !containsDereference(own_remaining_steps);
+        return place_access.reachesTargetsOfReferencesInPlace() or !containsDereference(own_remaining_steps);
     }
 
     fn countSharedSteps(self: *const @This(), other: *const @This()) usize {

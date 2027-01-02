@@ -113,9 +113,9 @@ fn checkReferenceUses(
     diagnostic_store: *diagnostics.DiagnosticStore,
 ) !void {
     const later_reference_use_analyzer = reference_checking.LaterReferenceUseAnalyzer.init(arena);
-    var reference_target_analyzer = reference_checking.ReferenceTargetAnalyzer.init(arena);
-    var unsafe_reference_use_reporter = reference_checking.UnsafeReferenceUseReporter.init(arena, diagnostic_store);
-    var unsafe_reference_use_checker = reference_checking.UnsafeReferenceUseChecker.init(
+    const reference_target_analyzer = reference_checking.ReferenceTargetAnalyzer.init(arena);
+    const unsafe_reference_use_reporter = reference_checking.UnsafeReferenceUseReporter.init(arena, diagnostic_store);
+    const unsafe_reference_use_checker = reference_checking.UnsafeReferenceUseChecker.init(
         arena,
         &later_reference_use_analyzer,
         &reference_target_analyzer,
