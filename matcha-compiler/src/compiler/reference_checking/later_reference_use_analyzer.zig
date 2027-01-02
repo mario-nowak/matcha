@@ -1,6 +1,5 @@
 const std = @import("std");
 const program_lowering = @import("program_lowering");
-const Block = program_lowering.Block;
 const Instruction = program_lowering.Instruction;
 
 const function_references_module = @import("function_references.zig");
@@ -16,10 +15,14 @@ pub const LaterReferenceUseAnalyzer = struct {
         return .{ .arena = arena };
     }
 
-    pub fn findReferencesUsedAfterEachBlock(self: *const @This(), function_references: *const FunctionReferences) ![]ReferenceIdSet {
+    // Each block has one entry per instruction and one for its end, because a block can be empty.
+    pub fn findReferencesUsedFromEachProgramPointOn(self: *const @This(), function_references: *const FunctionReferences) ![]const []const ReferenceIdSet {
         const blocks = function_references.control_flow_graph.blocks;
-        const used_after_each_block = try self.arena.alloc(ReferenceIdSet, blocks.len);
-        @memset(used_after_each_block, .{});
+        const used_from_each_program_point_on = try self.arena.alloc([]ReferenceIdSet, blocks.len);
+        for (blocks, used_from_each_program_point_on) |*block, *used_in_block| {
+            used_in_block.* = try self.arena.alloc(ReferenceIdSet, block.instructions.len + 1);
+            @memset(used_in_block.*, .{});
+        }
         // In a loop, a block also depends on blocks above it. So this repeats until nothing new is found.
         var has_changed = true;
         while (has_changed) {
@@ -27,45 +30,22 @@ pub const LaterReferenceUseAnalyzer = struct {
             var block_index = blocks.len;
             while (block_index > 0) {
                 block_index -= 1;
-                for (SuccessorBlockIndexes.fromBlock(&blocks[block_index]).items()) |successor| {
-                    const used_from_successor_on = try self.findReferencesUsedFromBlockOn(function_references, &blocks[successor], &used_after_each_block[successor]);
-                    if (try used_after_each_block[block_index].addAllAndReportChange(self.arena, &used_from_successor_on)) has_changed = true;
+                const block = &blocks[block_index];
+                const used_in_block = used_from_each_program_point_on[block_index];
+                var instruction_index = block.instructions.len;
+                for (SuccessorBlockIndexes.fromBlock(block).items()) |successor| {
+                    const used_from_successor_on = &used_from_each_program_point_on[successor][0];
+                    if (try used_in_block[instruction_index].addAllAndReportChange(self.arena, used_from_successor_on)) has_changed = true;
+                }
+                var used_references = try used_in_block[instruction_index].clone(self.arena);
+                while (instruction_index > 0) {
+                    instruction_index -= 1;
+                    try self.moveAboveInstruction(function_references, &used_references, &block.instructions[instruction_index]);
+                    if (try used_in_block[instruction_index].addAllAndReportChange(self.arena, &used_references)) has_changed = true;
                 }
             }
         }
-        return used_after_each_block;
-    }
-
-    pub fn findReferencesUsedFromEachInstructionOn(
-        self: *const @This(),
-        function_references: *const FunctionReferences,
-        block: *const Block,
-        used_after_block: *const ReferenceIdSet,
-    ) ![]ReferenceIdSet {
-        const used_from_each_instruction_on = try self.arena.alloc(ReferenceIdSet, block.instructions.len);
-        var used_references = try used_after_block.clone(self.arena);
-        var instruction_index = block.instructions.len;
-        while (instruction_index > 0) {
-            instruction_index -= 1;
-            try self.moveAboveInstruction(function_references, &used_references, &block.instructions[instruction_index]);
-            used_from_each_instruction_on[instruction_index] = try used_references.clone(self.arena);
-        }
-        return used_from_each_instruction_on;
-    }
-
-    fn findReferencesUsedFromBlockOn(
-        self: *const @This(),
-        function_references: *const FunctionReferences,
-        block: *const Block,
-        used_after_block: *const ReferenceIdSet,
-    ) !ReferenceIdSet {
-        var used_references = try used_after_block.clone(self.arena);
-        var instruction_index = block.instructions.len;
-        while (instruction_index > 0) {
-            instruction_index -= 1;
-            try self.moveAboveInstruction(function_references, &used_references, &block.instructions[instruction_index]);
-        }
-        return used_references;
+        return used_from_each_program_point_on;
     }
 
     fn moveAboveInstruction(

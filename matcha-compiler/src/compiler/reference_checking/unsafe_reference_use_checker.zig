@@ -11,7 +11,6 @@ const LoweredProgram = program_lowering.LoweredProgram;
 const function_references_module = @import("function_references.zig");
 const FunctionReferences = function_references_module.FunctionReferences;
 const ReferenceId = function_references_module.ReferenceId;
-const ReferenceIdSet = function_references_module.ReferenceIdSet;
 const InstructionPosition = @import("instruction_position.zig").InstructionPosition;
 const LaterReferenceUseAnalyzer = @import("later_reference_use_analyzer.zig").LaterReferenceUseAnalyzer;
 const reference_target_analyzer_module = @import("reference_target_analyzer.zig");
@@ -51,7 +50,6 @@ const InstructionContext = struct {
     instruction: *const Instruction,
     position: InstructionPosition,
     references: *const ReferencesAtProgramPoint,
-    references_used_from_here_on: *const ReferenceIdSet,
 };
 
 const ConflictingReference = struct {
@@ -93,24 +91,19 @@ pub const UnsafeReferenceUseChecker = struct {
         if (function_references.getCount() == 0) return;
         self.function_references = &function_references;
 
-        const used_after_each_block = try self.later_reference_use_analyzer.findReferencesUsedAfterEachBlock(&function_references);
-        const references_before_each_block = try self.reference_target_analyzer.findReferencesBeforeEachBlock(&function_references);
-        for (control_flow_graph.blocks, 0..) |*block, block_index| {
-            var references = references_before_each_block[block_index] orelse continue;
-            const used_from_each_instruction_on = try self.later_reference_use_analyzer.findReferencesUsedFromEachInstructionOn(
-                &function_references,
-                block,
-                &used_after_each_block[block_index],
-            );
-            for (block.instructions, used_from_each_instruction_on, 0..) |*instruction, *references_used_from_here_on, instruction_index| {
-                const position = InstructionPosition{ .block_index = @intCast(block_index), .instruction_index = @intCast(instruction_index) };
+        const used_from_each_program_point_on = try self.later_reference_use_analyzer.findReferencesUsedFromEachProgramPointOn(&function_references);
+        const references_at_each_program_point = try self.reference_target_analyzer.findReferencesAtEachProgramPoint(
+            &function_references,
+            used_from_each_program_point_on,
+        );
+        for (control_flow_graph.blocks, references_at_each_program_point, 0..) |*block, maybe_references_in_block, block_index| {
+            const references_in_block = maybe_references_in_block orelse continue;
+            for (block.instructions, references_in_block[0..block.instructions.len], 0..) |*instruction, *references, instruction_index| {
                 try self.checkInstruction(&.{
                     .instruction = instruction,
-                    .position = position,
-                    .references = &references,
-                    .references_used_from_here_on = references_used_from_here_on,
+                    .position = .{ .block_index = @intCast(block_index), .instruction_index = @intCast(instruction_index) },
+                    .references = references,
                 });
-                try self.reference_target_analyzer.moveBelowInstruction(&references, instruction, position);
             }
         }
     }
@@ -155,7 +148,8 @@ pub const UnsafeReferenceUseChecker = struct {
 
     fn checkThatReferenceWasNotMoved(self: *@This(), context: *const InstructionContext, local_id: LocalId) CompileError!void {
         const reference_id = self.function_references.getReferenceId(local_id) orelse return;
-        const moved_at = context.references.getMovedAt(reference_id).* orelse return;
+        const reference = context.references.findReference(reference_id) orelse return;
+        const moved_at = reference.moved_at orelse return;
         return self.reporter.rejectUseOfMovedReference(self.function_references, context.position, local_id, moved_at);
     }
 
@@ -177,15 +171,13 @@ pub const UnsafeReferenceUseChecker = struct {
         access: ast.ReferenceAccess,
         reach: place_path.Reach,
     ) ?ConflictingReference {
-        var reference_ids = context.references_used_from_here_on.iterate();
-        while (reference_ids.next()) |reference_id| {
-            var reference_target_ids = context.references.getReferenceTargets(reference_id).iterate();
+        for (context.references.used_references.items) |*reference| {
+            var reference_target_ids = reference.reference_targets.iterate();
             while (reference_target_ids.next()) |reference_target_id| {
-                if (!context.references.reference_targets_with_current_path.contains(reference_target_id)) continue;
                 const reference_target = self.reference_target_analyzer.getReferenceTarget(reference_target_id);
                 if (access == .read and reference_target.reference_access == .read) continue;
                 if (!reference_target.path.isTouchedByAccessTo(accessed_path, reach)) continue;
-                return .{ .reference_id = reference_id, .reference_target = reference_target };
+                return .{ .reference_id = reference.reference_id, .reference_target = reference_target };
             }
         }
         return null;
