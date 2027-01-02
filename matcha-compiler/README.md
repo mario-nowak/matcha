@@ -202,6 +202,7 @@ Using `mise` tasks:
 
 ```sh
 mise run check          # compile-check the project
+mise run format         # format the Zig code of the compiler
 mise run build          # build the compiler and runtime
 mise run test-compiler  # run Zig unit/integration tests wired through build.zig
 mise run e2e            # run end-to-end tests
@@ -215,11 +216,24 @@ Raw Zig equivalents:
 
 ```sh
 zig build check
+zig build format
 zig build
 zig fmt --check .
 zig build test --summary all
 zig build e2e --summary all
 ```
+
+## Code format
+
+`zig fmt` decides the layout of the Zig code, but not where braces, trailing commas and blank lines go. [`tools/zig_code_formatter`](tools/zig_code_formatter) adds these and then uses the layout of `zig fmt`:
+
+- The body of an `if`, `while` or `for` statement is always in braces. So is a `return`, `break` or `continue` after `orelse` or `catch`, or in an `if` value.
+- These go below each other: two or more parameters of a function, four or more arguments of a call, four or more fields of a structure value, and three or more values of a `switch` case.
+- A `return` has a blank line above it, except as the first statement of its block. In a block inside a function, such as the body of an `if`, one statement can stand directly above it.
+- A guard, which is an `if` that ends with an exit, has a blank line below it.
+- A line has at most 120 characters. The formatter splits calls, structure values, conditions and `if` values. It reports a line that it cannot split. Text and comments can be longer.
+
+`zig build format` changes the files. `zig build check-format` only reports what does not fit.
 
 ## Tests
 

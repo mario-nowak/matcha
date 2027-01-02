@@ -442,16 +442,50 @@ pub fn build(b: *std.Build) void {
     });
     const run_cli_tests = b.addRunArtifact(cli_tests);
 
+    const zig_code_formatter = b.addExecutable(.{
+        .name = "zig_code_formatter",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/zig_code_formatter/main.zig"),
+            .target = b.graph.host,
+            .optimize = .safe,
+        }),
+    });
+    const run_format = b.addRunArtifact(zig_code_formatter);
+    run_format.addArgs(&.{ "format", "." });
+    run_format.setCwd(b.path("."));
+    run_format.has_side_effects = true;
+    const format_step = b.step("format", "Format the Zig code of the compiler");
+    format_step.dependOn(&run_format.step);
+
+    const run_format_check = b.addRunArtifact(zig_code_formatter);
+    run_format_check.addArgs(&.{ "check", "." });
+    run_format_check.setCwd(b.path("."));
+    run_format_check.has_side_effects = true;
+    const check_format_step = b.step("check-format", "Check the format of the Zig code of the compiler");
+    check_format_step.dependOn(&run_format_check.step);
+
+    const zig_code_formatter_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/zig_code_formatter/tests.zig"),
+            .target = b.graph.host,
+        }),
+        .filters = test_filters,
+    });
+    const run_zig_code_formatter_tests = b.addRunArtifact(zig_code_formatter_tests);
+
     // Compiling the tests without running them makes `check` report errors in code
     // that only the tests reference so far.
     check_step.dependOn(&mod_tests.step);
     check_step.dependOn(&exe_tests.step);
     check_step.dependOn(&cli_tests.step);
+    check_step.dependOn(&zig_code_formatter.step);
+    check_step.dependOn(&zig_code_formatter_tests.step);
 
     const unit_test_step = b.step("unit-test", "Run compiler unit tests");
     unit_test_step.dependOn(&run_mod_tests.step);
     unit_test_step.dependOn(&run_exe_tests.step);
     unit_test_step.dependOn(&run_cli_tests.step);
+    unit_test_step.dependOn(&run_zig_code_formatter_tests.step);
 
     // The e2e tests exercise the installed matcha binary, so their run step
     // depends on the install step and receives the binary location as a build
