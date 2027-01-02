@@ -90,7 +90,7 @@ pub const UnsafeReferenceUseChecker = struct {
         const possible_reference_targets = try self.reference_target_analyzer.findPossibleReferenceTargets(function_to_check, &later_reference_uses);
         for (function_to_check.control_flow_graph.blocks, 0..) |*block, block_index| {
             for (block.instructions, 0..) |*instruction, instruction_index| {
-                const instruction_position = InstructionPosition{ .block_index = @intCast(block_index), .instruction_index = @intCast(instruction_index) };
+                const instruction_position = InstructionPosition{ .block_id = @fromBackingInt(@intCast(block_index)), .instruction_index = @intCast(instruction_index) };
                 try self.checkInstruction(&.{
                     .function_to_check = function_to_check,
                     .possible_reference_targets = &possible_reference_targets,

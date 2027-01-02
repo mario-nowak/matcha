@@ -1,49 +1,50 @@
 const std = @import("std");
 const program_lowering = @import("program_lowering");
 const Block = program_lowering.Block;
+const BlockId = program_lowering.BlockId;
 
 pub const InstructionPosition = struct {
-    block_index: u32,
+    block_id: BlockId,
     instruction_index: u32,
 
     pub fn getProgramPointBefore(self: @This()) ProgramPoint {
-        return .{ .block_index = self.block_index, .next_instruction_index = self.instruction_index };
+        return .{ .block_id = self.block_id, .next_instruction_index = self.instruction_index };
     }
 
     pub fn getProgramPointAfter(self: @This()) ProgramPoint {
-        return .{ .block_index = self.block_index, .next_instruction_index = self.instruction_index + 1 };
+        return .{ .block_id = self.block_id, .next_instruction_index = self.instruction_index + 1 };
     }
 };
 
 pub const ProgramPoint = struct {
-    block_index: u32,
+    block_id: BlockId,
     next_instruction_index: u32,
 
-    pub fn fromStartOfBlock(block_index: u32) @This() {
-        return .{ .block_index = block_index, .next_instruction_index = 0 };
+    pub fn fromStartOfBlock(block_id: BlockId) @This() {
+        return .{ .block_id = block_id, .next_instruction_index = 0 };
     }
 
-    pub fn fromEndOfBlock(block_index: u32, block: *const Block) @This() {
-        return .{ .block_index = block_index, .next_instruction_index = @intCast(block.instructions.len) };
+    pub fn fromEndOfBlock(block_id: BlockId, block: *const Block) @This() {
+        return .{ .block_id = block_id, .next_instruction_index = @intCast(block.instructions.len) };
     }
 };
 
 pub fn ProgramPointMap(comptime Value: type) type {
     return struct {
-        values_by_next_instruction_index_by_block_index: []const []Value,
+        values_by_next_instruction_index_by_block_id: []const []Value,
 
         pub fn initWithSameValue(arena: std.mem.Allocator, blocks: []const Block, value: Value) !@This() {
-            const values_by_next_instruction_index_by_block_index = try arena.alloc([]Value, blocks.len);
-            for (blocks, values_by_next_instruction_index_by_block_index) |*block, *values_by_next_instruction_index| {
+            const values_by_next_instruction_index_by_block_id = try arena.alloc([]Value, blocks.len);
+            for (blocks, values_by_next_instruction_index_by_block_id) |*block, *values_by_next_instruction_index| {
                 // The end of a block is a program point too, and it has no next instruction.
                 values_by_next_instruction_index.* = try arena.alloc(Value, block.instructions.len + 1);
                 @memset(values_by_next_instruction_index.*, value);
             }
-            return .{ .values_by_next_instruction_index_by_block_index = values_by_next_instruction_index_by_block_index };
+            return .{ .values_by_next_instruction_index_by_block_id = values_by_next_instruction_index_by_block_id };
         }
 
         pub fn get(self: *const @This(), program_point: ProgramPoint) *Value {
-            return &self.values_by_next_instruction_index_by_block_index[program_point.block_index][program_point.next_instruction_index];
+            return &self.values_by_next_instruction_index_by_block_id[@backingInt(program_point.block_id)][program_point.next_instruction_index];
         }
     };
 }

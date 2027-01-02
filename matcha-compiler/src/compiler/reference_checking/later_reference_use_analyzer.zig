@@ -1,5 +1,6 @@
 const std = @import("std");
 const program_lowering = @import("program_lowering");
+const BlockId = program_lowering.BlockId;
 const Instruction = program_lowering.Instruction;
 
 const FunctionToCheck = @import("function_to_check.zig").FunctionToCheck;
@@ -8,7 +9,7 @@ const LaterReferenceUses = @import("later_reference_uses.zig").LaterReferenceUse
 const VariableIdSet = @import("later_reference_uses.zig").VariableIdSet;
 const InstructionPosition = @import("program_point.zig").InstructionPosition;
 const ProgramPointMap = @import("program_point.zig").ProgramPointMap;
-const SuccessorBlockIndexes = @import("successor_block_indexes.zig").SuccessorBlockIndexes;
+const SuccessorBlockIds = @import("successor_block_ids.zig").SuccessorBlockIds;
 
 pub const LaterReferenceUseAnalyzer = struct {
     arena: std.mem.Allocator,
@@ -24,13 +25,14 @@ pub const LaterReferenceUseAnalyzer = struct {
         var has_changed = true;
         while (has_changed) {
             has_changed = false;
-            var block_index: u32 = @intCast(blocks.len);
+            var block_index = blocks.len;
             while (block_index > 0) {
                 block_index -= 1;
+                const block_id: BlockId = @fromBackingInt(@intCast(block_index));
                 const block = &blocks[block_index];
-                const variable_ids_used_after_block = used_variable_ids_by_program_point.get(.fromEndOfBlock(block_index, block));
-                for (SuccessorBlockIndexes.fromBlock(block).items()) |successor_block_index| {
-                    const variable_ids_used_from_successor_block = used_variable_ids_by_program_point.get(.fromStartOfBlock(successor_block_index));
+                const variable_ids_used_after_block = used_variable_ids_by_program_point.get(.fromEndOfBlock(block_id, block));
+                for (SuccessorBlockIds.fromBlock(block).items()) |successor_block_id| {
+                    const variable_ids_used_from_successor_block = used_variable_ids_by_program_point.get(.fromStartOfBlock(successor_block_id));
                     if (try variable_ids_used_after_block.addAllAndReportChange(self.arena, variable_ids_used_from_successor_block)) has_changed = true;
                 }
 
@@ -39,7 +41,7 @@ pub const LaterReferenceUseAnalyzer = struct {
                 while (instruction_index > 0) {
                     instruction_index -= 1;
                     try self.updateUsesBeforeInstruction(function_to_check, &used_variable_ids, &block.instructions[instruction_index]);
-                    const instruction_position = InstructionPosition{ .block_index = block_index, .instruction_index = instruction_index };
+                    const instruction_position = InstructionPosition{ .block_id = block_id, .instruction_index = instruction_index };
                     const variable_ids_used_from_instruction = used_variable_ids_by_program_point.get(instruction_position.getProgramPointBefore());
                     if (try variable_ids_used_from_instruction.addAllAndReportChange(self.arena, &used_variable_ids)) has_changed = true;
                 }

@@ -35,6 +35,12 @@ pub const FunctionControlFlowGraph = struct {
     locals: []const Local,
     blocks: []const Block,
 
+    pub const entry_block_id: BlockId = @fromBackingInt(0);
+
+    pub fn getBlock(self: *const @This(), block_id: BlockId) *const Block {
+        return &self.blocks[@backingInt(block_id)];
+    }
+
     pub fn getLocal(self: *const @This(), local_id: LocalId) Local {
         return self.locals[@backingInt(local_id)];
     }

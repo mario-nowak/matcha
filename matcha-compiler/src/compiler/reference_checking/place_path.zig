@@ -2,8 +2,8 @@ const std = @import("std");
 const program_lowering = @import("program_lowering");
 
 pub const PlacePathStep = union(enum) {
-    field: u32,
-    payload_case: u32,
+    field_index: u32,
+    payload_case_index: u32,
     // The checker cannot tell indexes apart, so every element is the same place.
     element,
     dereference,
@@ -22,8 +22,8 @@ pub const PlacePath = struct {
         const steps = try arena.alloc(PlacePathStep, place.projections.len);
         for (place.projections, steps) |projection, *step| {
             step.* = switch (projection) {
-                .field_index => |field_index| .{ .field = field_index },
-                .payload_case_index => |case_index| .{ .payload_case = case_index },
+                .field_index => |field_index| .{ .field_index = field_index },
+                .payload_case_index => |case_index| .{ .payload_case_index = case_index },
                 .element_index => .element,
                 .dereference => .dereference,
             };

@@ -3,13 +3,15 @@ const diagnostics = @import("diagnostics");
 const lexing = @import("lexing");
 const program_lowering = @import("program_lowering");
 const CompileError = diagnostics.CompileError;
+const BlockId = program_lowering.BlockId;
 const LocalId = program_lowering.LocalId;
 
 const FunctionToCheck = @import("function_to_check.zig").FunctionToCheck;
+const IdSet = @import("id_set.zig").IdSet;
 const instruction_variable_usage = @import("instruction_variable_usage.zig");
 const PlacePath = @import("place_path.zig").PlacePath;
 const InstructionPosition = @import("program_point.zig").InstructionPosition;
-const SuccessorBlockIndexes = @import("successor_block_indexes.zig").SuccessorBlockIndexes;
+const SuccessorBlockIds = @import("successor_block_ids.zig").SuccessorBlockIds;
 const ConflictingReference = @import("unsafe_reference_use_checker.zig").ConflictingReference;
 const PlaceAccess = @import("unsafe_reference_use_checker.zig").PlaceAccess;
 
@@ -95,24 +97,22 @@ pub const UnsafeReferenceUseReporter = struct {
         variable_id: LocalId,
         search_start_position: InstructionPosition,
     ) !lexing.Token {
-        const blocks = function_to_check.control_flow_graph.blocks;
-        const is_visited_by_block_index = try self.arena.alloc(bool, blocks.len);
-        @memset(is_visited_by_block_index, false);
+        var visited_block_ids = IdSet(BlockId){};
         var search_positions = std.ArrayList(InstructionPosition).empty;
         try search_positions.append(self.arena, search_start_position);
         var search_position_index: usize = 0;
         next_search_position: while (search_position_index < search_positions.items.len) : (search_position_index += 1) {
             const search_position = search_positions.items[search_position_index];
-            const block = &blocks[search_position.block_index];
+            const block = function_to_check.control_flow_graph.getBlock(search_position.block_id);
             for (block.instructions[search_position.instruction_index..]) |*instruction| {
                 const read_variable_ids = try instruction_variable_usage.listReadVariableIds(self.arena, instruction);
                 if (std.mem.findScalar(LocalId, read_variable_ids, variable_id) != null) return instruction.source_node.primaryToken();
                 if (instruction_variable_usage.getReplacedVariableId(instruction) == variable_id) continue :next_search_position;
             }
-            for (SuccessorBlockIndexes.fromBlock(block).items()) |successor_block_index| {
-                if (is_visited_by_block_index[successor_block_index]) continue;
-                is_visited_by_block_index[successor_block_index] = true;
-                try search_positions.append(self.arena, .{ .block_index = successor_block_index, .instruction_index = 0 });
+            for (SuccessorBlockIds.fromBlock(block).items()) |successor_block_id| {
+                if (visited_block_ids.contains(successor_block_id)) continue;
+                try visited_block_ids.add(self.arena, successor_block_id);
+                try search_positions.append(self.arena, .{ .block_id = successor_block_id, .instruction_index = 0 });
             }
         }
         unreachable;
@@ -126,12 +126,12 @@ pub const UnsafeReferenceUseReporter = struct {
         for (path.steps) |step| {
             const matcha_type = type_store.getType(type_id);
             switch (step) {
-                .field => |field_index| {
+                .field_index => |field_index| {
                     const field = matcha_type.structure.fields[field_index];
                     try path_text.print(self.arena, ".{s}", .{field.name});
                     type_id = field.type_id;
                 },
-                .payload_case => |case_index| type_id = matcha_type.@"union".cases[case_index].type_id,
+                .payload_case_index => |case_index| type_id = matcha_type.@"union".cases[case_index].type_id,
                 .element => {
                     try path_text.appendSlice(self.arena, "[_]");
                     type_id = type_store.getElementTypeId(type_id).?;
@@ -147,6 +147,6 @@ pub const UnsafeReferenceUseReporter = struct {
 };
 
 fn getTokenOfInstruction(function_to_check: *const FunctionToCheck, instruction_position: InstructionPosition) lexing.Token {
-    const block = &function_to_check.control_flow_graph.blocks[instruction_position.block_index];
+    const block = function_to_check.control_flow_graph.getBlock(instruction_position.block_id);
     return block.instructions[instruction_position.instruction_index].source_node.primaryToken();
 }

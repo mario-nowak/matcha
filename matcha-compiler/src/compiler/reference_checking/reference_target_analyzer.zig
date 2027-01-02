@@ -1,9 +1,12 @@
 const std = @import("std");
 const ast = @import("ast");
 const program_lowering = @import("program_lowering");
+const BlockId = program_lowering.BlockId;
+const FunctionControlFlowGraph = program_lowering.FunctionControlFlowGraph;
 const Instruction = program_lowering.Instruction;
 const LocalId = program_lowering.LocalId;
 
+const IdSet = @import("id_set.zig").IdSet;
 const FunctionToCheck = @import("function_to_check.zig").FunctionToCheck;
 const LaterReferenceUses = @import("later_reference_uses.zig").LaterReferenceUses;
 const PlacePath = @import("place_path.zig").PlacePath;
@@ -15,7 +18,7 @@ const ProgramPointMap = @import("program_point.zig").ProgramPointMap;
 const ReferenceTarget = @import("reference_target.zig").ReferenceTarget;
 const ReferenceTargetId = @import("reference_target.zig").ReferenceTargetId;
 const ReferenceTargetIdSet = @import("reference_target.zig").ReferenceTargetIdSet;
-const SuccessorBlockIndexes = @import("successor_block_indexes.zig").SuccessorBlockIndexes;
+const SuccessorBlockIds = @import("successor_block_ids.zig").SuccessorBlockIds;
 
 pub const ReferenceTargetAnalyzer = struct {
     arena: std.mem.Allocator,
@@ -37,34 +40,34 @@ pub const ReferenceTargetAnalyzer = struct {
     ) !PossibleReferenceTargets {
         self.function_to_check = function_to_check;
         self.known_reference_targets = .empty;
-        const blocks = function_to_check.control_flow_graph.blocks;
+        const control_flow_graph = function_to_check.control_flow_graph;
         // The reference target of a parameter belongs to the caller. No other path in the function reaches it, so nothing can conflict with it.
-        const used_variables_by_program_point = try ProgramPointMap(UsedReferenceTypedVariables).initWithSameValue(self.arena, blocks, .{});
-        const is_visited_by_block_index = try self.arena.alloc(bool, blocks.len);
-        @memset(is_visited_by_block_index, false);
+        const used_variables_by_program_point = try ProgramPointMap(UsedReferenceTypedVariables).initWithSameValue(self.arena, control_flow_graph.blocks, .{});
 
-        var pending_block_indexes = std.ArrayList(u32).empty;
-        try pending_block_indexes.append(self.arena, 0);
-        is_visited_by_block_index[0] = true;
-        while (pending_block_indexes.pop()) |block_index| {
-            var used_variables = try used_variables_by_program_point.get(.fromStartOfBlock(block_index)).clone(self.arena);
-            for (blocks[block_index].instructions, 0..) |*instruction, instruction_index| {
-                const instruction_position = InstructionPosition{ .block_index = block_index, .instruction_index = @intCast(instruction_index) };
+        var visited_block_ids = IdSet(BlockId){};
+        try visited_block_ids.add(self.arena, FunctionControlFlowGraph.entry_block_id);
+        var pending_block_ids = std.ArrayList(BlockId).empty;
+        try pending_block_ids.append(self.arena, FunctionControlFlowGraph.entry_block_id);
+        while (pending_block_ids.pop()) |block_id| {
+            const block = control_flow_graph.getBlock(block_id);
+            var used_variables = try used_variables_by_program_point.get(.fromStartOfBlock(block_id)).clone(self.arena);
+            for (block.instructions, 0..) |*instruction, instruction_index| {
+                const instruction_position = InstructionPosition{ .block_id = block_id, .instruction_index = @intCast(instruction_index) };
                 try self.updateTargetsAfterInstruction(&used_variables, instruction, instruction_position);
                 const program_point_after_instruction = instruction_position.getProgramPointAfter();
                 used_variables.removeUnusedVariables(later_reference_uses.getVariableIdsUsedFrom(program_point_after_instruction));
                 used_variables_by_program_point.get(program_point_after_instruction).* = try used_variables.clone(self.arena);
             }
-            for (SuccessorBlockIndexes.fromBlock(&blocks[block_index]).items()) |successor_block_index| {
-                const start_of_successor_block = ProgramPoint.fromStartOfBlock(successor_block_index);
+            for (SuccessorBlockIds.fromBlock(block).items()) |successor_block_id| {
+                const start_of_successor_block = ProgramPoint.fromStartOfBlock(successor_block_id);
                 const has_changed = try used_variables_by_program_point.get(start_of_successor_block).addUsedVariablesAndReportChange(
                     self.arena,
                     &used_variables,
                     later_reference_uses.getVariableIdsUsedFrom(start_of_successor_block),
                 );
-                if (is_visited_by_block_index[successor_block_index] and !has_changed) continue;
-                is_visited_by_block_index[successor_block_index] = true;
-                try pending_block_indexes.append(self.arena, successor_block_index);
+                if (visited_block_ids.contains(successor_block_id) and !has_changed) continue;
+                try visited_block_ids.add(self.arena, successor_block_id);
+                try pending_block_ids.append(self.arena, successor_block_id);
             }
         }
         return .{
