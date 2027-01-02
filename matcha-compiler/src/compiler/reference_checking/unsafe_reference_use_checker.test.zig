@@ -203,6 +203,26 @@ pub const UnsafeReferenceUseChecker = struct {
                 try expect(fixture.diagnostic_store.items().len).toMatch(0);
             }
 
+            test "accepts a write through a writer that is lent to itself" {
+                const source =
+                    \\item write(value: &i64): unit = { value.* = 1; };
+                    \\item main(): unit = {
+                    \\    var count = 1;
+                    \\    var writer = &count;
+                    \\    writer = &writer.*;
+                    \\    writer.* = 2;
+                    \\    write(writer);
+                    \\};
+                ;
+                var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer arena.deinit();
+                var fixture = try setupUnsafeReferenceUseCheckerFixture(&arena, source);
+
+                try fixture.unsafe_reference_use_checker.checkProgram(&fixture.lowered_program);
+
+                try expect(fixture.diagnostic_store.items().len).toMatch(0);
+            }
+
             test "rejects a write through a writer while it is lent" {
                 const source =
                     \\item write(value: &i64): unit = { value.* = 1; };
