@@ -16,8 +16,8 @@ pub fn setupUnsafeReferenceUseCheckerFixture(arena_state: *std.heap.ArenaAllocat
     var program_lowerer_fixture = try setupProgramLowererFixture(arena_state, source);
     const later_reference_use_analyzer = try arena.create(reference_checking.LaterReferenceUseAnalyzer);
     later_reference_use_analyzer.* = reference_checking.LaterReferenceUseAnalyzer.init(arena);
-    const locked_places_analyzer = try arena.create(reference_checking.LockedPlacesAnalyzer);
-    locked_places_analyzer.* = reference_checking.LockedPlacesAnalyzer.init(arena);
+    const reference_target_analyzer = try arena.create(reference_checking.ReferenceTargetAnalyzer);
+    reference_target_analyzer.* = reference_checking.ReferenceTargetAnalyzer.init(arena);
     const reporter = try arena.create(reference_checking.UnsafeReferenceUseReporter);
     reporter.* = reference_checking.UnsafeReferenceUseReporter.init(arena, program_lowerer_fixture.diagnostic_store);
 
@@ -26,7 +26,7 @@ pub fn setupUnsafeReferenceUseCheckerFixture(arena_state: *std.heap.ArenaAllocat
         .unsafe_reference_use_checker = reference_checking.UnsafeReferenceUseChecker.init(
             arena,
             later_reference_use_analyzer,
-            locked_places_analyzer,
+            reference_target_analyzer,
             reporter,
         ),
         .diagnostic_store = program_lowerer_fixture.diagnostic_store,

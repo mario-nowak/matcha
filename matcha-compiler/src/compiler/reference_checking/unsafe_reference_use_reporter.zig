@@ -9,7 +9,7 @@ const FunctionReferences = @import("function_references.zig").FunctionReferences
 const instruction_local_usage = @import("instruction_local_usage.zig");
 const InstructionPosition = @import("instruction_position.zig").InstructionPosition;
 const SuccessorBlockIndexes = @import("instruction_position.zig").SuccessorBlockIndexes;
-const LockedPlace = @import("locked_places_analyzer.zig").LockedPlace;
+const ReferenceTarget = @import("reference_target_analyzer.zig").ReferenceTarget;
 const PlaceAccess = @import("unsafe_reference_use_checker.zig").PlaceAccess;
 const PlacePath = @import("place_path.zig").PlacePath;
 
@@ -30,18 +30,18 @@ pub const UnsafeReferenceUseReporter = struct {
         position: InstructionPosition,
         access: PlaceAccess,
         accessed_path: *const PlacePath,
-        locked_place: *const LockedPlace,
-        locking_local_id: LocalId,
+        reference_target: *const ReferenceTarget,
+        conflicting_reference_local_id: LocalId,
     ) CompileError {
         const message = try std.fmt.allocPrint(self.arena, "cannot {s} {s} while a {s} reference to {s} is still in use", .{
             access.describe(),
             try self.describePath(function_references, accessed_path),
-            @tagName(locked_place.reference_access),
-            if (locked_place.path.equals(accessed_path)) "it" else try self.describePath(function_references, &locked_place.path),
+            @tagName(reference_target.reference_access),
+            if (reference_target.path.equals(accessed_path)) "it" else try self.describePath(function_references, &reference_target.path),
         });
         try self.diagnostic_store.emitErrorWithNotes(getToken(function_references, position), message, &.{
-            .fromToken(getToken(function_references, locked_place.reference_created_at), "the reference is created here"),
-            .fromToken(try self.findNextReadToken(function_references, locking_local_id, position), "the reference is still used here"),
+            .fromToken(getToken(function_references, reference_target.reference_created_at), "the reference is created here"),
+            .fromToken(try self.findNextReadToken(function_references, conflicting_reference_local_id, position), "the reference is still used here"),
         });
         return error.DiagnosticsEmitted;
     }
@@ -70,14 +70,14 @@ pub const UnsafeReferenceUseReporter = struct {
         self: *@This(),
         function_references: *const FunctionReferences,
         position: InstructionPosition,
-        locked_place: *const LockedPlace,
-        locking_local_id: LocalId,
+        reference_target: *const ReferenceTarget,
+        conflicting_reference_local_id: LocalId,
     ) CompileError {
         const message = try std.fmt.allocPrint(self.arena, "the reference to {s} is used after the end of its block", .{
-            try self.describePath(function_references, &locked_place.path),
+            try self.describePath(function_references, &reference_target.path),
         });
-        try self.diagnostic_store.emitErrorWithNotes(getToken(function_references, locked_place.reference_created_at), message, &.{
-            .fromToken(try self.findNextReadToken(function_references, locking_local_id, position), "the reference is still used here"),
+        try self.diagnostic_store.emitErrorWithNotes(getToken(function_references, reference_target.reference_created_at), message, &.{
+            .fromToken(try self.findNextReadToken(function_references, conflicting_reference_local_id, position), "the reference is still used here"),
         });
         return error.DiagnosticsEmitted;
     }

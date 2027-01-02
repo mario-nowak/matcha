@@ -107,12 +107,12 @@ fn lowerAndCheckProgram(
     const lowered_program = try program_lowerer.lowerProgram(analyzed_program);
 
     const later_reference_use_analyzer = reference_checking.LaterReferenceUseAnalyzer.init(arena);
-    var locked_places_analyzer = reference_checking.LockedPlacesAnalyzer.init(arena);
+    var reference_target_analyzer = reference_checking.ReferenceTargetAnalyzer.init(arena);
     var unsafe_reference_use_reporter = reference_checking.UnsafeReferenceUseReporter.init(arena, diagnostic_store);
     var unsafe_reference_use_checker = reference_checking.UnsafeReferenceUseChecker.init(
         arena,
         &later_reference_use_analyzer,
-        &locked_places_analyzer,
+        &reference_target_analyzer,
         &unsafe_reference_use_reporter,
     );
     try unsafe_reference_use_checker.checkProgram(&lowered_program);

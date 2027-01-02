@@ -12,11 +12,11 @@ const InstructionPosition = @import("instruction_position.zig").InstructionPosit
 const SuccessorBlockIndexes = @import("instruction_position.zig").SuccessorBlockIndexes;
 const PlacePath = @import("place_path.zig").PlacePath;
 
-pub const LockedPlaceId = enum(u32) { _ };
-pub const LockedPlaceIdSet = IdSet(LockedPlaceId);
+pub const ReferenceTargetId = enum(u32) { _ };
+pub const ReferenceTargetIdSet = IdSet(ReferenceTargetId);
 
-// One target can have several paths, such as `count` and `writer.*`. A reference locks each of them as a place of its own.
-pub const LockedPlace = struct {
+// One path to a place that a reference may point to. The same place can have several paths, such as `count` and `writer.*`, and each is a reference target of its own.
+pub const ReferenceTarget = struct {
     path: PlacePath,
     reference_access: ast.ReferenceAccess,
     reference_created_at: InstructionPosition,
@@ -24,25 +24,25 @@ pub const LockedPlace = struct {
 
 // Every part is a possible fact: it holds on some way to this point. So where two ways meet, the result is the union of both.
 pub const ReferencesAtProgramPoint = struct {
-    locked_places_by_reference_id: []LockedPlaceIdSet,
-    // After `writer = &other;`, the path `writer.*` names another place. So the old target is no longer locked under that path.
-    locked_places_with_current_path: LockedPlaceIdSet,
+    reference_targets_by_reference_id: []ReferenceTargetIdSet,
+    // After `writer = &other;`, the path `writer.*` names another place. So that path no longer leads to the old reference target.
+    reference_targets_with_current_path: ReferenceTargetIdSet,
     moved_at_by_reference_id: []?InstructionPosition,
 
-    fn initWithoutLocks(arena: std.mem.Allocator, reference_count: usize) !@This() {
-        const locked_places_by_reference_id = try arena.alloc(LockedPlaceIdSet, reference_count);
-        @memset(locked_places_by_reference_id, .{});
+    fn initWithoutReferenceTargets(arena: std.mem.Allocator, reference_count: usize) !@This() {
+        const reference_targets_by_reference_id = try arena.alloc(ReferenceTargetIdSet, reference_count);
+        @memset(reference_targets_by_reference_id, .{});
         const moved_at_by_reference_id = try arena.alloc(?InstructionPosition, reference_count);
         @memset(moved_at_by_reference_id, null);
         return .{
-            .locked_places_by_reference_id = locked_places_by_reference_id,
-            .locked_places_with_current_path = .{},
+            .reference_targets_by_reference_id = reference_targets_by_reference_id,
+            .reference_targets_with_current_path = .{},
             .moved_at_by_reference_id = moved_at_by_reference_id,
         };
     }
 
-    pub fn getLockedPlaces(self: *const @This(), reference_id: ReferenceId) *LockedPlaceIdSet {
-        return &self.locked_places_by_reference_id[@backingInt(reference_id)];
+    pub fn getReferenceTargets(self: *const @This(), reference_id: ReferenceId) *ReferenceTargetIdSet {
+        return &self.reference_targets_by_reference_id[@backingInt(reference_id)];
     }
 
     pub fn getMovedAt(self: *const @This(), reference_id: ReferenceId) *?InstructionPosition {
@@ -50,18 +50,18 @@ pub const ReferencesAtProgramPoint = struct {
     }
 
     fn clone(self: *const @This(), arena: std.mem.Allocator) !@This() {
-        const locked_places_by_reference_id = try arena.alloc(LockedPlaceIdSet, self.locked_places_by_reference_id.len);
-        for (self.locked_places_by_reference_id, locked_places_by_reference_id) |*source, *target| target.* = try source.clone(arena);
+        const reference_targets_by_reference_id = try arena.alloc(ReferenceTargetIdSet, self.reference_targets_by_reference_id.len);
+        for (self.reference_targets_by_reference_id, reference_targets_by_reference_id) |*source, *target| target.* = try source.clone(arena);
         return .{
-            .locked_places_by_reference_id = locked_places_by_reference_id,
-            .locked_places_with_current_path = try self.locked_places_with_current_path.clone(arena),
+            .reference_targets_by_reference_id = reference_targets_by_reference_id,
+            .reference_targets_with_current_path = try self.reference_targets_with_current_path.clone(arena),
             .moved_at_by_reference_id = try arena.dupe(?InstructionPosition, self.moved_at_by_reference_id),
         };
     }
 
     fn addAllAndReportChange(self: *@This(), arena: std.mem.Allocator, other: *const @This()) !bool {
-        var has_changed = try self.locked_places_with_current_path.addAllAndReportChange(arena, &other.locked_places_with_current_path);
-        for (self.locked_places_by_reference_id, other.locked_places_by_reference_id) |*target, *source| {
+        var has_changed = try self.reference_targets_with_current_path.addAllAndReportChange(arena, &other.reference_targets_with_current_path);
+        for (self.reference_targets_by_reference_id, other.reference_targets_by_reference_id) |*target, *source| {
             if (try target.addAllAndReportChange(arena, source)) has_changed = true;
         }
         for (self.moved_at_by_reference_id, other.moved_at_by_reference_id) |*target, source| {
@@ -73,28 +73,28 @@ pub const ReferencesAtProgramPoint = struct {
     }
 };
 
-pub const LockedPlacesAnalyzer = struct {
+pub const ReferenceTargetAnalyzer = struct {
     arena: std.mem.Allocator,
     function_references: *const FunctionReferences,
-    known_locked_places: std.ArrayList(LockedPlace),
+    known_reference_targets: std.ArrayList(ReferenceTarget),
 
     pub fn init(arena: std.mem.Allocator) @This() {
         return .{
             .arena = arena,
             .function_references = undefined,
-            .known_locked_places = .empty,
+            .known_reference_targets = .empty,
         };
     }
 
     // A block that cannot run has no entry.
     pub fn findReferencesBeforeEachBlock(self: *@This(), function_references: *const FunctionReferences) ![]?ReferencesAtProgramPoint {
         self.function_references = function_references;
-        self.known_locked_places = .empty;
+        self.known_reference_targets = .empty;
         const blocks = function_references.control_flow_graph.blocks;
         const references_before_each_block = try self.arena.alloc(?ReferencesAtProgramPoint, blocks.len);
         @memset(references_before_each_block, null);
-        // The target of a parameter belongs to the caller. No other path in the function reaches it, so it needs no lock.
-        references_before_each_block[0] = try ReferencesAtProgramPoint.initWithoutLocks(self.arena, function_references.getCount());
+        // The reference target of a parameter belongs to the caller. No other path in the function reaches it, so nothing can conflict with it.
+        references_before_each_block[0] = try ReferencesAtProgramPoint.initWithoutReferenceTargets(self.arena, function_references.getCount());
 
         var pending_block_indexes = std.ArrayList(u32).empty;
         try pending_block_indexes.append(self.arena, 0);
@@ -115,111 +115,111 @@ pub const LockedPlacesAnalyzer = struct {
         return references_before_each_block;
     }
 
-    pub fn getLockedPlace(self: *const @This(), locked_place_id: LockedPlaceId) *const LockedPlace {
-        return &self.known_locked_places.items[@backingInt(locked_place_id)];
+    pub fn getReferenceTarget(self: *const @This(), reference_target_id: ReferenceTargetId) *const ReferenceTarget {
+        return &self.known_reference_targets.items[@backingInt(reference_target_id)];
     }
 
     pub fn moveBelowInstruction(self: *@This(), references: *ReferencesAtProgramPoint, instruction: *const Instruction, position: InstructionPosition) !void {
         switch (instruction.kind) {
             .evaluate => |evaluate| {
-                const locked_places = try self.evaluateLockedPlaces(references, evaluate.value, evaluate.into_temporary, position);
-                self.replaceLocal(references, evaluate.into_temporary, locked_places);
+                const reference_targets = try self.findReferenceTargetsOfValue(references, evaluate.value, evaluate.into_temporary, position);
+                self.replaceLocal(references, evaluate.into_temporary, reference_targets);
             },
             .store => |store| {
                 if (store.place.projections.len > 0) return;
-                const locked_places: LockedPlaceIdSet = switch (store.value) {
+                const reference_targets: ReferenceTargetIdSet = switch (store.value) {
                     .local => |local_id| if (self.function_references.getReferenceId(local_id)) |reference_id|
-                        try references.getLockedPlaces(reference_id).clone(self.arena)
+                        try references.getReferenceTargets(reference_id).clone(self.arena)
                     else
                         .{},
                     .constant => .{},
                 };
-                self.replaceLocal(references, store.place.local_id, locked_places);
+                self.replaceLocal(references, store.place.local_id, reference_targets);
             },
             .end_binding => |local_id| self.replaceLocal(references, local_id, .{}),
             .check_index, .check_range => {},
         }
     }
 
-    fn evaluateLockedPlaces(
+    fn findReferenceTargetsOfValue(
         self: *@This(),
         references: *ReferencesAtProgramPoint,
         value: program_lowering.Value,
         into_temporary: LocalId,
         position: InstructionPosition,
-    ) !LockedPlaceIdSet {
+    ) !ReferenceTargetIdSet {
         switch (value) {
             .reference_to => |place| {
                 const created_reference_id = self.function_references.getReferenceId(into_temporary).?;
-                return self.lockTarget(references, place, self.function_references.getAccess(created_reference_id), position);
+                return self.collectReferenceTargets(references, place, self.function_references.getAccess(created_reference_id), position);
             },
             .copy => |place| {
                 if (place.projections.len > 0) return .{};
                 const reference_id = self.function_references.getReferenceId(place.local_id) orelse return .{};
-                const locked_places = try references.getLockedPlaces(reference_id).clone(self.arena);
+                const reference_targets = try references.getReferenceTargets(reference_id).clone(self.arena);
                 if (self.function_references.getAccess(reference_id) == .write) {
-                    references.getLockedPlaces(reference_id).* = .{};
+                    references.getReferenceTargets(reference_id).* = .{};
                     references.getMovedAt(reference_id).* = position;
                 }
-                return locked_places;
+                return reference_targets;
             },
             else => return .{},
         }
     }
 
-    fn replaceLocal(self: *@This(), references: *ReferencesAtProgramPoint, local_id: LocalId, new_locked_places: LockedPlaceIdSet) void {
-        var kept_locked_places = new_locked_places;
-        for (self.known_locked_places.items, 0..) |*locked_place, index| {
-            if (!locked_place.path.isBehindReferenceIn(local_id)) continue;
-            const locked_place_id: LockedPlaceId = @fromBackingInt(@intCast(index));
-            references.locked_places_with_current_path.remove(locked_place_id);
+    fn replaceLocal(self: *@This(), references: *ReferencesAtProgramPoint, local_id: LocalId, new_reference_targets: ReferenceTargetIdSet) void {
+        var kept_reference_targets = new_reference_targets;
+        for (self.known_reference_targets.items, 0..) |*reference_target, index| {
+            if (!reference_target.path.isBehindReferenceIn(local_id)) continue;
+            const reference_target_id: ReferenceTargetId = @fromBackingInt(@intCast(index));
+            references.reference_targets_with_current_path.remove(reference_target_id);
             // After `writer = &writer.*;`, the path `writer.*` leads through the new reference itself.
-            kept_locked_places.remove(locked_place_id);
+            kept_reference_targets.remove(reference_target_id);
         }
         const reference_id = self.function_references.getReferenceId(local_id) orelse return;
-        references.getLockedPlaces(reference_id).* = kept_locked_places;
+        references.getReferenceTargets(reference_id).* = kept_reference_targets;
         references.getMovedAt(reference_id).* = null;
     }
 
-    fn lockTarget(
+    fn collectReferenceTargets(
         self: *@This(),
         references: *ReferencesAtProgramPoint,
-        target: program_lowering.Place,
+        referenced_place: program_lowering.Place,
         access: ast.ReferenceAccess,
         position: InstructionPosition,
-    ) !LockedPlaceIdSet {
-        var locked_places = LockedPlaceIdSet{};
+    ) !ReferenceTargetIdSet {
+        var reference_targets = ReferenceTargetIdSet{};
         // The elements of a slice are bytes of a literal, and nothing can write to them.
-        if (self.leadsThroughSlice(target)) return locked_places;
+        if (self.leadsThroughSlice(referenced_place)) return reference_targets;
 
-        const written_path = try PlacePath.fromPlace(self.arena, target);
-        const written_place_id = try self.getOrAddLockedPlace(.{ .path = written_path, .reference_access = access, .reference_created_at = position });
-        try locked_places.add(self.arena, written_place_id);
-        try references.locked_places_with_current_path.add(self.arena, written_place_id);
+        const path_in_source = try PlacePath.fromPlace(self.arena, referenced_place);
+        const reference_target_id = try self.getOrAddReferenceTarget(.{ .path = path_in_source, .reference_access = access, .reference_created_at = position });
+        try reference_targets.add(self.arena, reference_target_id);
+        try references.reference_targets_with_current_path.add(self.arena, reference_target_id);
 
-        if (written_path.steps.len == 0 or written_path.steps[0] != .dereference) return locked_places;
-        const followed_reference_id = self.function_references.getReferenceId(written_path.root).?;
-        const places_of_followed_reference = try references.getLockedPlaces(followed_reference_id).clone(self.arena);
-        var followed_place_ids = places_of_followed_reference.iterate();
-        while (followed_place_ids.next()) |followed_place_id| {
-            const other_path = try self.getLockedPlace(followed_place_id).path.append(self.arena, written_path.steps[1..]);
-            const other_place_id = try self.getOrAddLockedPlace(.{ .path = other_path, .reference_access = access, .reference_created_at = position });
-            try locked_places.add(self.arena, other_place_id);
-            if (references.locked_places_with_current_path.contains(followed_place_id)) {
-                try references.locked_places_with_current_path.add(self.arena, other_place_id);
+        if (path_in_source.steps.len == 0 or path_in_source.steps[0] != .dereference) return reference_targets;
+        const followed_reference_id = self.function_references.getReferenceId(path_in_source.root).?;
+        const reference_targets_of_followed_reference = try references.getReferenceTargets(followed_reference_id).clone(self.arena);
+        var followed_reference_target_ids = reference_targets_of_followed_reference.iterate();
+        while (followed_reference_target_ids.next()) |followed_reference_target_id| {
+            const combined_path = try self.getReferenceTarget(followed_reference_target_id).path.append(self.arena, path_in_source.steps[1..]);
+            const combined_reference_target_id = try self.getOrAddReferenceTarget(.{ .path = combined_path, .reference_access = access, .reference_created_at = position });
+            try reference_targets.add(self.arena, combined_reference_target_id);
+            if (references.reference_targets_with_current_path.contains(followed_reference_target_id)) {
+                try references.reference_targets_with_current_path.add(self.arena, combined_reference_target_id);
             }
         }
-        return locked_places;
+        return reference_targets;
     }
 
     // The same instruction must get the same ids in every round of a loop. Otherwise each round would find something new.
-    fn getOrAddLockedPlace(self: *@This(), locked_place: LockedPlace) !LockedPlaceId {
-        for (self.known_locked_places.items, 0..) |*known_place, index| {
-            const has_same_origin = std.meta.eql(known_place.reference_created_at, locked_place.reference_created_at);
-            if (has_same_origin and known_place.path.equals(&locked_place.path)) return @fromBackingInt(@intCast(index));
+    fn getOrAddReferenceTarget(self: *@This(), reference_target: ReferenceTarget) !ReferenceTargetId {
+        for (self.known_reference_targets.items, 0..) |*known_reference_target, index| {
+            const has_same_origin = std.meta.eql(known_reference_target.reference_created_at, reference_target.reference_created_at);
+            if (has_same_origin and known_reference_target.path.equals(&reference_target.path)) return @fromBackingInt(@intCast(index));
         }
-        try self.known_locked_places.append(self.arena, locked_place);
-        return @fromBackingInt(@intCast(self.known_locked_places.items.len - 1));
+        try self.known_reference_targets.append(self.arena, reference_target);
+        return @fromBackingInt(@intCast(self.known_reference_targets.items.len - 1));
     }
 
     fn leadsThroughSlice(self: *const @This(), place: program_lowering.Place) bool {
